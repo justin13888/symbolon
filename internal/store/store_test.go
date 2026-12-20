@@ -1,0 +1,232 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+)
+
+const browser, hour = "browser", time.Hour
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	return openAt(t, filepath.Join(t.TempDir(), "test.db"))
+}
+
+func openAt(t *testing.T, path string) *Store {
+	t.Helper()
+	s, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func must[T any](t *testing.T) func(T, error) T {
+	return func(v T, err error) T {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+}
+
+func check(t *testing.T, got, want error) {
+	t.Helper()
+	if !errors.Is(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func addPasskeys(t *testing.T, s *Store, person string, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte(id), Person: person, Credential: "{}"}, ""), nil)
+	}
+}
+
+// signIn returns a session, the grant it got for an app, and the app's code.
+func signIn(t *testing.T, s *Store, person, passkey string) (session, code string) {
+	t.Helper()
+	ctx := t.Context()
+	id := must[string](t)(s.CreateSession(ctx, browser, person, []byte(passkey), "agent", false, hour))
+	request := must[string](t)(s.CreateRequest(ctx, browser, "data"))
+	live := Session{ID: id, Person: person, Created: now()}
+	check(t, s.Continue(ctx, browser, request, live, "notes", []string{"openid"}, hour), nil)
+	check(t, s.SaveCode(ctx, request, "code-"+id), nil)
+	return id, "code-" + id
+}
+
+func TestLastTwoPasskeysStay(t *testing.T) {
+	s := open(t)
+	addPasskeys(t, s, "1", "a", "b", "c")
+	addPasskeys(t, s, "2", "d")
+	check(t, s.RemovePasskey(t.Context(), "1", []byte("d")), ErrNotFound)
+	check(t, s.RemovePasskey(t.Context(), "1", []byte("a")), nil)
+	check(t, s.RemovePasskey(t.Context(), "1", []byte("b")), ErrTooFew)
+}
+
+func TestRecoveryLineWorksOnce(t *testing.T) {
+	s := open(t)
+	check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte("a"), Person: "1"}, "line"), nil)
+	check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte("b"), Person: "1"}, "line"), ErrUsed)
+	if got := must[[]Passkey](t)(s.Passkeys(t.Context(), "1")); len(got) != 1 {
+		t.Errorf("got %d passkeys, want 1", len(got))
+	}
+}
+
+func TestWhatEndsAccess(t *testing.T) {
+	ends := map[string]func(ctx context.Context, s *Store, session string) error{
+		"ending the session":      func(ctx context.Context, s *Store, id string) error { return s.EndSession(ctx, "1", id) },
+		"removing its passkey":    func(ctx context.Context, s *Store, _ string) error { return s.RemovePasskey(ctx, "1", []byte("a")) },
+		"blocking the person":     func(ctx context.Context, s *Store, _ string) error { return s.Block(ctx, "1") },
+		"signing the browser out": func(ctx context.Context, s *Store, _ string) error { return s.EndBrowserSessions(ctx, browser, "1") },
+		"a snapshot without it": func(ctx context.Context, s *Store, _ string) error {
+			return s.Apply(ctx, State{}, now())
+		},
+	}
+	for name, end := range ends {
+		t.Run(name, func(t *testing.T) {
+			s, ctx := open(t), t.Context()
+			addPasskeys(t, s, "1", "a", "b", "c")
+			session, code := signIn(t, s, "1", "a")
+			_, _, grant, err := s.Redeem(ctx, code)
+			check(t, err, nil)
+			refresh := must[string](t)(s.CreateRefresh(ctx, grant.ID))
+			token := must[string](t)(s.CreateToken(ctx, grant.ID, time.Now().Add(hour)))
+			must[*Grant](t)(s.ByRefresh(ctx, refresh))
+			must[*Grant](t)(s.ByToken(ctx, token))
+
+			check(t, end(ctx, s, session), nil)
+			_, err = s.ByRefresh(ctx, refresh)
+			check(t, err, ErrNotFound)
+			_, err = s.ByToken(ctx, token)
+			check(t, err, ErrNotFound)
+		})
+	}
+}
+
+func TestBlockedPersonCantReturn(t *testing.T) {
+	s, ctx := open(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	check(t, s.Block(ctx, "1"), nil)
+	_, err := s.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour)
+	check(t, err, ErrBlocked)
+	check(t, s.AddPasskey(ctx, Passkey{ID: []byte("b"), Person: "1"}, "line"), ErrBlocked)
+	check(t, s.Unblock(ctx, "1", "line"), nil)
+	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
+	check(t, s.Unblock(ctx, "1", "line"), ErrUsed)
+}
+
+func TestCodeReplayEndsTheGrant(t *testing.T) {
+	s, ctx := open(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	_, code := signIn(t, s, "1", "a")
+	_, _, grant, err := s.Redeem(ctx, code)
+	check(t, err, nil)
+	refresh := must[string](t)(s.CreateRefresh(ctx, grant.ID))
+	_, _, _, err = s.Redeem(ctx, code)
+	check(t, err, ErrUsed)
+	_, err = s.ByRefresh(ctx, refresh)
+	check(t, err, ErrNotFound)
+}
+
+func TestCodeRedeemedOnceByTwoProcesses(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	s, other := openAt(t, path), openAt(t, path)
+	addPasskeys(t, s, "1", "a")
+	_, code := signIn(t, s, "1", "a")
+	var wait sync.WaitGroup
+	results := make(chan error, 20)
+	for i := range cap(results) {
+		wait.Go(func() {
+			_, _, _, err := []*Store{s, other}[i%2].Redeem(t.Context(), code)
+			results <- err
+		})
+	}
+	wait.Wait()
+	close(results)
+	redeemed := 0
+	for err := range results {
+		if err == nil {
+			redeemed++
+		} else if !errors.Is(err, ErrUsed) && !errors.Is(err, ErrNotFound) {
+			t.Error(err)
+		}
+	}
+	if redeemed > 1 {
+		t.Errorf("redeemed %d times", redeemed)
+	}
+}
+
+func TestRequestBelongsToItsBrowser(t *testing.T) {
+	s, ctx := open(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	request := must[string](t)(s.CreateRequest(ctx, "attacker", "data"))
+	_, _, err := s.Request(ctx, browser, request)
+	check(t, err, ErrNotFound)
+	id := must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
+	check(t, s.Continue(ctx, browser, request, Session{ID: id, Person: "1", Created: now()}, "notes", nil, hour), ErrNotFound)
+}
+
+func TestCeremony(t *testing.T) {
+	s, ctx := open(t), t.Context()
+	id := must[string](t)(s.CreateCeremony(ctx, browser, Ceremony{Purpose: "sign-in"}))
+	_, err := s.TakeCeremony(ctx, "other", id)
+	check(t, err, ErrNotFound)
+	must[Ceremony](t)(s.TakeCeremony(ctx, browser, id))
+	_, err = s.TakeCeremony(ctx, browser, id)
+	check(t, err, ErrNotFound)
+}
+
+func TestPurgeKeepsWhatIsLive(t *testing.T) {
+	s, ctx := open(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "old", false, -hour))
+	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "live", false, hour))
+	check(t, s.Purge(ctx), nil)
+	if got := must[[]Session](t)(s.Sessions(ctx)); len(got) != 1 || got[0].Agent != "live" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestReplication(t *testing.T) {
+	home, replica, ctx := open(t), open(t), t.Context()
+	addPasskeys(t, home, "1", "a", "b", "c")
+	addPasskeys(t, home, "2", "d")
+	issued := now()
+	first := must[State](t)(home.State(ctx))
+	check(t, replica.Apply(ctx, first, issued), nil)
+	check(t, replica.Apply(ctx, first, issued), ErrStale)
+	if got := must[State](t)(replica.State(ctx)); got.Hash() != first.Hash() {
+		t.Error("the replica's hash differs after applying")
+	}
+
+	kept := must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
+	ended := must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
+	must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("b"), "", false, hour))
+	must[string](t)(replica.CreateSession(ctx, browser, "2", []byte("d"), "", false, hour))
+	check(t, home.Delivered(ctx, issued, must[[]Session](t)(replica.Sessions(ctx))), nil)
+
+	check(t, home.EndOnReplica(ctx, ended), nil)
+	check(t, home.RemovePasskey(ctx, "1", []byte("b")), nil)
+	check(t, home.Block(ctx, "2"), nil)
+	if got := must[[]Session](t)(home.ReplicaSessions(ctx)); len(got) != 3 {
+		t.Errorf("an ended session is still listed: %+v", got)
+	}
+	check(t, replica.Apply(ctx, must[State](t)(home.State(ctx)), issued+1), nil)
+	check(t, replica.Apply(ctx, first, issued), ErrStale)
+	left := must[[]Session](t)(replica.Sessions(ctx))
+	if len(left) != 1 || left[0].ID != kept {
+		t.Errorf("got %+v, want only the kept session", left)
+	}
+	check(t, home.Delivered(ctx, issued+1, left), nil)
+	if got := must[State](t)(home.State(ctx)); len(got.Ended) != 0 {
+		t.Errorf("still asking to end %v", got.Ended)
+	}
+}

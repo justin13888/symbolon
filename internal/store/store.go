@@ -1,0 +1,155 @@
+// Package store keeps the server's state in SQLite.
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	_ "embed"
+	"errors"
+	"fmt"
+	"net/url"
+	"time"
+
+	_ "modernc.org/sqlite" // the database driver
+)
+
+// Errors the store returns.
+var (
+	ErrNotFound = errors.New("not found")
+	ErrBlocked  = errors.New("person is blocked")
+	ErrUsed     = errors.New("already used")
+	ErrTooFew   = errors.New("the last two passkeys can't be removed")
+	ErrBusy     = errors.New("too many sign-ins are waiting")
+	ErrStale    = errors.New("older than what's stored")
+)
+
+// maxPending bounds what people who haven't signed in can make the server store.
+const maxPending = 10_000
+
+// migrations are applied in order. Only ever append, and only ever add to the schema.
+var migrations = []string{schema}
+
+//go:embed schema.sql
+var schema string
+
+// Store is the database. Its methods are safe for concurrent use, also by another process.
+type Store struct {
+	db *sql.DB
+}
+
+// Open opens the database at path, creating or migrating it.
+func Open(ctx context.Context, path string) (*Store, error) {
+	dsn := url.URL{Scheme: "file", Opaque: path, RawQuery: url.Values{
+		"_txlock": {"immediate"},
+		"_pragma": {"busy_timeout(5000)", "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(1)"},
+	}.Encode()}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{db}
+	if err := s.migrate(ctx); err != nil {
+		return nil, errors.Join(fmt.Errorf("database %s: %w", path, err), db.Close())
+	}
+	return s, nil
+}
+
+func (s *Store) migrate(ctx context.Context) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		var version int
+		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+			return err
+		}
+		for ; version < len(migrations); version++ {
+			if _, err := tx.ExecContext(ctx, migrations[version]); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version+1)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+// Ping checks that the database answers.
+func (s *Store) Ping(ctx context.Context) error {
+	var one int
+	return s.db.QueryRowContext(ctx, "SELECT 1 FROM sqlite_schema LIMIT 1").Scan(&one)
+}
+
+// tx runs do in one write transaction.
+func (s *Store) tx(ctx context.Context, do func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := do(tx); err != nil {
+		return errors.Join(err, tx.Rollback())
+	}
+	return tx.Commit()
+}
+
+// Purge deletes everything that has expired.
+func (s *Store) Purge(ctx context.Context) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		for _, table := range []string{"tokens", "requests", "grants", "sessions", "ceremonies", "lines"} {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE expires <= ?", now()); err != nil { //nolint:gosec // fixed names
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func now() int64 { return time.Now().UnixMilli() }
+
+// hash is how secrets are stored and looked up.
+func hash(secret string) []byte {
+	sum := sha256.Sum256([]byte(secret))
+	return sum[:]
+}
+
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// query collects one value per row.
+func query[T any](ctx context.Context, db queryer, scan func(*sql.Rows, *T) error, sql string, args ...any) ([]T, error) {
+	rows, err := db.QueryContext(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // Err below reports what matters
+	var all []T
+	for rows.Next() {
+		var one T
+		if err := scan(rows, &one); err != nil {
+			return nil, err
+		}
+		all = append(all, one)
+	}
+	return all, rows.Err()
+}
+
+// one turns an update that touched no row into ErrNotFound.
+func one(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	return ErrNotFound
+}
+
+func notFound(err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}
