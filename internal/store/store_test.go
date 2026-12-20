@@ -243,7 +243,8 @@ func TestReplication(t *testing.T) {
 	ended := must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
 	must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("b"), "", false, hour))
 	must[string](t)(replica.CreateSession(ctx, browser, "2", []byte("d"), "", false, hour))
-	check(t, home.Delivered(ctx, issued, must[[]Session](t)(replica.Sessions(ctx))), nil)
+	late := must[State](t)(home.State(ctx))
+	check(t, home.Delivered(ctx, late, issued, must[[]Session](t)(replica.Sessions(ctx))), nil)
 
 	check(t, home.EndOnReplica(ctx, ended), nil)
 	check(t, home.RemovePasskey(ctx, "1", []byte("b")), nil)
@@ -257,7 +258,13 @@ func TestReplication(t *testing.T) {
 	if len(left) != 1 || left[0].ID != kept {
 		t.Errorf("got %+v, want only the kept session", left)
 	}
-	check(t, home.Delivered(ctx, issued+1, left), nil)
+	// An answer to an older state, from another process, arrives now. It must not withdraw the request.
+	check(t, home.Delivered(ctx, late, issued-1, nil), nil)
+	asked := must[State](t)(home.State(ctx))
+	if len(asked.Ended) != 1 || len(must[[]Session](t)(home.ReplicaSessions(ctx))) == 0 {
+		t.Errorf("a late answer changed what was asked: %+v", asked.Ended)
+	}
+	check(t, home.Delivered(ctx, asked, issued+1, left), nil)
 	if got := must[State](t)(home.State(ctx)); len(got.Ended) != 0 {
 		t.Errorf("still asking to end %v", got.Ended)
 	}

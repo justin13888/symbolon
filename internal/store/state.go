@@ -92,22 +92,28 @@ func (s *Store) Apply(ctx context.Context, state State, issued int64) error {
 	})
 }
 
-// Delivered records that the replica accepted the state issued at this time, and which sessions it still has.
-func (s *Store) Delivered(ctx context.Context, issued int64, sessions []Session) error {
+// Delivered records that the replica accepted a state, and which sessions it then had. Two processes may send at
+// once, so an answer that arrives late changes only what its own state asked for.
+func (s *Store) Delivered(ctx context.Context, state State, issued int64, sessions []Session) error {
 	raw, err := json.Marshal(sessions)
 	if err != nil {
 		return err
 	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		if err := set(ctx, tx, "delivered", issued); err != nil {
+		for _, id := range state.Ended {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM ended WHERE session = ?", id); err != nil {
+				return err
+			}
+		}
+		err := one(tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES ('delivered', ?1)
+			ON CONFLICT (key) DO UPDATE SET value = ?1 WHERE value < ?1`, issued))
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
-		if err := set(ctx, tx, "replica_sessions", string(raw)); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM ended WHERE session NOT IN
-			(SELECT value ->> 'id' FROM json_each(?))`, string(raw))
-		return err
+		return set(ctx, tx, "replica_sessions", string(raw))
 	})
 }
 

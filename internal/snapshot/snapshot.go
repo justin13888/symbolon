@@ -124,7 +124,7 @@ func (s *Sender) Send(ctx context.Context) error {
 	if err := json.Unmarshal(body, &sessions); err != nil {
 		return fmt.Errorf("replica's sessions: %w", err)
 	}
-	return s.store.Delivered(ctx, issued, s.plausible(sessions))
+	return s.store.Delivered(ctx, state, issued, s.plausible(sessions))
 }
 
 // plausible drops sessions the replica can't really have.
