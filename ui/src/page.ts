@@ -115,22 +115,31 @@ export function leave(to: string): Promise<never> {
   return new Promise(() => {});
 }
 
-/** Opens a dialog. Returns whether it was accepted and, if a name was asked for, what was typed. */
-export function ask(question: { title: string; text?: string; accept: string; name?: string }) {
+/**
+ * Opens a dialog, and calls act with what was typed, if a name was asked for, when it's accepted. act runs in the click
+ * or key press itself, so that it can call the browser's passkeys before awaiting anything: Safari offers its own only
+ * then. Returns what act gave, or null if the dialog was cancelled.
+ */
+export function ask<T>(question: { title: string; text?: string; accept: string; name?: string }, act: (name: string) => Promise<T>) {
   const input = h("input", { maxLength: 60, autocomplete: "off", required: true, value: question.name ?? "" });
-  const dialog = h("dialog", {}, h("form", { method: "dialog" },
+  const dialog = h("dialog", {}, h("form", { method: "dialog", onsubmit: (event: SubmitEvent) => {
+    event.preventDefault();
+    done((event.submitter as HTMLButtonElement | null)?.value === "ok" ? act(input.value) : null);
+    dialog.close();
+  } },
     h("h2", {}, question.title),
     question.text !== undefined && h("p", {}, question.text),
     question.name !== undefined && h("label", {}, "Name ", input),
     h("menu", {},
       h("button", { className: "primary", value: "ok" }, question.accept),
       h("button", { className: "quiet", value: "", formNoValidate: true }, "Cancel"))));
+  let done: (result: T | null | Promise<T | null>) => void = () => {};
+  const result = new Promise<T | null>((resolve) => (done = resolve));
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    done(null); // Escape, or after a submit, which has already decided
+  });
   document.body.append(dialog);
   dialog.showModal();
-  return new Promise<string | null>((done) => {
-    dialog.addEventListener("close", () => {
-      dialog.remove();
-      done(dialog.returnValue === "ok" ? input.value : null);
-    });
-  });
+  return result;
 }

@@ -1,12 +1,12 @@
 import { api, ok, Refused, type Schemas } from "./api";
 import { button, h, join, leave, showCard } from "./page";
-import { usePasskey } from "./passkey";
+import { ahead, usePasskey } from "./passkey";
 
 type Account = Schemas["Account"];
 
 /** Signs in with a passkey, and returns the new session. */
-export async function signIn(): Promise<string> {
-  const answer = await usePasskey(await ok(api.POST("/api/sign-in/ask")));
+export async function signIn(prompt: Schemas["Question"] | Promise<Schemas["Question"]>): Promise<string> {
+  const answer = await usePasskey(prompt);
   const { session } = await ok(api.POST("/api/sign-in", { body: answer }));
   await join();
   return session;
@@ -35,7 +35,8 @@ export async function loginPage() {
     await leave(next);
   };
   /** Uses a passkey, then asks to go on as its owner. */
-  const usePasskeyThenShow = async () => show(await signIn());
+  const prompt = ahead(() => ok(api.POST("/api/sign-in/ask")));
+  const usePasskeyThenShow = async () => show(await signIn(prompt()));
 
   /** Shows the request. used is the session a passkey just started, if any. */
   async function show(used?: string) {

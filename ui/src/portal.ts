@@ -1,13 +1,13 @@
 import { api, ok, type Schemas } from "./api";
 import { ask, button, h, join, leave, say, showCard, showSections } from "./page";
-import { createPasskey, usePasskey } from "./passkey";
+import { ahead, createPasskey, usePasskey } from "./passkey";
 import { avatar, signIn, signOut } from "./signin";
 
 type Session = Schemas["Session"];
 
-/** Has the person use a passkey for exactly this action and target. */
-const confirm = async (action: Schemas["Confirmation"]["action"], target = "") =>
-  usePasskey(await ok(api.POST("/api/confirm/ask", { body: { action, target } })));
+/** Fetches the prompt for a passkey that confirms exactly this action and target. */
+const confirmation = (action: Schemas["Confirmation"]["action"], target = "") =>
+  ok(api.POST("/api/confirm/ask", { body: { action, target } }));
 
 const times = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -21,8 +21,9 @@ const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 export async function portalPage() {
   const { portal } = await ok(api.GET("/api/portal"));
   if (!portal) {
+    const prompt = ahead(() => ok(api.POST("/api/sign-in/ask")));
     const use = button("Use your passkey", "primary", async () => {
-      await signIn();
+      await signIn(prompt());
       await portalPage();
     });
     use.autofocus = true;
@@ -80,7 +81,7 @@ const person = (one: Schemas["Person"]) =>
       button("Copy", "quiet", () => copy(one)),
       !one.blocked && !one.self && button("Block", "quiet danger", () => block(one))),
     one.sessions.length > 0 && h("details", {}, h("summary", {}, count(one.sessions.length, "session")),
-      h("ul", {}, ...one.sessions.map((theirs) => session(theirs, async () => endSession(theirs, await confirm("end-session", theirs.id)))))));
+      h("ul", {}, ...one.sessions.map((theirs) => session(theirs, () => endTheirs(one, theirs))))));
 
 /** Copies an account as TOML, to edit and sign again. */
 async function copy({ name, record }: Schemas["Person"]) {
@@ -88,29 +89,50 @@ async function copy({ name, record }: Schemas["Person"]) {
   say(`Copied ${name}'s account.`);
 }
 
+// Each prompt is fetched before its dialog opens, so that the dialog's button goes straight to the browser.
+
 /** Adds a passkey, confirmed with a present one. */
 async function add() {
-  const name = await ask({ title: "Add a passkey", text: "Confirm with a passkey you have, then create the new one.", accept: "Continue", name: "" });
-  if (name === null) return;
-  const prompt = await ok(api.POST("/api/passkeys/begin", { body: { ...(await confirm("add-passkey")), name } }));
-  await ok(api.POST("/api/passkeys/add", { body: { ...(await createPasskey(prompt)), name } }));
+  const prompt = await confirmation("add-passkey");
+  const text = "Confirm with a passkey you have, then create the new one.";
+  const confirmed = await ask({ title: "Add a passkey", text, accept: "Continue", name: "" },
+    async (name) => ({ proof: await usePasskey(prompt), name }));
+  if (!confirmed) return;
+  const { name } = confirmed;
+  const creation = await ok(api.POST("/api/passkeys/begin", { body: { ...confirmed.proof, name } }));
+  const made = await ask({ title: `Create ${name}`, text: "Choose where to keep the new passkey.", accept: "Create" },
+    () => createPasskey(creation));
+  if (!made) return;
+  await ok(api.POST("/api/passkeys/add", { body: { ...made, name } }));
   await portalPage();
 }
 
 /** Renames a passkey, confirmed with any. */
 async function rename({ id, name: old }: Schemas["Passkey"]) {
-  const name = await ask({ title: "Rename passkey", accept: "Rename", name: old });
-  if (name === null) return;
-  await ok(api.POST("/api/passkeys/rename", { body: { passkey: id, name, ...(await confirm("rename-passkey", id)) } }));
+  const prompt = await confirmation("rename-passkey", id);
+  const renamed = await ask({ title: "Rename passkey", accept: "Rename", name: old },
+    async (name) => ({ ...(await usePasskey(prompt)), name }));
+  if (!renamed) return;
+  await ok(api.POST("/api/passkeys/rename", { body: { passkey: id, ...renamed } }));
   await portalPage();
 }
 
 /** Removes a passkey, confirmed with any. */
 async function remove({ id, name }: Schemas["Passkey"]) {
-  const sure = await ask({ title: `Remove ${name}?`, text: "It stops working, and every session it started ends.", accept: "Remove" });
-  if (sure === null) return;
-  await ok(api.POST("/api/passkeys/remove", { body: { passkey: id, ...(await confirm("remove-passkey", id)) } }));
+  const prompt = await confirmation("remove-passkey", id);
+  const proof = await ask({ title: `Remove ${name}?`, text: "It stops working, and every session it started ends.", accept: "Remove" },
+    () => usePasskey(prompt));
+  if (!proof) return;
+  await ok(api.POST("/api/passkeys/remove", { body: { passkey: id, ...proof } }));
   await portalPage();
+}
+
+/** Ends someone else's session, confirmed with a passkey. */
+async function endTheirs({ name }: Schemas["Person"], theirs: Session) {
+  const prompt = await confirmation("end-session", theirs.id);
+  const proof = await ask({ title: `End ${name}'s session?`, text: `${theirs.agent}, ${theirs.where}.`, accept: "End" },
+    () => usePasskey(prompt));
+  if (proof) await endSession(theirs, proof);
 }
 
 /** Ends a session. Someone else's needs proof. */
@@ -122,8 +144,10 @@ async function endSession({ id }: Session, proof?: Schemas["Answered"]) {
 /** Blocks someone, confirmed with a passkey. */
 async function block({ id, name }: Schemas["Person"]) {
   const text = "Every session of theirs ends, and they can't sign in until a signed line unblocks them.";
-  if ((await ask({ title: `Block ${name}?`, text, accept: "Block" })) === null) return;
-  await ok(api.POST("/api/people/block", { body: { person: id, ...(await confirm("block", id)) } }));
+  const prompt = await confirmation("block", id);
+  const proof = await ask({ title: `Block ${name}?`, text, accept: "Block" }, () => usePasskey(prompt));
+  if (!proof) return;
+  await ok(api.POST("/api/people/block", { body: { person: id, ...proof } }));
   await portalPage();
 }
 
@@ -134,7 +158,12 @@ export async function linePage() {
   const use = button("Continue", "primary", async () => {
     const body = { line: line.value, name: name.value.trim() || "New passkey" };
     const { done, prompt } = await ok(api.POST("/api/lines/use", { body }));
-    if (prompt) await ok(api.POST("/api/lines/add-passkey", { body: { ...body, ...(await createPasskey(prompt)) } }));
+    if (prompt) {
+      const made = await ask({ title: "Create your passkey", text: "Choose where to keep it. The line works for a few minutes.", accept: "Create" },
+        () => createPasskey(prompt));
+      if (!made) return; // the line isn't used up until a passkey is stored
+      await ok(api.POST("/api/lines/add-passkey", { body: { ...body, ...made } }));
+    }
     await join();
     say(done);
     if (prompt) await leave("/");

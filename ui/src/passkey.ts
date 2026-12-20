@@ -27,8 +27,29 @@ const answer = (credential: PublicKeyCredential, response: Record<string, unknow
   response,
 });
 
-/** Asks for a passkey the person has. */
-export async function usePasskey({ id, options }: Schemas["Question"]): Promise<Schemas["Answered"]> {
+/**
+ * Keeps a prompt fetched ahead of the click that answers it, and fetches the next as soon as one is taken. A click that
+ * finds one fresh calls the browser before awaiting anything, as Safari needs to offer its own passkeys. The server
+ * keeps a prompt for 5 minutes.
+ */
+export function ahead(fetch: () => Promise<Schemas["Question"]>) {
+  let next: { at: number; pending: Promise<Schemas["Question"]>; value?: Schemas["Question"] };
+  const refill = () => {
+    const kept = { at: Date.now(), pending: fetch() };
+    kept.pending.then((value) => Object.assign(kept, { value }), () => {});
+    next = kept;
+  };
+  refill();
+  return () => {
+    const taken = next;
+    refill();
+    return taken.value && Date.now() - taken.at < 4 * 60_000 ? taken.value : next.pending;
+  };
+}
+
+/** Asks for a passkey the person has. Given a prompt, not a promise of one, it calls the browser at once. */
+export async function usePasskey(question: Schemas["Question"] | Promise<Schemas["Question"]>): Promise<Schemas["Answered"]> {
+  const { id, options } = question instanceof Promise ? await question : question;
   const credential = (await navigator.credentials.get({
     publicKey: {
       challenge: toBytes(options.challenge),

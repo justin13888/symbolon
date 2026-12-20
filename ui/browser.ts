@@ -78,6 +78,7 @@ try {
       device = await plugIn();
     });
     await page.press("dialog input", "Enter");
+    await page.click("dialog >> button:text-is('Create')");
     await page.waitForSelector(`strong:text-is('${name}')`);
   };
   const request = `${auth}/authorize?${new URLSearchParams({ client_id: "notes", redirect_uri: app, response_type: "code", scope: "openid", state: "s" })}`;
@@ -93,6 +94,7 @@ try {
   await page.fill("textarea", line("add-passkey", "ada@example.com"));
   await page.fill("input", "Laptop");
   await page.press("input", "Enter");
+  await page.click("dialog >> button:text-is('Create')");
   await page.waitForURL(`${account}/`);
   await devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified: false });
   await page.click("text=Use your passkey");
