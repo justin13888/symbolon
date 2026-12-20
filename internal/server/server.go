@@ -1,0 +1,163 @@
+// Package server puts the parts together and runs them.
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/justin13888/symbolon/internal/config"
+	"github.com/justin13888/symbolon/internal/passkey"
+	"github.com/justin13888/symbolon/internal/provider"
+	"github.com/justin13888/symbolon/internal/snapshot"
+	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/telemetry"
+	"github.com/justin13888/symbolon/internal/web"
+)
+
+// drain is how long to keep answering after being told to stop, while the new version takes over.
+const drain = 5 * time.Second
+
+// Server is one configured server.
+type Server struct {
+	// Public is for browsers and apps. Internal is for the operator and the portal's snapshots.
+	Public, Internal http.Handler
+
+	config *config.Config
+	store  *store.Store
+	sender *snapshot.Sender
+	events *telemetry.Recorder
+}
+
+// New opens the database and prepares both handlers.
+func New(ctx context.Context, c *config.Config) (*Server, error) {
+	db, err := store.Open(ctx, c.Database)
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{config: c, store: db, events: &telemetry.Recorder{}}
+	if err := s.prepare(); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	return s, nil
+}
+
+func (s *Server) prepare() error {
+	var target *config.Target
+	if s.config.Portal != nil {
+		target = s.config.Portal.Target
+	}
+	s.sender = snapshot.NewSender(target, s.store, s.events)
+	passkeys, err := passkey.New(s.config, s.store)
+	if err != nil {
+		return err
+	}
+	apps, err := provider.New(s.config, s.store, s.events)
+	if err != nil {
+		return err
+	}
+	pages := &web.Server{Config: s.config, Store: s.store, Passkeys: passkeys, Provider: apps, Sender: s.sender, Events: s.events}
+	if s.Public, err = pages.Handler(); err != nil {
+		return err
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.store.Ping(r.Context()); err != nil {
+			http.Error(w, "database doesn't answer", http.StatusServiceUnavailable)
+		}
+	})
+	mux.HandleFunc("GET /metrics", s.metrics)
+	if s.config.Replica != nil {
+		mux.Handle("POST /snapshot", &snapshot.Receiver{Issuer: s.config.Issuer, Key: s.config.Replica.Key, Store: s.store, Events: s.events})
+	}
+	s.Internal = mux
+	return nil
+}
+
+func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state, err := s.store.State(ctx)
+	if err == nil {
+		var changed, delivered, applied int64
+		changed, delivered, applied, err = s.store.Times(ctx)
+		gauges := map[string]float64{
+			fmt.Sprintf("symbolon_state_info{hash=%q}", state.Hash()):          1,
+			fmt.Sprintf("symbolon_people_info{hash=%q}", s.config.People.Hash): 1,
+			"symbolon_state_changed_timestamp_seconds":                         float64(changed) / 1000,
+			"symbolon_state_delivered_timestamp_seconds":                       float64(delivered) / 1000,
+			"symbolon_state_applied_timestamp_seconds":                         float64(applied) / 1000,
+		}
+		for _, key := range s.config.SigningKeys {
+			gauges[fmt.Sprintf("symbolon_signing_key_info{kid=%q}", config.KeyID(key))] = 1
+		}
+		if err == nil {
+			w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+			err = s.events.Write(w, gauges)
+		}
+	}
+	if err != nil {
+		slog.ErrorContext(ctx, "metrics", "error", err)
+		http.Error(w, "can't read the database", http.StatusInternalServerError)
+	}
+}
+
+// Run serves until ctx ends, then finishes what's in progress.
+func (s *Server) Run(ctx context.Context) error {
+	work, stop := context.WithCancel(context.WithoutCancel(ctx))
+	var wait sync.WaitGroup
+	wait.Go(func() { s.sender.Run(work) })
+	wait.Go(func() { s.purge(work) })
+
+	servers := []*http.Server{
+		{Addr: s.config.Listen, Handler: s.Public},
+		{Addr: s.config.InternalListen, Handler: s.Internal},
+	}
+	failed := make(chan error, len(servers))
+	for _, server := range servers {
+		server.ReadHeaderTimeout, server.ReadTimeout = 5*time.Second, 15*time.Second
+		server.WriteTimeout, server.IdleTimeout = 30*time.Second, 2*time.Minute
+		listener, err := new(net.ListenConfig).Listen(ctx, "tcp", server.Addr)
+		if err != nil {
+			failed <- err
+			break
+		}
+		slog.InfoContext(ctx, "listening", "address", server.Addr)
+		go func() { failed <- server.Serve(listener) }()
+	}
+
+	var result error
+	select {
+	case result = <-failed:
+	case <-ctx.Done():
+		time.Sleep(drain)
+	}
+	deadline, cancel := context.WithTimeout(work, 10*time.Second)
+	defer cancel()
+	for _, server := range servers {
+		result = errors.Join(result, server.Shutdown(deadline))
+	}
+	stop()
+	wait.Wait()
+	return errors.Join(result, s.store.Close())
+}
+
+func (s *Server) purge(ctx context.Context) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := s.store.Purge(ctx); err != nil && ctx.Err() == nil {
+				slog.ErrorContext(ctx, "purging", "error", err)
+			}
+		}
+	}
+}

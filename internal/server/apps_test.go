@@ -1,0 +1,250 @@
+package server
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/justin13888/symbolon/internal/testkit"
+)
+
+func TestSignInToAnApp(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	request := b.begin()
+	_, session := b.signIn(testkit.Issuer, key)
+	got := s.token(t, testkit.Secret, "code", b.open(request, session))
+	if got.Access == "" || got.Refresh == "" {
+		t.Fatalf("got %+v", got)
+	}
+
+	raw, _ := base64.RawURLEncoding.DecodeString(strings.Split(got.ID, ".")[1])
+	var id fields
+	if err := json.Unmarshal(raw, &id); err != nil {
+		t.Fatal(err)
+	}
+	_, info := s.userinfo(t, got.Access)
+	for name, want := range (fields{
+		"sub": "1", "name": "Ada", "preferred_username": "ada", "email": "ada@example.com", "email_verified": true, "groups": []any{"editor"},
+	}) {
+		if !reflect.DeepEqual(id[name], want) || !reflect.DeepEqual(info[name], want) {
+			t.Errorf("%s: ID token has %v, userinfo has %v, want %v", name, id[name], info[name], want)
+		}
+	}
+	if id["iss"] != testkit.Issuer || id["nonce"] != "nonce" || !reflect.DeepEqual(id["aud"], []any{"notes"}) {
+		t.Errorf("wrong ID token: %v", id)
+	}
+
+	again := s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", got.Refresh)
+	if status, _ := s.userinfo(t, again.Access); status != http.StatusOK {
+		t.Errorf("refreshed token: %d", status)
+	}
+
+	// A second app visit needs no passkey, but still a choice of account.
+	request = b.begin()
+	if _, _, body := b.get(testkit.Issuer + "/login?request=" + request); !strings.Contains(body, "Choose an account") {
+		t.Error("the signed-in account isn't offered")
+	}
+	b.open(request, session)
+}
+
+func TestTokenEndpointRefuses(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	_, session := b.signIn(testkit.Issuer, key)
+	code := func() string { return b.open(b.begin(), session) }
+	good := s.token(t, testkit.Secret, "code", code())
+
+	for name, tt := range map[string]struct {
+		secret string
+		pairs  []string
+	}{
+		"wrong secret":          {"wrong", []string{"code", code()}},
+		"wrong verifier":        {testkit.Secret, []string{"code", code(), "code_verifier", strings.Repeat("x", 43)}},
+		"wrong redirect URI":    {testkit.Secret, []string{"code", code(), "redirect_uri", "https://notes.example.com/other"}},
+		"another app's code":    {testkit.Secret, []string{"code", code(), "client", "short"}},
+		"made-up code":          {testkit.Secret, []string{"code", "x"}},
+		"refresh, wrong secret": {"wrong", []string{"grant_type", "refresh_token", "refresh_token", good.Refresh}},
+		"refresh, another app":  {testkit.Secret, []string{"grant_type", "refresh_token", "refresh_token", good.Refresh, "client", "short"}},
+		"refresh, access token": {testkit.Secret, []string{"grant_type", "refresh_token", "refresh_token", good.Access}},
+		"refresh, more scopes":  {testkit.Secret, []string{"grant_type", "refresh_token", "refresh_token", good.Refresh, "scope", "openid admin"}},
+		"client credentials":    {testkit.Secret, []string{"grant_type", "client_credentials"}},
+		"token exchange":        {testkit.Secret, []string{"grant_type", "urn:ietf:params:oauth:grant-type:token-exchange", "subject_token", good.Access}},
+		"JWT bearer":            {testkit.Secret, []string{"grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion", good.ID}},
+		"a client assertion":    {testkit.Secret, []string{"code", code(), "client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", "client_assertion", good.ID}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := s.token(t, tt.secret, tt.pairs...); got.Error == "" || got.Access != "" || got.ID != "" {
+				t.Errorf("got %+v", got)
+			}
+		})
+	}
+	if status, _ := s.userinfo(t, good.Access); status != http.StatusOK {
+		t.Errorf("the good token stopped working: %d", status)
+	}
+}
+
+func TestReplayedCodeEndsItsTokens(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	_, session := b.signIn(testkit.Issuer, key)
+	code := b.open(b.begin(), session)
+	got := s.token(t, testkit.Secret, "code", code)
+	if again := s.token(t, testkit.Secret, "code", code); again.Error != "invalid_grant" {
+		t.Errorf("got %+v", again)
+	}
+	if status, _ := s.userinfo(t, got.Access); status == http.StatusOK {
+		t.Error("the first tokens still work")
+	}
+}
+
+func TestAuthorizeRefuses(t *testing.T) {
+	s := start(t)
+	for name, tt := range map[string]struct {
+		pairs []string
+		error string // sent back to the app, or empty if the app can't be trusted with an answer
+	}{
+		"unknown app":           {[]string{"client_id", "nope"}, ""},
+		"another redirect URI":  {[]string{"redirect_uri", "https://evil.example.com/"}, ""},
+		"redirect URI suffix":   {[]string{"redirect_uri", callback + "/../x"}, ""},
+		"no PKCE":               {[]string{"code_challenge", "", "code_challenge_method", ""}, "invalid_request"},
+		"plain PKCE":            {[]string{"code_challenge_method", "plain"}, "invalid_request"},
+		"implicit flow":         {[]string{"response_type", "id_token"}, "unauthorized_client"},
+		"hybrid flow":           {[]string{"response_type", "code id_token"}, "unauthorized_client"},
+		"no openid scope":       {[]string{"scope", "email"}, "invalid_scope"},
+		"form_post":             {[]string{"response_mode", "form_post"}, "invalid_request"},
+		"request object":        {[]string{"request", "eyJhbGciOiJub25lIn0.e30."}, "request_not_supported"},
+		"silent, nobody signed": {[]string{"prompt", "none"}, "login_required"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBrowser(t, s.Server)
+			status, next, _ := b.get(authorize(tt.pairs...))
+			if next != nil && next.Path == "/login" {
+				status, next, _ = b.get(next.String())
+			}
+			if tt.error == "" {
+				if status != http.StatusBadRequest || next != nil {
+					t.Errorf("got %d to %v", status, next)
+				}
+				return
+			}
+			if next == nil || next.Host != "notes.example.com" {
+				t.Fatalf("got %d to %v, want %s", status, next, tt.error)
+			}
+			// Flows that answer in the fragment get their errors there too.
+			fragment, _ := url.ParseQuery(next.Fragment)
+			if got := next.Query().Get("error") + fragment.Get("error"); got != tt.error {
+				t.Errorf("got %q, want %q", got, tt.error)
+			}
+		})
+	}
+}
+
+func TestRequestStaysInItsBrowser(t *testing.T) {
+	s := start(t)
+	victim, key := s.member(t, "ada@example.com")
+	_, session := victim.signIn(testkit.Issuer, key)
+	attacker := newBrowser(t, s.Server)
+	request := attacker.begin()
+
+	if status, _, _ := victim.get(testkit.Issuer + "/login?request=" + request); status != http.StatusBadRequest {
+		t.Errorf("the victim's browser opened the attacker's request: %d", status)
+	}
+	if status := victim.post(testkit.Issuer+"/continue", fields{"request": request, "session": session}, nil); status == http.StatusOK {
+		t.Error("the victim could finish the attacker's request")
+	}
+	mine := victim.begin()
+	if status := attacker.post(testkit.Issuer+"/continue", fields{"request": mine, "session": session}, nil); status == http.StatusOK {
+		t.Error("the attacker could use the victim's session")
+	}
+	victim.post(testkit.Issuer+"/continue", fields{"request": mine, "session": session}, nil)
+	if status, next, _ := attacker.get(testkit.Issuer + "/authorize/callback?id=" + mine); status != http.StatusBadRequest || next != nil {
+		t.Errorf("the attacker collected the victim's code: %d %v", status, next)
+	}
+}
+
+func TestAccessAndAge(t *testing.T) {
+	s := start(t)
+	ada, key := s.member(t, "ada@example.com")
+	_, session := ada.signIn(testkit.Issuer, key)
+	ben, benKey := s.member(t, "ben@example.com")
+	_, benSession := ben.signIn(testkit.Issuer, benKey)
+
+	refused := func(t *testing.T, b *browser, session string, want int, pairs ...string) {
+		t.Helper()
+		status := b.post(testkit.Issuer+"/continue", fields{"request": b.begin(pairs...), "session": session}, nil)
+		if status != want {
+			t.Errorf("got %d, want %d", status, want)
+		}
+	}
+	t.Run("no access to the app", func(t *testing.T) { refused(t, ben, benSession, http.StatusForbidden) })
+	time.Sleep(5 * time.Millisecond)
+	t.Run("prompt=login", func(t *testing.T) { refused(t, ada, session, http.StatusConflict, "prompt", "login") })
+	t.Run("max_age=0", func(t *testing.T) { refused(t, ada, session, http.StatusConflict, "max_age", "0") })
+	t.Run("the app's own shorter session", func(t *testing.T) {
+		refused(t, ada, session, http.StatusConflict, "client_id", "short", "redirect_uri", "https://short.example.com/callback")
+	})
+	t.Run("silent before it was ever opened", func(t *testing.T) {
+		_, next, _ := ada.get(testkit.Issuer + "/login?request=" + ada.begin("prompt", "none"))
+		if next == nil || next.Query().Get("error") != "login_required" {
+			t.Errorf("got %v", next)
+		}
+	})
+	t.Run("silent afterwards", func(t *testing.T) {
+		ada.open(ada.begin(), session)
+		_, next, _ := ada.get(testkit.Issuer + "/login?request=" + ada.begin("prompt", "none"))
+		if next == nil || next.Path != "/authorize/callback" {
+			t.Errorf("got %v", next)
+		}
+	})
+	t.Run("a huge max_age", func(t *testing.T) { ada.open(ada.begin("max_age", "18446744073709551615"), session) })
+}
+
+func TestSignOutFromAnApp(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	_, session := b.signIn(testkit.Issuer, key)
+	got := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+	if _, next, _ := b.get(testkit.Issuer + "/end_session?id_token_hint=" + got.ID + "&post_logout_redirect_uri=https://evil.example.com/"); next != nil {
+		t.Errorf("redirected to %v", next)
+	}
+	_, next, _ := b.get(testkit.Issuer + "/end_session?id_token_hint=" + got.ID + "&post_logout_redirect_uri=https://notes.example.com/")
+	if next == nil || next.Host != "notes.example.com" {
+		t.Errorf("redirected to %v", next)
+	}
+	if status, _ := s.userinfo(t, got.Access); status == http.StatusOK {
+		t.Error("the access token still works")
+	}
+}
+
+func TestOnlyWhatIsNeededIsServed(t *testing.T) {
+	s := start(t)
+	b := newBrowser(t, s.Server)
+	_, _, body := b.get(testkit.Issuer + "/.well-known/openid-configuration")
+	var discovery fields
+	if err := json.Unmarshal([]byte(body), &discovery); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range (fields{
+		"issuer": testkit.Issuer, "response_types_supported": []any{"code"}, "grant_types_supported": []any{"authorization_code", "refresh_token"},
+		"code_challenge_methods_supported": []any{"S256"}, "id_token_signing_alg_values_supported": []any{"RS256"},
+		"introspection_endpoint": nil, "revocation_endpoint": nil, "device_authorization_endpoint": nil, "registration_endpoint": nil,
+	}) {
+		if !reflect.DeepEqual(discovery[name], want) {
+			t.Errorf("%s: got %v, want %v", name, discovery[name], want)
+		}
+	}
+	for _, path := range []string{"/oauth/introspect", "/revoke", "/device_authorization", "/metrics", "/snapshot", "/healthz", "/recover"} {
+		if status, _, _ := b.get(testkit.Issuer + path); status != http.StatusNotFound {
+			t.Errorf("%s: got %d", path, status)
+		}
+	}
+	if status, _, _ := b.get("https://other.example.com/"); status != http.StatusMisdirectedRequest {
+		t.Errorf("unknown host: got %d", status)
+	}
+}
