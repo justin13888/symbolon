@@ -6,15 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"github.com/justin13888/symbolon/internal/config"
+	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/line"
 	"github.com/justin13888/symbolon/internal/passkey"
-	"github.com/justin13888/symbolon/internal/recovery"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
 )
@@ -32,7 +33,7 @@ const (
 func (s *Server) portalPages() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.page("portal"))
-	mux.HandleFunc("GET /recover", s.page("recover"))
+	mux.HandleFunc("GET /line", s.page("line"))
 	api := newAPI(mux)
 	s.sharedAPI(api, true)
 	s.portalAPI(api)
@@ -59,8 +60,8 @@ func (s *Server) portalAPI(api huma.API) {
 	action(s, api, "/api/passkeys/remove", "removePasskey", s.removePasskey)
 	action(s, api, "/api/sessions/end", "endSession", s.endSession)
 	action(s, api, "/api/people/block", "block", s.block)
-	handle(s, api, http.MethodPost, "/api/recover/begin", "beginRecovery", s.recover)
-	handle(s, api, http.MethodPost, "/api/recover/add", "finishRecovery", s.recoverPasskey)
+	handle(s, api, http.MethodPost, "/api/lines/use", "useLine", s.useLine)
+	handle(s, api, http.MethodPost, "/api/lines/add-passkey", "addPasskeyByLine", s.addByLine)
 }
 
 // me returns who is signed in to the portal on this browser, or errSignedOut.
@@ -69,10 +70,14 @@ func (s *Server) me(ctx context.Context) (*account, error) {
 	if err != nil {
 		return nil, err
 	}
-	if list := s.accounts(sessions); len(list) > 0 {
-		return &list[0], nil
+	list, err := s.accounts(ctx, sessions)
+	if err != nil {
+		return nil, err
 	}
-	return nil, errSignedOut
+	if len(list) == 0 {
+		return nil, errSignedOut
+	}
+	return &list[0], nil
 }
 
 // action registers something a person signed in to the portal may do.
@@ -148,7 +153,7 @@ func (s *Server) storePasskey(ctx context.Context, by store.Permit, in NewPasske
 	if err != nil {
 		return nil, err
 	}
-	s.Events.Record(ctx, telemetry.PasskeyAdded, "person", person, "recovery", by.Line != "")
+	s.Events.Record(ctx, telemetry.PasskeyAdded, "person", person, "recovery", by.Line.ID != "")
 	s.Sender.Changed()
 	return &Empty{}, nil
 }
@@ -252,13 +257,13 @@ type PersonBlock struct {
 	Person string `json:"person"`
 }
 
-// block ends everything of a person's and keeps them out, with a fresh passkey of an admin's.
+// block ends everything of an account's and keeps them out, with a fresh passkey of an admin's.
 func (s *Server) block(ctx context.Context, me *account, in PersonBlock) (*Empty, error) {
 	if !me.Admin {
 		return nil, errAdminsOnly
 	}
-	if s.Config.People.ByID(in.Person) == nil {
-		return nil, store.ErrNotFound
+	if _, err := s.Store.Account(ctx, in.Person); err != nil {
+		return nil, err
 	}
 	if err := s.confirm(ctx, me, block, in.Person, in.Answered); err != nil {
 		return nil, err
@@ -271,81 +276,146 @@ func (s *Server) block(ctx context.Context, me *account, in PersonBlock) (*Empty
 	return &Empty{}, nil
 }
 
-// line checks a recovery line and who it names.
-func (s *Server) line(ctx context.Context, text string) (*recovery.Line, *config.Person, error) {
-	line, err := recovery.Verify(s.Config.Portal.RecoveryKey, s.Config.Portal.URL, text, time.Now())
-	if err == nil {
-		used, storeErr := s.Store.LineUsed(ctx, line.ID)
-		if storeErr != nil {
-			return nil, nil, storeErr
-		}
-		if used {
-			err = store.ErrUsed
-		}
+// line checks a signed line, and finds the account it names.
+func (s *Server) line(ctx context.Context, text string) (*line.Line, *accounts.Account, error) {
+	l, err := line.Verify(s.Config.Portal.LineKey, s.Config.Portal.URL, text, time.Now())
+	if err != nil {
+		return nil, nil, s.badLine(ctx, err)
+	}
+	about := l.Account
+	if about == nil {
+		about, err = s.Store.FindAccount(ctx, l.Who)
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil, problem{http.StatusNotFound, "No account has that email or username."}
 	}
 	if err != nil {
-		s.Events.Record(ctx, telemetry.RecoveryRefused, "error", err)
-		return nil, nil, problem{http.StatusForbidden, "That line isn't valid. It may have expired or been used. Ask for a new one."}
+		return nil, nil, err
 	}
-	person := s.Config.People.ByEmail(line.Email)
-	if person == nil {
-		return nil, nil, problem{http.StatusNotFound, "No account has that email."}
+	if err := s.Store.CheckLine(ctx, about.ID, stored(l)); errors.Is(err, store.ErrUsed) {
+		return nil, nil, s.badLine(ctx, err)
+	} else if err != nil {
+		return nil, nil, err
 	}
-	return line, person, nil
+	if about.Machine && (l.Purpose == line.AddPasskey || l.Purpose == line.StartOver) {
+		return nil, nil, problem{http.StatusBadRequest, "A machine has no passkeys."}
+	}
+	return l, about, nil
 }
 
-// Recovery is what a recovery line did, or the prompt it allows.
-type Recovery struct {
-	Name   string            `json:"name"`
-	Prompt *passkey.Creation `json:"prompt,omitempty" doc:"Absent if the line lifted a block."`
+// badLine records why a line was refused, and says little about it.
+func (s *Server) badLine(ctx context.Context, err error) problem {
+	s.Events.Record(ctx, telemetry.LineRefused, "error", err)
+	return problem{http.StatusForbidden, "That line isn't valid. It may have expired, been used, or be older than a later change. Ask for a new one."}
 }
 
-// RecoveryLine is a line, and a name for the passkey it may add.
-type RecoveryLine struct {
+// stored is what the store needs to know of a line.
+func stored(l *line.Line) store.Line { return store.Line{ID: l.ID, Created: l.Created.UnixMilli()} }
+
+// used records that a line did its work, and sends the change on.
+func (s *Server) used(ctx context.Context, l *line.Line, about *accounts.Account, event telemetry.Event) {
+	s.Events.Record(ctx, telemetry.LineUsed, "person", about.ID, "purpose", l.Purpose)
+	s.Events.Record(ctx, event, "person", about.ID)
+	s.Sender.Changed()
+}
+
+// permit is what a line allows a new passkey to do.
+func permit(l *line.Line) store.Permit {
+	return store.Permit{Line: stored(l), StartOver: l.Purpose == line.StartOver}
+}
+
+// LineResult is what a signed line did, or the prompt it allows.
+type LineResult struct {
+	Done   string            `json:"done" doc:"What has changed, or will once the passkey is made."`
+	Prompt *passkey.Creation `json:"prompt,omitempty" doc:"Absent if the line needs no passkey."`
+}
+
+// SignedLine is a line, and a name for the passkey it may add.
+type SignedLine struct {
 	Line string `json:"line"`
 	Name string `json:"name"`
 }
 
-// recover lifts a block, or prompts the device for a new passkey.
-func (s *Server) recover(ctx context.Context, in *body[RecoveryLine]) (*Recovery, error) {
-	line, person, err := s.line(ctx, in.Body.Line)
+// useLine makes the change a line asks for, or prompts the device for a new passkey.
+func (s *Server) useLine(ctx context.Context, in *body[SignedLine]) (*LineResult, error) {
+	l, about, err := s.line(ctx, in.Body.Line)
 	if err != nil {
 		return nil, err
 	}
-	if line.Purpose == recovery.Unblock {
-		if err := s.Store.Unblock(ctx, person.ID, line.ID); err != nil {
+	switch l.Purpose {
+	case line.SetAccount:
+		before, err := s.Store.Account(ctx, about.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return nil, err
 		}
-		s.Events.Record(ctx, telemetry.RecoveryUsed, "person", person.ID, "purpose", line.Purpose)
-		s.Events.Record(ctx, telemetry.PersonUnblocked, "person", person.ID)
-		s.Sender.Changed()
-		return &Recovery{Name: person.Name}, nil
+		if err := s.Store.SetAccount(ctx, *about, stored(l)); err != nil {
+			return nil, err
+		}
+		s.used(ctx, l, about, telemetry.AccountSaved)
+		return &LineResult{Done: saved(before, about)}, nil
+	case line.RemoveAccount:
+		if err := s.Store.RemoveAccount(ctx, about.ID, stored(l)); err != nil {
+			return nil, err
+		}
+		s.used(ctx, l, about, telemetry.AccountRemoved)
+		return &LineResult{Done: about.Name + " is removed."}, nil
+	case line.Unblock:
+		if err := s.Store.Unblock(ctx, about.ID, stored(l)); err != nil {
+			return nil, err
+		}
+		s.used(ctx, l, about, telemetry.PersonUnblocked)
+		return &LineResult{Done: about.Name + " is unblocked."}, nil
 	}
 	if _, err := cleanName(in.Body.Name); err != nil {
 		return nil, err
 	}
-	prompt, err := s.Passkeys.Register(ctx, browser(ctx), person.ID, store.Permit{Line: line.ID})
-	return &Recovery{person.Name, prompt}, err
+	done := "Passkey added for " + about.Name + "."
+	if l.Purpose == line.StartOver {
+		done = "This is now the only passkey of " + about.Name + ", who isn't blocked."
+	}
+	prompt, err := s.Passkeys.Register(ctx, browser(ctx), about.ID, permit(l))
+	return &LineResult{done, prompt}, err
 }
 
-// RecoveredPasskey is a new passkey, and the line that allows it.
-type RecoveredPasskey struct {
+// saved says what a line did to an account, so that one signed with the wrong ID doesn't go unnoticed.
+func saved(before, after *accounts.Account) string {
+	name := func(a *accounts.Account) string {
+		if a.Admin {
+			return a.Name + " (" + a.Username + ", an admin)"
+		}
+		return a.Name + " (" + a.Username + ")"
+	}
+	if before == nil {
+		return "Saved new account " + after.ID + ": " + name(after) + "."
+	}
+	return "Saved account " + after.ID + ": " + name(after) + ". It was " + name(before) + "."
+}
+
+// LinePasskey is a new passkey, and the line that allows it.
+type LinePasskey struct {
 	NewPasskey
 	Line string `json:"line"`
 }
 
-// recoverPasskey stores the passkey the device made, and uses up the line.
-func (s *Server) recoverPasskey(ctx context.Context, in *body[RecoveredPasskey]) (*Empty, error) {
-	line, person, err := s.line(ctx, in.Body.Line)
+// addByLine stores the passkey the device made, and uses up the line.
+func (s *Server) addByLine(ctx context.Context, in *body[LinePasskey]) (*Empty, error) {
+	l, about, err := s.line(ctx, in.Body.Line)
 	if err != nil {
 		return nil, err
 	}
-	if line.Purpose != recovery.AddPasskey {
+	if l.Purpose != line.AddPasskey && l.Purpose != line.StartOver {
 		return nil, problem{http.StatusBadRequest, "That line is for something else."}
 	}
-	out, err := s.storePasskey(ctx, store.Permit{Line: line.ID}, in.Body.NewPasskey)
+	blocked, err := s.Store.Blocked(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.storePasskey(ctx, permit(l), in.Body.NewPasskey)
 	if err == nil {
-		s.Events.Record(ctx, telemetry.RecoveryUsed, "person", person.ID, "purpose", line.Purpose)
+		s.Events.Record(ctx, telemetry.LineUsed, "person", about.ID, "purpose", l.Purpose)
+		if slices.Contains(blocked, about.ID) {
+			s.Events.Record(ctx, telemetry.PersonUnblocked, "person", about.ID)
+		}
 	}
 	return out, err
 }

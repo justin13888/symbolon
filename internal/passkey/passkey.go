@@ -11,6 +11,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/store"
 )
@@ -29,7 +30,6 @@ const (
 type Service struct {
 	webauthn *webauthn.WebAuthn
 	store    *store.Store
-	people   *config.People
 }
 
 // New accepts passkeys used on the server's own pages only.
@@ -48,7 +48,7 @@ func New(c *config.Config, s *store.Store) (*Service, error) {
 			UserVerification: protocol.VerificationRequired,
 		},
 	})
-	return &Service{w, s, c.People}, err
+	return &Service{w, s}, err
 }
 
 // Question is what the browser needs to ask for a passkey.
@@ -74,7 +74,7 @@ func (s *Service) Ask(ctx context.Context, browser, person, purpose string) (*Qu
 }
 
 // Check verifies the answer to a prompt for purpose, and returns who gave it and with which passkey.
-func (s *Service) Check(ctx context.Context, browser, purpose, id string, answer []byte) (*config.Person, []byte, error) {
+func (s *Service) Check(ctx context.Context, browser, purpose, id string, answer []byte) (*accounts.Account, []byte, error) {
 	_, session, err := s.take(ctx, browser, purpose, id)
 	if err != nil {
 		return nil, nil, err
@@ -89,10 +89,10 @@ func (s *Service) Check(ctx context.Context, browser, purpose, id string, answer
 	if err != nil {
 		return nil, nil, refused(err)
 	}
-	return found.(*user).Person, credential.ID, nil
+	return found.(*user).Account, credential.ID, nil
 }
 
-// Register prompts for a new passkey for person, allowed by a portal session or a recovery line.
+// Register prompts for a new passkey for person, allowed by a portal session or a signed line.
 func (s *Service) Register(ctx context.Context, browser, person string, by store.Permit) (*Creation, error) {
 	u, err := s.user(ctx, person)
 	if err != nil {
@@ -103,13 +103,16 @@ func (s *Service) Register(ctx context.Context, browser, person string, by store
 	switch {
 	case err != nil:
 		return nil, err
-	case slices.Contains(blocked, person):
+	case slices.Contains(blocked, person) && !by.StartOver:
 		return nil, store.ErrBlocked
-	case len(u.credentials) >= store.MaxPasskeys:
+	case len(u.credentials) >= store.MaxPasskeys && !by.StartOver:
 		return nil, store.ErrTooMany
 	}
-	options, session, err := s.webauthn.BeginRegistration(u,
-		webauthn.WithExclusions(webauthn.Credentials(u.credentials).CredentialDescriptors()))
+	exclude := webauthn.Credentials(u.credentials).CredentialDescriptors()
+	if by.StartOver {
+		exclude = nil // the device may hold one of those that are about to go
+	}
+	options, session, err := s.webauthn.BeginRegistration(u, webauthn.WithExclusions(exclude))
 	if err != nil {
 		return nil, err
 	}
@@ -178,6 +181,9 @@ func (s *Service) remember(ctx context.Context, browser string, c store.Ceremony
 // take returns what remember stored, once, and only for the same purpose.
 func (s *Service) take(ctx context.Context, browser, purpose, id string) (store.Ceremony, *webauthn.SessionData, error) {
 	c, err := s.store.TakeCeremony(ctx, browser, id)
+	if errors.Is(err, store.ErrBusy) {
+		return c, nil, err
+	}
 	if err != nil {
 		return c, nil, refused(err)
 	}
@@ -199,7 +205,7 @@ func refused(err error) error {
 
 // user is a person with their passkeys, as the library wants them.
 type user struct {
-	*config.Person
+	*accounts.Account
 	credentials []webauthn.Credential
 }
 
@@ -215,17 +221,20 @@ func (u *user) WebAuthnDisplayName() string { return u.Name }
 // WebAuthnCredentials returns the passkeys a signature is checked against.
 func (u *user) WebAuthnCredentials() []webauthn.Credential { return u.credentials }
 
-// user returns a person with their passkeys, if they're still in the people file.
+// user returns a person with their passkeys, if they still have an account.
 func (s *Service) user(ctx context.Context, id string) (*user, error) {
-	person := s.people.ByID(id)
-	if person == nil {
+	person, err := s.store.Account(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if person.Machine {
 		return nil, store.ErrNotFound
 	}
 	passkeys, err := s.store.Passkeys(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	u := &user{Person: person, credentials: make([]webauthn.Credential, len(passkeys))}
+	u := &user{Account: person, credentials: make([]webauthn.Credential, len(passkeys))}
 	for i, p := range passkeys {
 		if err := json.Unmarshal([]byte(p.Credential), &u.credentials[i]); err != nil {
 			return nil, err

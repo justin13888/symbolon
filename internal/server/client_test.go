@@ -14,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
-	"github.com/justin13888/symbolon/internal/recovery"
+	"github.com/justin13888/symbolon/internal/line"
+	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
@@ -34,7 +36,9 @@ type site struct {
 func start(t *testing.T) *site {
 	t.Helper()
 	c, _, keys := testkit.Configs(t)
-	return &site{run(t, c), c, keys}
+	s := &site{run(t, c), c, keys}
+	s.seed(t)
+	return s
 }
 
 func run(t *testing.T, c *config.Config) *Server {
@@ -47,13 +51,28 @@ func run(t *testing.T, c *config.Config) *Server {
 	return s
 }
 
-func (s *site) line(t *testing.T, purpose recovery.Purpose, email string) string {
+// seed saves testkit's accounts.
+func (s *site) seed(t *testing.T) {
 	t.Helper()
-	line, err := recovery.Sign(s.keys.Recovery, testkit.Portal, purpose, email, time.Now())
+	testkit.Seed(t, func(a accounts.Account, line string) error {
+		return s.store.SetAccount(t.Context(), a, store.Line{ID: line, Created: time.Now().Add(-time.Hour).UnixMilli()})
+	})
+}
+
+// line signs a line about someone.
+func (s *site) line(t *testing.T, purpose line.Purpose, who string) string {
+	t.Helper()
+	return s.sign(t, line.Line{Purpose: purpose, Who: who})
+}
+
+func (s *site) sign(t *testing.T, l line.Line) string {
+	t.Helper()
+	l.Audience = testkit.Portal
+	text, err := line.Sign(s.keys.Line, l, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return line
+	return text
 }
 
 // RoundTrip lets a client reach the server without a network.
@@ -145,16 +164,16 @@ func (b *browser) signIn(origin string, key *testkit.Passkey) (int, string) {
 	return status, out.Session
 }
 
-// recover uses a recovery line to register a new passkey.
+// recover uses a signed line to register a new passkey.
 func (b *browser) recover(line string) (int, *testkit.Passkey) {
 	b.t.Helper()
-	b.visit(testkit.Portal + "/recover")
+	b.visit(testkit.Portal + "/line")
 	var out struct{ Prompt prompt }
-	if status := b.post(testkit.Portal+"/api/recover/begin", fields{"line": line, "name": "phone"}, &out); status != http.StatusOK {
+	if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": line, "name": "phone"}, &out); status != http.StatusOK {
 		return status, nil
 	}
 	key := testkit.NewPasskey()
-	status := b.post(testkit.Portal+"/api/recover/add", fields{
+	status := b.post(testkit.Portal+"/api/lines/add-passkey", fields{
 		"line": line, "name": "key", "id": out.Prompt.ID, "answer": json.RawMessage(key.Register(b.t, testkit.Portal, out.Prompt.Options)),
 	}, nil)
 	return status, key
@@ -164,7 +183,7 @@ func (b *browser) recover(line string) (int, *testkit.Passkey) {
 func (s *site) member(t *testing.T, email string) (*browser, *testkit.Passkey) {
 	t.Helper()
 	b := newBrowser(t, s.Server)
-	status, key := b.recover(s.line(t, recovery.AddPasskey, email))
+	status, key := b.recover(s.line(t, line.AddPasskey, email))
 	if status != http.StatusOK {
 		t.Fatalf("recovering %s: %d", email, status)
 	}

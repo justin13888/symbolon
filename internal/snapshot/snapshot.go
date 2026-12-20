@@ -14,6 +14,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/store"
@@ -47,7 +48,6 @@ type message struct {
 // Sender pushes snapshots to the replica.
 type Sender struct {
 	target  *config.Target
-	people  *config.People
 	store   *store.Store
 	events  *telemetry.Recorder
 	client  *http.Client
@@ -55,13 +55,13 @@ type Sender struct {
 }
 
 // NewSender returns a sender for target, which may be nil if there's no replica.
-func NewSender(target *config.Target, people *config.People, s *store.Store, events *telemetry.Recorder) *Sender {
+func NewSender(target *config.Target, s *store.Store, events *telemetry.Recorder) *Sender {
 	client := &http.Client{
 		Timeout: 20 * time.Second,
 		// Following a redirect would let the replica aim requests at this server's own network.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return &Sender{target, people, s, events, client, make(chan struct{}, 1)}
+	return &Sender{target, s, events, client, make(chan struct{}, 1)}
 }
 
 // Changed sends a snapshot soon.
@@ -100,6 +100,9 @@ func (s *Sender) Send(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if state.Empty() {
+		return nil // sending it would empty the replica
+	}
 	payload, err := json.Marshal(message{s.target.Issuer, issued, state})
 	if err != nil {
 		return err
@@ -128,13 +131,13 @@ func (s *Sender) Send(ctx context.Context) error {
 	if err := json.Unmarshal(body, &sessions); err != nil {
 		return fmt.Errorf("replica's sessions: %w", err)
 	}
-	return s.store.Delivered(ctx, state, issued, s.plausible(sessions))
+	return s.store.Delivered(ctx, state, issued, plausible(sessions, state.Accounts))
 }
 
 // plausible drops sessions the replica can't really have.
-func (s *Sender) plausible(sessions []store.Session) []store.Session {
+func plausible(sessions []store.Session, known []accounts.Account) []store.Session {
 	return slices.DeleteFunc(sessions[:min(len(sessions), maxSessions)], func(one store.Session) bool {
-		return s.people.ByID(one.Person) == nil || one.ID == "" || len(one.ID)+len(one.Agent) > maxField ||
+		return !slices.ContainsFunc(known, func(a accounts.Account) bool { return a.ID == one.Person }) || one.ID == "" || len(one.ID)+len(one.Agent) > maxField ||
 			one.Created <= 0 || one.Created > time.Now().Add(time.Hour).UnixMilli()
 	})
 }
@@ -189,6 +192,9 @@ func (h *Receiver) apply(ctx context.Context, body []byte) error {
 	}
 	if age := time.Since(time.UnixMilli(m.Issued)); age.Abs() > skew {
 		return fmt.Errorf("snapshot is %s old", age.Round(time.Second))
+	}
+	if m.State.Empty() {
+		return errors.New("snapshot has no accounts")
 	}
 	return h.Store.Apply(ctx, m.State, m.Issued)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -31,20 +32,41 @@ func (s *Store) Passkeys(ctx context.Context, person string) ([]Passkey, error) 
 	return query(ctx, s.read, scanPasskey, selectPasskeys+"WHERE person = ? ORDER BY created, id", person)
 }
 
-// Permit is what allows a new passkey: a portal session, or a recovery line.
-type Permit struct{ Session, Line string }
+// Permit is what allows a new passkey: a portal session, or a signed line.
+type Permit struct {
+	Session string
+	Line    Line
+	// StartOver removes every other passkey, and a block, once the new one is made. Only a line may allow it.
+	StartOver bool
+}
 
 // String names the permit, to tie a prompt to it.
-func (p Permit) String() string { return "session=" + p.Session + " line=" + p.Line }
+func (p Permit) String() string {
+	return fmt.Sprintf("session=%s line=%s start-over=%t", p.Session, p.Line.ID, p.StartOver)
+}
 
-// AddPasskey stores a new passkey if its permit still holds, and uses up a recovery line.
+// AddPasskey stores a new passkey if its permit still holds, and uses up a line.
 func (s *Store) AddPasskey(ctx context.Context, p Passkey, by Permit) error {
 	return s.change(ctx, func(tx *sql.Tx) error {
-		if by.Line != "" {
-			if err := useLine(ctx, tx, by.Line); err != nil {
+		if by.Line.ID != "" {
+			if err := useLine(ctx, tx, p.Person, by.Line); err != nil {
 				return err
 			}
 		} else if err := tx.QueryRowContext(ctx, "SELECT id FROM sessions WHERE id = ? AND person = ?", by.Session, p.Person).Scan(new(string)); err != nil {
+			return notFound(err)
+		}
+		if by.StartOver && by.Line.ID != "" {
+			for _, remove := range []string{"DELETE FROM passkeys WHERE person = ?", "DELETE FROM blocks WHERE person = ?"} {
+				if _, err := tx.ExecContext(ctx, remove, p.Person); err != nil {
+					return err
+				}
+			}
+			if err := endAccess(ctx, tx, p.Person); err != nil {
+				return err
+			}
+		}
+		// The account may have been removed since the prompt.
+		if err := tx.QueryRowContext(ctx, "SELECT id FROM accounts WHERE id = ?", p.Person).Scan(new(string)); err != nil {
 			return notFound(err)
 		}
 		var count int
@@ -93,21 +115,23 @@ func (s *Store) Block(ctx context.Context, person string) error {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO blocks (person, created) VALUES (?, ?) ON CONFLICT DO NOTHING", person, now()); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE person = ?", person); err != nil {
+		if err := endBlocked(ctx, tx); err != nil {
 			return err
 		}
 		// The replica gets the latest state only, so it wouldn't learn of a block lifted before the next snapshot.
-		_, err := tx.ExecContext(ctx, `INSERT INTO ended (session) SELECT value ->> 'id'
-			FROM json_each((SELECT value FROM meta WHERE key = 'replica_sessions'))
-			WHERE value ->> 'person' = ? ON CONFLICT DO NOTHING`, person)
+		if err := endAccess(ctx, tx, person); err != nil {
+			return err
+		}
+		// A line signed before the block doesn't know of it.
+		_, err := tx.ExecContext(ctx, "UPDATE cutoffs SET line = ? WHERE account = ?", now(), person)
 		return err
 	})
 }
 
-// Unblock lifts a block and uses up the recovery line that allows it.
-func (s *Store) Unblock(ctx context.Context, person, line string) error {
+// Unblock lifts a block and uses up the line that allows it.
+func (s *Store) Unblock(ctx context.Context, person string, line Line) error {
 	return s.change(ctx, func(tx *sql.Tx) error {
-		if err := useLine(ctx, tx, line); err != nil {
+		if err := useLine(ctx, tx, person, line); err != nil {
 			return err
 		}
 		return one(tx.ExecContext(ctx, "DELETE FROM blocks WHERE person = ?", person))
@@ -125,18 +149,43 @@ func blocked(ctx context.Context, db queryer) ([]string, error) {
 		"SELECT person FROM blocks ORDER BY person")
 }
 
-// LineUsed reports whether a recovery line was already used.
-func (s *Store) LineUsed(ctx context.Context, id string) (used bool, err error) {
-	err = s.read.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM lines WHERE id = ?)", id).Scan(&used)
-	return used, err
+// Line is a signed line: its ID and when it was signed, in Unix milliseconds.
+type Line struct {
+	ID      string
+	Created int64
 }
 
-// useLine marks a recovery line as used, or returns ErrUsed.
-func useLine(ctx context.Context, tx *sql.Tx, id string) error {
+// inOrder is the rule that an account's lines count only in the order they were signed, so that an old one can't undo
+// what came after it. They're signed in whole seconds.
+const inOrder = "line <= ?2 + 999"
+
+// CheckLine returns ErrUsed if the line was already used, or is older than what has since happened to the account.
+func (s *Store) CheckLine(ctx context.Context, account string, l Line) error {
+	var refused bool
+	err := s.read.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM lines WHERE id = ?1)
+		OR EXISTS (SELECT 1 FROM cutoffs WHERE account = ?3 AND NOT `+inOrder+")", l.ID, l.Created, account).Scan(&refused)
+	if err == nil && refused {
+		return ErrUsed
+	}
+	return err
+}
+
+// useLine uses up a line, or returns ErrUsed as CheckLine does.
+func useLine(ctx context.Context, tx *sql.Tx, account string, l Line) error {
 	// A line lives 30 minutes; a day is well past that.
-	err := one(tx.ExecContext(ctx, "INSERT INTO lines (id, expires) VALUES (?, ?) ON CONFLICT DO NOTHING", id, now()+(24*time.Hour).Milliseconds()))
+	err := one(tx.ExecContext(ctx, "INSERT INTO lines (id, expires) VALUES (?, ?) ON CONFLICT DO NOTHING", l.ID, now()+(24*time.Hour).Milliseconds()))
+	if err == nil {
+		err = one(tx.ExecContext(ctx, `INSERT INTO cutoffs (account, line) VALUES (?1, ?2)
+			ON CONFLICT (account) DO UPDATE SET line = max(line, ?2) WHERE `+inOrder, account, l.Created))
+	}
 	if errors.Is(err, ErrNotFound) {
 		return ErrUsed
 	}
+	return err
+}
+
+// endAccess ends what the account could do until now, also on the replica.
+func endAccess(ctx context.Context, tx *sql.Tx, account string) error {
+	_, err := tx.ExecContext(ctx, "INSERT INTO cutoffs (account, access) VALUES (?1, ?2) ON CONFLICT (account) DO UPDATE SET access = ?2", account, now())
 	return err
 }

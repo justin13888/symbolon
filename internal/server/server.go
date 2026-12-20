@@ -53,7 +53,7 @@ func (s *Server) prepare() error {
 	if s.config.Portal != nil {
 		target = s.config.Portal.Target
 	}
-	s.sender = snapshot.NewSender(target, s.config.People, s.store, s.events)
+	s.sender = snapshot.NewSender(target, s.store, s.events)
 	passkeys, err := passkey.New(s.config, s.store)
 	if err != nil {
 		return err
@@ -89,11 +89,19 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		var changed, delivered, applied int64
 		changed, delivered, applied, err = s.store.Times(ctx)
 		gauges := map[string]float64{
-			fmt.Sprintf("symbolon_state_info{hash=%q}", state.Hash()):          1,
-			fmt.Sprintf("symbolon_people_info{hash=%q}", s.config.People.Hash): 1,
-			"symbolon_state_changed_timestamp_seconds":                         float64(changed) / 1000,
-			"symbolon_state_delivered_timestamp_seconds":                       float64(delivered) / 1000,
-			"symbolon_state_applied_timestamp_seconds":                         float64(applied) / 1000,
+			fmt.Sprintf("symbolon_state_info{hash=%q}", state.Hash()): 1,
+			"symbolon_state_changed_timestamp_seconds":                float64(changed) / 1000,
+			"symbolon_state_delivered_timestamp_seconds":              float64(delivered) / 1000,
+			"symbolon_state_applied_timestamp_seconds":                float64(applied) / 1000,
+		}
+		for _, a := range state.Accounts {
+			var last time.Time // a machine works until its last secret ends
+			for _, secret := range a.Secrets {
+				last = later(last, secret.Expires)
+			}
+			if a.Machine {
+				gauges[fmt.Sprintf("symbolon_machine_secret_expires_timestamp_seconds{account=%q}", a.ID)] = float64(max(last.Unix(), 0))
+			}
 		}
 		for _, key := range s.config.SigningKeys {
 			gauges[fmt.Sprintf("symbolon_signing_key_info{kid=%q}", config.KeyID(key))] = 1
@@ -107,6 +115,14 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(ctx, "metrics", "error", err)
 		http.Error(w, "can't read the database", http.StatusInternalServerError)
 	}
+}
+
+// later returns the later of two times.
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 // Run serves until ctx ends, then finishes what's in progress.

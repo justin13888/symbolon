@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"slices"
 
+	"github.com/BurntSushi/toml"
+
 	"github.com/justin13888/symbolon/internal/store"
 )
 
@@ -27,14 +29,16 @@ type Session struct {
 	Apps    []string `json:"apps"`
 }
 
-// Person is someone an admin looks after.
+// Person is a person or machine an admin looks after.
 type Person struct {
 	ID       string    `json:"id"`
 	Name     string    `json:"name"`
-	Email    string    `json:"email"`
+	Email    string    `json:"email" doc:"A machine's username instead."`
 	Passkeys int       `json:"passkeys"`
 	Blocked  bool      `json:"blocked"`
 	Self     bool      `json:"self"`
+	Machine  bool      `json:"machine"`
+	Record   string    `json:"record" doc:"The whole account as TOML, to edit and sign again."`
 	Sessions []Session `json:"sessions"`
 }
 
@@ -72,12 +76,23 @@ func (s *Server) portal(ctx context.Context, me *account) (*Portal, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, person := range s.Config.People.All() {
+	all, err := s.Store.Accounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, person := range all {
 		passkeys, err := s.Store.Passkeys(ctx, person.ID)
 		if err != nil {
 			return nil, err
 		}
-		row := Person{person.ID, person.Name, person.Email, len(passkeys), slices.Contains(blocked, person.ID), person.ID == me.ID, []Session{}}
+		record, err := toml.Marshal(person)
+		if err != nil {
+			return nil, err
+		}
+		row := Person{
+			ID: person.ID, Name: person.Name, Email: cmp.Or(person.Email, person.Username), Passkeys: len(passkeys),
+			Blocked: slices.Contains(blocked, person.ID), Self: person.ID == me.ID, Machine: person.Machine, Record: string(record), Sessions: []Session{},
+		}
 		if !row.Self {
 			row.Sessions = orEmpty(sessions[person.ID])
 		}

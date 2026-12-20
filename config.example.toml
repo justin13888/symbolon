@@ -2,11 +2,12 @@
 
 issuer = "https://auth.example.com"
 # The domain passkeys belong to. Servers that share passkeys share this.
+# A second server under the same domain can't use people's passkeys here, but a hostile one could get browsers to drop
+# them. A hardware key that an admin never uses there is safe from that.
 rp_id = "example.com"
 # How long a sign-in lasts. Each app may override it.
 session = "12h"
 database = "/data/symbolon.db"
-people = "/etc/symbolon/people.toml"
 # `symbolon keygen signing`. The first signs; the others are still accepted, for rotation.
 signing_keys = ["/etc/symbolon/signing.pem"]
 listen = ":8080"
@@ -20,10 +21,10 @@ accent = "#4f86c6"
 # On the one server where people manage their passkeys.
 [portal]
 url = "https://account.example.com"
-# `symbolon keygen hybrid` makes the private key, `symbolon public` prints this half.
-recovery_key = "symbolon-public-v1.…"
+# Checks signed lines. `symbolon keygen hybrid` makes the private key, `symbolon public` prints this half.
+line_key = "symbolon-public-v1.…"
 
-# Optional: a second server that gets a copy of the passkeys and blocks.
+# Optional: a second server that gets a copy of the accounts, passkeys and blocks.
 [portal.replica]
 issuer = "https://auth2.example.com"
 # The link must prove it reaches the replica: WireGuard, or https.

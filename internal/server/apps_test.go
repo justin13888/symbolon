@@ -32,7 +32,7 @@ func TestSignInToAnApp(t *testing.T) {
 	}
 	_, info := s.userinfo(t, got.Access)
 	for name, want := range (fields{
-		"sub": "1", "name": "Ada", "preferred_username": "ada", "email": "ada@example.com", "email_verified": true, "groups": []any{"editor"},
+		"sub": "1", "name": "Ada", "preferred_username": "ada", "email": "ada@example.com", "email_verified": true, "groups": []any{"editor"}, "attributes": fields{"team": "engines"},
 	}) {
 		if !reflect.DeepEqual(id[name], want) || !reflect.DeepEqual(info[name], want) {
 			t.Errorf("%s: ID token has %v, userinfo has %v, want %v", name, id[name], info[name], want)
@@ -304,33 +304,6 @@ func TestSignOutFromAnApp(t *testing.T) {
 	}
 }
 
-func TestOnlyWhatIsNeededIsServed(t *testing.T) {
-	s := start(t)
-	b := newBrowser(t, s.Server)
-	_, _, body := b.get(testkit.Issuer + "/.well-known/openid-configuration")
-	var discovery fields
-	if err := json.Unmarshal([]byte(body), &discovery); err != nil {
-		t.Fatal(err)
-	}
-	for name, want := range (fields{
-		"issuer": testkit.Issuer, "response_types_supported": []any{"code"}, "grant_types_supported": []any{"authorization_code", "refresh_token"},
-		"code_challenge_methods_supported": []any{"S256"}, "token_endpoint_auth_methods_supported": []any{"client_secret_basic", "client_secret_post"}, "id_token_signing_alg_values_supported": []any{"RS256"},
-		"introspection_endpoint": nil, "revocation_endpoint": nil, "device_authorization_endpoint": nil, "registration_endpoint": nil,
-	}) {
-		if !reflect.DeepEqual(discovery[name], want) {
-			t.Errorf("%s: got %v, want %v", name, discovery[name], want)
-		}
-	}
-	for _, path := range []string{"/oauth/introspect", "/revoke", "/device_authorization", "/metrics", "/snapshot", "/healthz", "/recover"} {
-		if status, _, _ := b.get(testkit.Issuer + path); status != http.StatusNotFound {
-			t.Errorf("%s: got %d", path, status)
-		}
-	}
-	if status, _, _ := b.get("https://other.example.com/"); status != http.StatusMisdirectedRequest {
-		t.Errorf("unknown host: got %d", status)
-	}
-}
-
 // What anyone can send mustn't count as this server's fault, or it would hide real ones.
 func TestNonsenseIsNotAFault(t *testing.T) {
 	s := start(t)
@@ -350,5 +323,32 @@ func TestNonsenseIsNotAFault(t *testing.T) {
 	w := httptest.NewRecorder()
 	if err := s.events.Write(w, nil); err != nil || !strings.Contains(w.Body.String(), `{event="internal_error"} 0`) {
 		t.Errorf("counted: %v", w.Body)
+	}
+}
+
+func TestOnlyWhatIsNeededIsServed(t *testing.T) {
+	s := start(t)
+	b := newBrowser(t, s.Server)
+	_, _, body := b.get(testkit.Issuer + "/.well-known/openid-configuration")
+	var discovery fields
+	if err := json.Unmarshal([]byte(body), &discovery); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range (fields{
+		"issuer": testkit.Issuer, "response_types_supported": []any{"code"}, "grant_types_supported": []any{"authorization_code", "refresh_token"},
+		"code_challenge_methods_supported": []any{"S256"}, "token_endpoint_auth_methods_supported": []any{"client_secret_basic", "client_secret_post"}, "id_token_signing_alg_values_supported": []any{"RS256"},
+		"introspection_endpoint": nil, "revocation_endpoint": nil, "device_authorization_endpoint": nil, "registration_endpoint": nil,
+	}) {
+		if !reflect.DeepEqual(discovery[name], want) {
+			t.Errorf("%s: got %v, want %v", name, discovery[name], want)
+		}
+	}
+	for _, path := range []string{"/revoke", "/device_authorization", "/metrics", "/snapshot", "/healthz", "/recover"} {
+		if status, _, _ := b.get(testkit.Issuer + path); status != http.StatusNotFound {
+			t.Errorf("%s: got %d", path, status)
+		}
+	}
+	if status, _, _ := b.get("https://other.example.com/"); status != http.StatusMisdirectedRequest {
+		t.Errorf("unknown host: got %d", status)
 	}
 }

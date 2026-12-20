@@ -10,6 +10,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/testkit"
 )
 
 const browser, hour = "browser", time.Hour
@@ -17,6 +20,23 @@ const browser, hour = "browser", time.Hour
 func open(t *testing.T) *Store {
 	t.Helper()
 	return openAt(t, filepath.Join(t.TempDir(), "test.db"))
+}
+
+// signed returns a line signed now.
+func signed(id string) Line { return Line{id, now()} }
+
+// seed saves testkit's accounts.
+func seed(t *testing.T, s *Store) {
+	t.Helper()
+	testkit.Seed(t, func(a accounts.Account, line string) error { return s.SetAccount(t.Context(), a, signed(line)) })
+}
+
+// openSeeded returns a store with testkit's accounts.
+func openSeeded(t *testing.T) *Store {
+	t.Helper()
+	s := open(t)
+	seed(t, s)
+	return s
 }
 
 func openAt(t *testing.T, path string) *Store {
@@ -49,7 +69,7 @@ func check(t *testing.T, got, want error) {
 func addPasskeys(t *testing.T, s *Store, person string, ids ...string) {
 	t.Helper()
 	for _, id := range ids {
-		check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte(id), Person: person, Credential: "{}"}, Permit{Line: "line for " + id}), nil)
+		check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte(id), Person: person, Credential: "{}"}, Permit{Line: signed("line for " + id)}), nil)
 	}
 }
 
@@ -66,7 +86,7 @@ func signIn(t *testing.T, s *Store, person, passkey string) (session, code strin
 }
 
 func TestLastTwoPasskeysStay(t *testing.T) {
-	s := open(t)
+	s := openSeeded(t)
 	addPasskeys(t, s, "1", "a", "b", "c")
 	addPasskeys(t, s, "2", "d")
 	check(t, s.RemovePasskey(t.Context(), "1", []byte("d")), ErrNotFound)
@@ -75,16 +95,16 @@ func TestLastTwoPasskeysStay(t *testing.T) {
 }
 
 func TestRecoveryLineWorksOnce(t *testing.T) {
-	s := open(t)
-	check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte("a"), Person: "1"}, Permit{Line: "line"}), nil)
-	check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte("b"), Person: "1"}, Permit{Line: "line"}), ErrUsed)
+	s := openSeeded(t)
+	check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte("a"), Person: "1"}, Permit{Line: signed("line")}), nil)
+	check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte("b"), Person: "1"}, Permit{Line: signed("line")}), ErrUsed)
 	if got := must[[]Passkey](t)(s.Passkeys(t.Context(), "1")); len(got) != 1 {
 		t.Errorf("got %d passkeys, want 1", len(got))
 	}
 }
 
 func TestNewPasskeyNeedsItsSession(t *testing.T) {
-	s, ctx := open(t), t.Context()
+	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a", "b", "stolen")
 	addPasskeys(t, s, "2", "c")
 	session := must[string](t)(s.CreateSession(ctx, browser, "1", []byte("stolen"), "", true, hour))
@@ -98,15 +118,15 @@ func TestNewPasskeyNeedsItsSession(t *testing.T) {
 }
 
 func TestPasskeysAreLimited(t *testing.T) {
-	s := open(t)
+	s := openSeeded(t)
 	for i := range MaxPasskeys {
 		addPasskeys(t, s, "1", string(rune('a'+i)))
 	}
-	check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte("z"), Person: "1"}, Permit{Line: "line"}), ErrTooMany)
+	check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte("z"), Person: "1"}, Permit{Line: signed("line")}), ErrTooMany)
 }
 
 func TestBlockedPersonLeavesTheState(t *testing.T) {
-	s, ctx := open(t), t.Context()
+	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
 	addPasskeys(t, s, "2", "b")
 	check(t, s.Block(ctx, "2"), nil)
@@ -116,7 +136,7 @@ func TestBlockedPersonLeavesTheState(t *testing.T) {
 }
 
 func TestFloodOnlyPushesOutItsOwn(t *testing.T) {
-	s, ctx := open(t), t.Context()
+	s, ctx := openSeeded(t), t.Context()
 	admin := must[string](t)(s.CreateCeremony(ctx, browser, Ceremony{Person: "1"}))
 	first := must[string](t)(s.CreateCeremony(ctx, browser, Ceremony{}))
 	request := must[string](t)(s.CreateRequest(ctx, browser, "{}"))
@@ -144,7 +164,7 @@ func TestFloodOnlyPushesOutItsOwn(t *testing.T) {
 }
 
 func TestOldestSessionsMakeRoom(t *testing.T) {
-	s, ctx := open(t), t.Context()
+	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
 	addPasskeys(t, s, "2", "b")
 	other := must[string](t)(s.CreateSession(ctx, browser, "2", []byte("b"), "", false, hour))
@@ -173,7 +193,7 @@ func TestWhatEndsAccess(t *testing.T) {
 	}
 	for name, end := range ends {
 		t.Run(name, func(t *testing.T) {
-			s, ctx := open(t), t.Context()
+			s, ctx := openSeeded(t), t.Context()
 			addPasskeys(t, s, "1", "a", "b", "c")
 			session, code := signIn(t, s, "1", "a")
 			_, _, grant, err := s.Redeem(ctx, code)
@@ -193,19 +213,19 @@ func TestWhatEndsAccess(t *testing.T) {
 }
 
 func TestBlockedPersonCantReturn(t *testing.T) {
-	s, ctx := open(t), t.Context()
+	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
 	check(t, s.Block(ctx, "1"), nil)
 	_, err := s.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour)
 	check(t, err, ErrBlocked)
-	check(t, s.AddPasskey(ctx, Passkey{ID: []byte("b"), Person: "1"}, Permit{Line: "line"}), ErrBlocked)
-	check(t, s.Unblock(ctx, "1", "line"), nil)
+	check(t, s.AddPasskey(ctx, Passkey{ID: []byte("b"), Person: "1"}, Permit{Line: signed("line")}), ErrBlocked)
+	check(t, s.Unblock(ctx, "1", signed("line")), nil)
 	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
-	check(t, s.Unblock(ctx, "1", "line"), ErrUsed)
+	check(t, s.Unblock(ctx, "1", signed("line")), ErrUsed)
 }
 
 func TestCodeReplayEndsTheGrant(t *testing.T) {
-	s, ctx := open(t), t.Context()
+	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
 	_, code := signIn(t, s, "1", "a")
 	_, _, grant, err := s.Redeem(ctx, code)
@@ -220,6 +240,7 @@ func TestCodeReplayEndsTheGrant(t *testing.T) {
 func TestCodeRedeemedOnceByTwoProcesses(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 	s, other := openAt(t, path), openAt(t, path)
+	seed(t, s)
 	addPasskeys(t, s, "1", "a")
 	_, code := signIn(t, s, "1", "a")
 	var wait sync.WaitGroup
@@ -246,7 +267,7 @@ func TestCodeRedeemedOnceByTwoProcesses(t *testing.T) {
 }
 
 func TestRequestBelongsToItsBrowser(t *testing.T) {
-	s, ctx := open(t), t.Context()
+	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
 	request := must[string](t)(s.CreateRequest(ctx, "attacker", "data"))
 	_, _, err := s.Request(ctx, browser, request)
@@ -256,7 +277,7 @@ func TestRequestBelongsToItsBrowser(t *testing.T) {
 }
 
 func TestCeremony(t *testing.T) {
-	s, ctx := open(t), t.Context()
+	s, ctx := openSeeded(t), t.Context()
 	id := must[string](t)(s.CreateCeremony(ctx, browser, Ceremony{Purpose: "sign-in"}))
 	_, err := s.TakeCeremony(ctx, "other", id)
 	check(t, err, ErrNotFound)
@@ -266,7 +287,7 @@ func TestCeremony(t *testing.T) {
 }
 
 func TestPurgeKeepsWhatIsLive(t *testing.T) {
-	s, ctx := open(t), t.Context()
+	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
 	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "old", false, -hour))
 	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "live", false, hour))
@@ -280,6 +301,7 @@ func TestPurgeKeepsWhatIsLive(t *testing.T) {
 func TestReadsDontWaitForWriters(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 	s, other, ctx := openAt(t, path), openAt(t, path), t.Context()
+	seed(t, s)
 	addPasskeys(t, s, "1", "a")
 	waiting := make(chan error, 1)
 	check(t, other.tx(ctx, func(tx *sql.Tx) error {
@@ -298,27 +320,49 @@ func TestReadsDontWaitForWriters(t *testing.T) {
 	check(t, <-waiting, nil)
 }
 
-// A block lifted before the replica hears of it must still end the person's sessions there.
+// A block lifted before the replica hears of it must still end what the account had there, even if the replica never
+// reported it.
 func TestShortBlockReachesTheReplica(t *testing.T) {
-	home, replica, ctx := open(t), open(t), t.Context()
+	home, replica, ctx := openSeeded(t), openSeeded(t), t.Context()
 	addPasskeys(t, home, "1", "a")
 	addPasskeys(t, home, "2", "b")
 	issued := now()
-	first := must[State](t)(home.State(ctx))
-	check(t, replica.Apply(ctx, first, issued), nil)
+	check(t, replica.Apply(ctx, must[State](t)(home.State(ctx)), issued), nil)
 	must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
 	kept := must[string](t)(replica.CreateSession(ctx, browser, "2", []byte("b"), "", false, hour))
-	check(t, home.Delivered(ctx, first, issued, must[[]Session](t)(replica.Sessions(ctx))), nil)
-	check(t, home.Block(ctx, "1"), nil)
-	check(t, home.Unblock(ctx, "1", "line"), nil)
-	check(t, replica.Apply(ctx, must[State](t)(home.State(ctx)), issued+1), nil)
+	secret := testkit.Accounts()[2].Secrets[0].Hash
+	token := must[string](t)(replica.CreateMachineToken(ctx, "3", secret, "notes", hour))
+	// The replica's clock is ahead.
+	_, err := replica.db.ExecContext(ctx, "UPDATE sessions SET created = created + 90000")
+	check(t, err, nil)
+	for _, id := range []string{"1", "3"} {
+		check(t, home.Block(ctx, id), nil)
+		check(t, home.Unblock(ctx, id, signed("unblock "+id)), nil)
+	}
+	time.Sleep(2 * time.Millisecond)
+	state := must[State](t)(home.State(ctx))
+	check(t, replica.Apply(ctx, state, issued+1), nil)
 	if left := must[[]Session](t)(replica.Sessions(ctx)); len(left) != 1 || left[0].ID != kept {
 		t.Errorf("got %+v, want only the other person's session", left)
+	}
+	if _, _, err := replica.MachineToken(ctx, token, "notes"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the machine's token: %v", err)
+	}
+	// What they start afterwards stays, also when the replica's clock is behind.
+	must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
+	_, err = replica.db.ExecContext(ctx, "UPDATE sessions SET created = created - 90000")
+	check(t, err, nil)
+	check(t, replica.Apply(ctx, state, issued+2), nil)
+	if left := must[[]Session](t)(replica.Sessions(ctx)); len(left) != 2 {
+		t.Errorf("got %+v, want the new session too", left)
+	}
+	if got := must[State](t)(replica.State(ctx)); got.Hash() != state.Hash() {
+		t.Error("the replica's hash differs after applying")
 	}
 }
 
 func TestReplication(t *testing.T) {
-	home, replica, ctx := open(t), open(t), t.Context()
+	home, replica, ctx := openSeeded(t), openSeeded(t), t.Context()
 	addPasskeys(t, home, "1", "a", "b", "c")
 	addPasskeys(t, home, "2", "d")
 	issued := now()
@@ -351,7 +395,7 @@ func TestReplication(t *testing.T) {
 	// An answer to an older state, from another process, arrives now. It must not withdraw the request.
 	check(t, home.Delivered(ctx, late, issued-1, nil), nil)
 	asked := must[State](t)(home.State(ctx))
-	if len(asked.Ended) != 2 || len(must[[]Session](t)(home.ReplicaSessions(ctx))) == 0 {
+	if len(asked.Ended) != 1 || len(must[[]Session](t)(home.ReplicaSessions(ctx))) == 0 {
 		t.Errorf("a late answer changed what was asked: %+v", asked.Ended)
 	}
 	check(t, home.Delivered(ctx, asked, issued+1, left), nil)
@@ -362,9 +406,10 @@ func TestReplication(t *testing.T) {
 
 // A flood of what anyone can send is turned away, and doesn't hold up what needs a session.
 func TestFloodIsTurnedAway(t *testing.T) {
-	s, ctx := open(t), t.Context()
+	s, ctx := openSeeded(t), t.Context()
+	prompt := must[string](t)(s.CreateCeremony(ctx, browser, Ceremony{}))
 	for range maxWaiting {
-		for _, waiting := range []turns{s.requests, s.prompts} {
+		for _, waiting := range []turns{s.requests, s.prompts, s.machines} {
 			waiting <- struct{}{}
 		}
 	}
@@ -372,9 +417,23 @@ func TestFloodIsTurnedAway(t *testing.T) {
 	check(t, err, ErrBusy)
 	_, err = s.CreateCeremony(ctx, browser, Ceremony{})
 	check(t, err, ErrBusy)
-	must[string](t)(s.CreateCeremony(ctx, browser, Ceremony{Person: "1"}))
+	_, err = s.CreateMachineToken(ctx, "3", "hash", "notes", hour)
+	check(t, err, ErrBusy)
+	_, err = s.TakeCeremony(ctx, browser, prompt)
+	check(t, err, ErrBusy)
+	must[Ceremony](t)(s.TakeCeremony(ctx, browser, must[string](t)(s.CreateCeremony(ctx, browser, Ceremony{Person: "1"}))))
 	check(t, s.Block(ctx, "1"), nil)
 	<-s.requests
 	must[string](t)(s.CreateRequest(ctx, browser, "data"))
 	must[string](t)(s.CreateRequest(ctx, browser, "a turn is given back"))
+}
+
+// The signing machine's clock may be ahead by what a line's check allows. Order must hold then too.
+func TestLinesFromAClockAheadKeepTheirOrder(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	older, newer := Line{"older", now() + 2000}, Line{"newer", now() + 4000}
+	check(t, s.SetAccount(ctx, testkit.Accounts()[1], newer), nil)
+	check(t, s.SetAccount(ctx, testkit.Accounts()[1], older), ErrUsed)
+	check(t, s.CheckLine(ctx, "2", older), ErrUsed)
+	check(t, s.CheckLine(ctx, "2", Line{"next", newer.Created + 1000}), nil)
 }

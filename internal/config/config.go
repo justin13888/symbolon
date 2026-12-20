@@ -18,6 +18,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/hybrid"
 )
 
@@ -29,14 +30,12 @@ type Config struct {
 	Listen         string   `toml:"listen"`
 	InternalListen string   `toml:"internal_listen"`
 	Database       string   `toml:"database"`
-	PeopleFile     string   `toml:"people"`
 	SigningFiles   []string `toml:"signing_keys"`
 	Brand          Brand    `toml:"brand"`
 	Portal         *Portal  `toml:"portal"`
 	Replica        *Replica `toml:"replica"`
 	Apps           []*App   `toml:"app"`
 
-	People *People `toml:"-"`
 	// SigningKeys sign ID tokens: the first signs, all are published.
 	SigningKeys []*rsa.PrivateKey `toml:"-"`
 }
@@ -49,11 +48,11 @@ type Brand struct {
 
 // Portal is set on the one server where people manage their passkeys.
 type Portal struct {
-	URL             string  `toml:"url"`
-	RecoveryKeyText string  `toml:"recovery_key"`
-	Target          *Target `toml:"replica"`
+	URL         string  `toml:"url"`
+	LineKeyText string  `toml:"line_key"`
+	Target      *Target `toml:"replica"`
 
-	RecoveryKey *hybrid.PublicKey `toml:"-"`
+	LineKey *hybrid.PublicKey `toml:"-"`
 }
 
 // Target is the replica a portal sends its passkeys and blocks to.
@@ -106,11 +105,7 @@ func (d *Duration) UnmarshalText(text []byte) error {
 // Load reads the file at path and everything it names, and reports every problem at once.
 func Load(path string) (*Config, error) {
 	c := &Config{Listen: ":8080", InternalListen: ":9090"}
-	if err := decode(path, c); err != nil {
-		return nil, err
-	}
-	var err error
-	if c.People, err = loadPeople(c.PeopleFile); err != nil {
+	if err := Decode(path, c); err != nil {
 		return nil, err
 	}
 	if err := errors.Join(c.checkServer(), c.checkKeys(), c.checkApps()); err != nil {
@@ -119,8 +114,8 @@ func Load(path string) (*Config, error) {
 	return c, nil
 }
 
-// decode reads a TOML file, and refuses settings it doesn't know.
-func decode(path string, into any) error {
+// Decode reads a TOML file, and refuses settings it doesn't know.
+func Decode(path string, into any) error {
 	meta, err := toml.DecodeFile(path, into)
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
@@ -216,8 +211,8 @@ func (c *Config) checkKeys() error {
 		}
 	}
 	if c.Portal != nil {
-		if c.Portal.RecoveryKey, err = hybrid.ParsePublicKey(c.Portal.RecoveryKeyText); err != nil {
-			errs = append(errs, fmt.Errorf("portal.recovery_key: %w", err))
+		if c.Portal.LineKey, err = hybrid.ParsePublicKey(c.Portal.LineKeyText); err != nil {
+			errs = append(errs, fmt.Errorf("portal.line_key: %w", err))
 		}
 		if t := c.Portal.Target; t != nil {
 			if err := c.checkOrigin(t.Issuer); err != nil {
@@ -234,8 +229,8 @@ func (c *Config) checkKeys() error {
 			}
 			if err != nil {
 				errs = append(errs, fmt.Errorf("portal.replica.key: %w", err))
-			} else if t.Key.Public().String() == strings.TrimSpace(c.Portal.RecoveryKeyText) {
-				errs = append(errs, errors.New("portal.replica.key must not be the recovery key"))
+			} else if t.Key.Public().String() == strings.TrimSpace(c.Portal.LineKeyText) {
+				errs = append(errs, errors.New("portal.replica.key must not be the line key"))
 			}
 		}
 	}
@@ -269,9 +264,6 @@ func KeyID(key *rsa.PrivateKey) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// identifier is how an app's ID must look, so that it needs no escaping anywhere.
-var identifier = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
-
 // checkApps loads each app's secret, and refuses settings that would weaken its sign-in.
 func (c *Config) checkApps() error {
 	var errs []error
@@ -280,7 +272,7 @@ func (c *Config) checkApps() error {
 		fail := func(format string, args ...any) {
 			errs = append(errs, fmt.Errorf("app %q: %w", app.ID, fmt.Errorf(format, args...)))
 		}
-		if !identifier.MatchString(app.ID) || seen[app.ID] {
+		if !accounts.Identifier.MatchString(app.ID) || seen[app.ID] {
 			fail("id must be unique, and lowercase letters, digits, '-', '_' or '.'")
 		}
 		seen[app.ID] = true
@@ -304,13 +296,6 @@ func (c *Config) checkApps() error {
 			u, err := url.Parse(uri)
 			if err != nil || u.Host == "" || u.Fragment != "" || (u.Scheme != "https" && !isLocalhost(u.Hostname())) {
 				fail("%q must be an https URL without a fragment", uri)
-			}
-		}
-	}
-	for _, person := range c.People.list {
-		for id := range person.Apps {
-			if !seen[id] {
-				errs = append(errs, fmt.Errorf("person %s: no app %q", person.ID, id))
 			}
 		}
 	}

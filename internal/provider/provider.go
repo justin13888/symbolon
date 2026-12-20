@@ -60,7 +60,7 @@ func New(c *config.Config, s *store.Store, events *telemetry.Recorder) (*Provide
 		AuthMethodPost:           true,
 		GrantTypeRefreshToken:    true,
 		SupportedScopes:          []string{oidc.ScopeOpenID, oidc.ScopeProfile, oidc.ScopeEmail, oidc.ScopeOfflineAccess},
-		SupportedClaims:          []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "amr", "name", "preferred_username", "email", "email_verified", "groups"},
+		SupportedClaims:          []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "amr", "name", "preferred_username", "email", "email_verified", "groups", "attributes"},
 
 		AuthorizationResponseIssParameterSupported: true,
 	}, storage, op.StaticIssuer(c.Issuer), options...)
@@ -110,8 +110,8 @@ func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 	d := op.CreateDiscoveryConfig(r.Context(), p.op, p.storage)
 	d.ResponseTypesSupported = []string{string(oidc.ResponseTypeCode)}
 	d.GrantTypesSupported = []oidc.GrantType{oidc.GrantTypeCode, oidc.GrantTypeRefreshToken}
-	d.IntrospectionEndpoint, d.RevocationEndpoint, d.DeviceAuthorizationEndpoint = "", "", ""
-	d.IntrospectionEndpointAuthMethodsSupported, d.RevocationEndpointAuthMethodsSupported = nil, nil
+	d.RevocationEndpoint, d.DeviceAuthorizationEndpoint, d.RevocationEndpointAuthMethodsSupported = "", "", nil
+	d.IntrospectionEndpoint, d.IntrospectionEndpointAuthMethodsSupported = "", nil
 	d.IntrospectionEndpointAuthSigningAlgValuesSupported, d.RevocationEndpointAuthSigningAlgValuesSupported = nil, nil
 	d.TokenEndpointAuthMethodsSupported = []oidc.AuthMethod{oidc.AuthMethodBasic, oidc.AuthMethodPost}
 	w.Header().Set("Content-Type", "application/json")
@@ -130,7 +130,11 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	switch grant := oidc.GrantType(r.FormValue("grant_type")); grant {
 	case oidc.GrantTypeRefreshToken:
 		// The library would call a fault here invalid_grant, and the app would drop a good session.
-		if _, err := p.storage.store.ByRefresh(r.Context(), r.FormValue("refresh_token")); err != nil && !errors.Is(err, store.ErrNotFound) {
+		g, err := p.storage.store.ByRefresh(r.Context(), r.FormValue("refresh_token"))
+		if err == nil {
+			_, err = p.storage.store.Account(r.Context(), g.Person)
+		}
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			op.RequestError(w, r, oidc.ErrServerError().WithParent(err), nil)
 			return
 		}
@@ -174,8 +178,11 @@ var (
 
 // Continue signs a session in to the app that made the request, and returns where to send the browser.
 func (p *Provider) Continue(ctx context.Context, r *Request, app *config.App, s store.Session) (string, error) {
-	person := p.storage.config.People.ByID(s.Person)
-	if person == nil || !person.CanUse(app.ID) {
+	person, err := p.storage.store.Account(ctx, s.Person)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return "", err
+	}
+	if err != nil || !person.CanUse(app.ID) {
 		p.storage.events.Record(ctx, telemetry.AppRefused, "person", s.Person, "app", app.ID)
 		return "", ErrNoAccess
 	}

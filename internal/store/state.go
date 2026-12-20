@@ -8,17 +8,31 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+
+	"github.com/justin13888/symbolon/internal/accounts"
 )
 
 // State is what the portal owns and its replica copies.
 type State struct {
-	Passkeys []Passkey `json:"passkeys"`
-	Blocked  []string  `json:"blocked"`
+	Accounts []accounts.Account `json:"accounts"`
+	Passkeys []Passkey          `json:"passkeys"`
+	Blocked  []string           `json:"blocked"`
 	// Ended are the replica's sessions to end.
 	Ended []string `json:"ended"`
+	// Cutoffs are when accounts last lost all access, in Unix milliseconds.
+	Cutoffs []Cutoff `json:"cutoffs"`
 }
 
-// Hash names the passkeys and blocks, so two servers can be compared.
+// Cutoff is when an account last lost all access. The replica ends what it has there when the time changes.
+type Cutoff struct {
+	Account string `json:"account"`
+	Access  int64  `json:"access"`
+}
+
+// Empty reports whether no account was ever saved or removed: the database is new, perhaps by mistake.
+func (s State) Empty() bool { return len(s.Accounts) == 0 && len(s.Cutoffs) == 0 }
+
+// Hash names the accounts, passkeys and blocks, so two servers can be compared.
 func (s State) Hash() string {
 	s.Ended = nil
 	raw, _ := json.Marshal(s) // plain fields always marshal
@@ -30,10 +44,17 @@ func (s State) Hash() string {
 // the block.
 func (s *Store) State(ctx context.Context) (state State, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
+		if state.Accounts, err = query(ctx, tx, scanAccount, selectAccounts+"ORDER BY id"); err != nil {
+			return err
+		}
 		if state.Passkeys, err = query(ctx, tx, scanPasskey, selectPasskeys+"WHERE person NOT IN (SELECT person FROM blocks) ORDER BY id"); err != nil {
 			return err
 		}
 		if state.Blocked, err = blocked(ctx, tx); err != nil {
+			return err
+		}
+		if state.Cutoffs, err = query(ctx, tx, func(rows *sql.Rows, c *Cutoff) error { return rows.Scan(&c.Account, &c.Access) },
+			"SELECT account, access FROM cutoffs WHERE access > 0 ORDER BY account"); err != nil {
 			return err
 		}
 		state.Ended, err = query(ctx, tx, func(rows *sql.Rows, id *string) error { return rows.Scan(id) }, "SELECT session FROM ended")
@@ -53,6 +74,15 @@ func (s *Store) Apply(ctx context.Context, state State, issued int64) error {
 		}
 		if err != nil {
 			return err
+		}
+		// All at once, since two accounts may have swapped names.
+		if _, err := tx.ExecContext(ctx, "DELETE FROM accounts"); err != nil {
+			return err
+		}
+		for _, a := range state.Accounts {
+			if err := putAccount(ctx, tx, a); err != nil {
+				return err
+			}
 		}
 		current, err := query(ctx, tx, scanPasskey, selectPasskeys)
 		if err != nil {
@@ -87,8 +117,23 @@ func (s *Store) Apply(ctx context.Context, state State, issued int64) error {
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE person IN (SELECT person FROM blocks)")
-		return err
+		for _, c := range state.Cutoffs {
+			// Everything goes when the time changes, rather than what's older: the two clocks may differ.
+			err := one(tx.ExecContext(ctx, `INSERT INTO cutoffs (account, access) VALUES (?1, ?2)
+				ON CONFLICT (account) DO UPDATE SET access = ?2 WHERE access <> ?2`, c.Account, c.Access))
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			for _, end := range []string{"DELETE FROM sessions WHERE person = ?", "DELETE FROM machine_tokens WHERE account = ?"} {
+				if _, err := tx.ExecContext(ctx, end, c.Account); err != nil {
+					return err
+				}
+			}
+		}
+		return endBlocked(ctx, tx)
 	})
 }
 
@@ -131,7 +176,9 @@ func (s *Store) ReplicaSessions(ctx context.Context) ([]Session, error) {
 	if err := json.Unmarshal([]byte(raw), &all); err != nil {
 		return nil, err
 	}
-	ended, err := query(ctx, s.read, func(rows *sql.Rows, id *string) error { return rows.Scan(id) }, "SELECT session FROM ended")
+	ended, err := query(ctx, s.read, func(rows *sql.Rows, id *string) error { return rows.Scan(id) }, `SELECT session FROM ended
+		UNION SELECT one.value ->> 'id' FROM json_each(?) AS one JOIN cutoffs ON account = one.value ->> 'person'
+		WHERE one.value ->> 'created' <= access`, raw)
 	return slices.DeleteFunc(all, func(one Session) bool {
 		return one.Expires <= now() || slices.Contains(ended, one.ID)
 	}), err
@@ -154,6 +201,15 @@ func (s *Store) change(ctx context.Context, do func(*sql.Tx) error) error {
 		}
 		return set(ctx, tx, "changed", now())
 	})
+}
+
+// endBlocked ends every session and machine token of those who are blocked.
+func endBlocked(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM machine_tokens WHERE account IN (SELECT person FROM blocks)"); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE person IN (SELECT person FROM blocks)")
+	return err
 }
 
 // set writes one of the store's own values.

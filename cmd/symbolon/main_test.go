@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"io"
 	"os"
 	"path/filepath"
@@ -25,7 +26,7 @@ func symbolon(t *testing.T, args ...string) string {
 	defer func() { os.Stdout = out }()
 	read, write, _ := os.Pipe()
 	os.Stdout = write
-	err = command.Run()
+	err = command.Run(command)
 	_ = write.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -45,8 +46,14 @@ func TestCommands(t *testing.T) {
 	if got := symbolon(t, "public", "--key", key); !strings.HasPrefix(got, "symbolon-public-v1.") {
 		t.Errorf("public half: %s", got)
 	}
-	got := symbolon(t, "recover", "--key", key, "--portal", "https://account.example.com", "--email", "ada@example.com")
-	if !strings.HasPrefix(got, "symbolon-recovery-v1.") || strings.Count(got, "\n") != 1 {
-		t.Errorf("recovery line: %s", got)
+	for _, args := range [][]string{{"unblock", "ada@example.com"}, {"start-over", "ada"}, {"set-account", "../../account.example.toml"}} {
+		got := symbolon(t, append([]string{"line", "--key", key, "--portal", "https://account.example.com"}, args...)...)
+		payload, _ := base64.RawURLEncoding.DecodeString(strings.Split(got, ".")[1])
+		if !strings.HasPrefix(got, "symbolon-line-v1.") || strings.Count(got, "\n") != 1 || !strings.Contains(string(payload), `"purpose":"`+args[0]+`"`) {
+			t.Errorf("%s: %s", args[0], got)
+		}
+	}
+	if got := symbolon(t, "keygen", "secret"); len(got) != 53 {
+		t.Errorf("secret: %d characters", len(got))
 	}
 }

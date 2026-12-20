@@ -26,8 +26,10 @@ const (
 	SessionEnded    Event = "session_ended"
 	PersonBlocked   Event = "person_blocked"
 	PersonUnblocked Event = "person_unblocked"
-	RecoveryUsed    Event = "recovery_used"
-	RecoveryRefused Event = "recovery_refused"
+	AccountSaved    Event = "account_saved"
+	AccountRemoved  Event = "account_removed"
+	LineUsed        Event = "line_used"
+	LineRefused     Event = "line_refused"
 	SnapshotRefused Event = "snapshot_refused"
 	SnapshotFailed  Event = "snapshot_failed"
 	InternalError   Event = "internal_error"
@@ -36,7 +38,7 @@ const (
 // events are listed at zero from the start, so an alert sees the first one as an increase.
 var events = []Event{
 	SignedIn, SignInFailed, AppOpened, AppRefused, CodeReplayed, PasskeyAdded, PasskeyRemoved, SessionEnded,
-	PersonBlocked, PersonUnblocked, RecoveryUsed, RecoveryRefused, SnapshotRefused, SnapshotFailed, InternalError,
+	PersonBlocked, PersonUnblocked, AccountSaved, AccountRemoved, LineUsed, LineRefused, SnapshotRefused, SnapshotFailed, InternalError,
 }
 
 // Recorder counts events. The zero value is ready to use.
@@ -45,7 +47,7 @@ type Recorder struct {
 	counts map[Event]int
 }
 
-// Record logs the event with its details and counts it. People are named by ID only.
+// Record logs the event with its details and counts it. Accounts are named by ID only.
 func (r *Recorder) Record(ctx context.Context, event Event, details ...any) {
 	slog.InfoContext(ctx, string(event), append([]any{"event", event}, details...)...)
 	r.mu.Lock()

@@ -23,6 +23,7 @@ var (
 	ErrTooFew   = errors.New("the last two passkeys can't be removed")
 	ErrTooLong  = errors.New("too long to store")
 	ErrBusy     = errors.New("too many at once")
+	ErrTaken    = errors.New("another account has this username or email, or this one is of the other kind")
 	ErrStale    = errors.New("older than what's stored")
 )
 
@@ -38,12 +39,17 @@ const (
 )
 
 // migrations are applied in order. Only ever append, and only ever add to the schema.
-var migrations = []string{schema}
+var migrations = []string{schema, accountsSchema}
 
 // schema is the first migration.
 //
 //go:embed schema.sql
 var schema string
+
+// accountsSchema is the second.
+//
+//go:embed accounts.sql
+var accountsSchema string
 
 // Store is the database. Its methods are safe for concurrent use, also by another process.
 type Store struct {
@@ -51,14 +57,14 @@ type Store struct {
 	read *sql.DB // refuses writes
 
 	// Writes that need no session wait here, so that a flood of them can't hold up those that do.
-	requests, prompts turns
+	requests, prompts, machines turns
 }
 
 // turns lets a few wait, and turns the rest away.
 type turns chan struct{}
 
 // maxWaiting is how many of each kind may wait. Every write waits for the disk, for a few milliseconds.
-const maxWaiting = 16
+const maxWaiting = 8
 
 // take does the work, or returns ErrBusy at once.
 func (t turns) take(do func() error) error {
@@ -86,7 +92,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, errors.Join(err, db.Close())
 	}
 	read.SetMaxOpenConns(4)
-	s := &Store{db, read, make(turns, maxWaiting), make(turns, maxWaiting)}
+	s := &Store{db, read, make(turns, maxWaiting), make(turns, maxWaiting), make(turns, maxWaiting)}
 	if err := s.migrate(ctx); err != nil {
 		return nil, errors.Join(fmt.Errorf("database %s: %w", path, err), s.Close())
 	}
@@ -145,7 +151,7 @@ func (s *Store) tx(ctx context.Context, do func(*sql.Tx) error) error {
 // Purge deletes everything that has expired.
 func (s *Store) Purge(ctx context.Context) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		for _, table := range []string{"tokens", "requests", "grants", "sessions", "ceremonies", "lines"} {
+		for _, table := range []string{"tokens", "machine_tokens", "requests", "grants", "sessions", "ceremonies", "lines"} {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE expires <= ?", now()); err != nil { //nolint:gosec // fixed names
 				return err
 			}

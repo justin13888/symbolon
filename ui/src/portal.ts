@@ -27,7 +27,7 @@ export async function portalPage() {
     });
     use.autofocus = true;
     return showCard("Your account", "", h("p", { className: "lead" }, "Passkeys, sessions and profile"), use,
-      h("a", { className: "quiet", href: "/recover" }, "Use a recovery line"));
+      h("a", { className: "quiet", href: "/line" }, "Use a signed line"));
   }
   const { me, people } = portal;
   const out = button("Sign out", "quiet", async () => {
@@ -39,7 +39,7 @@ export async function portalPage() {
       h("div", {}, h("h1", {}, me.name), h("p", {}, me.email), h("p", {}, h("small", {}, me.username)))),
     passkeys(portal.passkeys),
     section("Sessions", portal.sessions.map((one) => session(one, () => endSession(one)))),
-    ...(people ? [section("People", people.map(person))] : []));
+    ...(people ? [section("Accounts", people.map(person))] : []));
 }
 
 /** Makes a section with a list. */
@@ -74,11 +74,19 @@ const person = (one: Schemas["Person"]) =>
   h("li", {},
     h("div", { className: "row" }, avatar(one.name),
       h("span", { className: "who" },
-        h("strong", {}, one.name, one.blocked && h("em", { className: "tag danger" }, "Blocked")),
-        h("small", {}, `${one.email} · ${count(one.passkeys, "passkey")}`)),
+        h("strong", {}, one.name, one.machine && h("em", { className: "tag" }, "Machine"),
+          one.blocked && h("em", { className: "tag danger" }, "Blocked")),
+        h("small", {}, one.machine ? one.email : `${one.email} · ${count(one.passkeys, "passkey")}`)),
+      button("Copy", "quiet", () => copy(one)),
       !one.blocked && !one.self && button("Block", "quiet danger", () => block(one))),
     one.sessions.length > 0 && h("details", {}, h("summary", {}, count(one.sessions.length, "session")),
       h("ul", {}, ...one.sessions.map((theirs) => session(theirs, async () => endSession(theirs, await confirm("end-session", theirs.id)))))));
+
+/** Copies an account as TOML, to edit and sign again. */
+async function copy({ name, record }: Schemas["Person"]) {
+  await navigator.clipboard.writeText(record);
+  say(`Copied ${name}'s account.`);
+}
 
 /** Adds a passkey, confirmed with a present one. */
 async function add() {
@@ -113,26 +121,27 @@ async function endSession({ id }: Session, proof?: Schemas["Answered"]) {
 
 /** Blocks someone, confirmed with a passkey. */
 async function block({ id, name }: Schemas["Person"]) {
-  const text = "Every session of theirs ends, and they can't sign in until a recovery line unblocks them.";
+  const text = "Every session of theirs ends, and they can't sign in until a signed line unblocks them.";
   if ((await ask({ title: `Block ${name}?`, text, accept: "Block" })) === null) return;
   await ok(api.POST("/api/people/block", { body: { person: id, ...(await confirm("block", id)) } }));
   await portalPage();
 }
 
-/** The page for recovery lines. */
-export async function recoverPage() {
+/** The page for signed lines. */
+export async function linePage() {
   const line = h("textarea", { rows: 5, spellcheck: false, autocomplete: "off", autocapitalize: "off" });
   const name = h("input", { maxLength: 60, autocomplete: "off", placeholder: "iPhone" });
   const use = button("Continue", "primary", async () => {
-    const body = { line: line.value, name: name.value.trim() || "Recovery passkey" };
-    const { name: owner, prompt } = await ok(api.POST("/api/recover/begin", { body }));
-    if (prompt) await ok(api.POST("/api/recover/add", { body: { ...body, ...(await createPasskey(prompt)) } }));
+    const body = { line: line.value, name: name.value.trim() || "New passkey" };
+    const { done, prompt } = await ok(api.POST("/api/lines/use", { body }));
+    if (prompt) await ok(api.POST("/api/lines/add-passkey", { body: { ...body, ...(await createPasskey(prompt)) } }));
     await join();
-    say(prompt ? `Passkey added for ${owner}.` : `${owner} is unblocked.`);
+    say(done);
     if (prompt) await leave("/");
+    line.value = "";
   });
-  await showCard("Use a recovery line", "", h("p", { className: "lead" }, "Paste the line an admin gave you. It works once, for 30 minutes."),
+  await showCard("Use a signed line", "", h("p", { className: "lead" }, "Paste the line an admin gave you. It works once, for 30 minutes."),
     h("form", { onsubmit: (event) => event.preventDefault() },
-      h("label", {}, "Recovery line", line), h("label", {}, "Name for the new passkey", name), use),
+      h("label", {}, "Signed line", line), h("label", {}, "Name, if it adds a passkey", name), use),
     h("a", { className: "quiet", href: "/" }, "Back"));
 }

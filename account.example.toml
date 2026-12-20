@@ -1,0 +1,25 @@
+# One account. `symbolon line set-account` signs it, and the portal saves it. Admins can copy a saved one there.
+
+# What apps know the account by. Never change it, or give it to someone else.
+id = "1001"
+username = "ada"
+name = "Ada Lovelace"
+email = "ada@example.com"
+# May block accounts and end sessions in the portal.
+admin = true
+# Set this for a machine instead of `email` and `admin`. It signs in with a secret, below.
+# machine = true
+
+# The apps it may use, each with the groups it's told.
+[apps]
+notes = ["editors"]
+
+# Told to every app as `attributes`, for what the standard claims don't cover.
+[attributes]
+matrix_id = "@ada:example.com"
+
+# For a machine, what `symbolon keygen secret` prints. Two can overlap while it changes over.
+# A secret works at both servers, so each learns what opens the other: give a machine that uses both two accounts.
+# [[secrets]]
+# hash = "…"
+# expires = 2027-01-01T00:00:00Z

@@ -4,7 +4,9 @@ package testkit
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -13,9 +15,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/descope/virtualwebauthn"
 
+	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/hybrid"
 )
@@ -26,23 +30,33 @@ const (
 	Portal  = "https://account.example.com"
 	Replica = "https://auth2.example.com"
 	Secret  = "0123456789abcdef0123456789abcdef"
-
-	people = `
-[[person]]
-id = "1"
-username = "ada"
-name = "Ada"
-email = "ada@example.com"
-admin = true
-apps = { notes = ["editor"], short = [] }
-
-[[person]]
-id = "2"
-username = "ben"
-name = "Ben"
-email = "ben@example.com"
-`
 )
+
+// Accounts returns an admin who may use every app, a person with no app, and a machine whose secret is Secret.
+func Accounts() []accounts.Account {
+	sum := sha256.Sum256([]byte(Secret))
+	return []accounts.Account{
+		{
+			ID: "1", Username: "ada", Name: "Ada", Email: "ada@example.com", Admin: true,
+			Apps: map[string][]string{"notes": {"editor"}, "short": {}}, Attributes: map[string]string{"team": "engines"},
+		},
+		{ID: "2", Username: "ben", Name: "Ben", Email: "ben@example.com"},
+		{
+			ID: "3", Username: "backup", Name: "Backup", Machine: true, Apps: map[string][]string{"notes": {"reader"}},
+			Secrets: []accounts.Secret{{Hash: hex.EncodeToString(sum[:]), Expires: time.Now().Add(time.Hour).UTC()}},
+		},
+	}
+}
+
+// Seed saves Accounts with save. The ID it gives for each line is unique.
+func Seed(t *testing.T, save func(a accounts.Account, line string) error) {
+	t.Helper()
+	for _, a := range Accounts() {
+		if err := save(a, "seed "+a.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 // signing is one RSA key for all tests, since making one is slow.
 var signing = sync.OnceValue(func() []byte {
@@ -59,7 +73,7 @@ var signing = sync.OnceValue(func() []byte {
 
 // Keys are the private halves of what the configurations trust.
 type Keys struct {
-	Recovery, Sync *hybrid.PrivateKey
+	Line, Sync *hybrid.PrivateKey
 }
 
 // Configs returns a portal's configuration and its replica's. A test that syncs sets the target's URL.
@@ -74,7 +88,7 @@ func Configs(t *testing.T) (portal, replica *config.Config, keys Keys) {
 		return path
 	}
 	var err error
-	if keys.Recovery, err = hybrid.GenerateKey(); err != nil {
+	if keys.Line, err = hybrid.GenerateKey(); err != nil {
 		t.Fatal(err)
 	}
 	if keys.Sync, err = hybrid.GenerateKey(); err != nil {
@@ -84,9 +98,8 @@ func Configs(t *testing.T) (portal, replica *config.Config, keys Keys) {
 	common := fmt.Sprintf(`
 rp_id = "example.com"
 session = "12h"
-people = %q
 signing_keys = [%q]
-`, write("people.toml", people), write("signing.pem", string(signing())))
+`, write("signing.pem", string(signing())))
 	apps := fmt.Sprintf(`
 [brand]
 name = "Example"
@@ -111,8 +124,8 @@ redirect_uris = ["https://short.example.com/callback"]
 		}
 		return c
 	}
-	portal = load("portal", Issuer, fmt.Sprintf("[portal]\nurl = %q\nrecovery_key = %q\n[portal.replica]\nissuer = %q\nurl = %q\nkey = %q\n",
-		Portal, keys.Recovery.Public(), Replica, "http://replica.invalid/sync", write("sync.key", keys.Sync.Encode())))
+	portal = load("portal", Issuer, fmt.Sprintf("[portal]\nurl = %q\nline_key = %q\n[portal.replica]\nissuer = %q\nurl = %q\nkey = %q\n",
+		Portal, keys.Line.Public(), Replica, "http://replica.invalid/sync", write("sync.key", keys.Sync.Encode())))
 	replica = load("replica", Replica, fmt.Sprintf("[replica]\nkey = %q\n", keys.Sync.Public()))
 	return portal, replica, keys
 }

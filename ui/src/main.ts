@@ -1,12 +1,12 @@
 import { explain, h, showCard } from "./page";
-import { portalPage, recoverPage } from "./portal";
+import { linePage, portalPage } from "./portal";
 import { accountsPage, loginPage } from "./signin";
 
 const pages: Record<string, () => Promise<void>> = {
   accounts: accountsPage,
   login: loginPage,
   portal: portalPage,
-  recover: recoverPage,
+  line: linePage,
 };
 
 // A page the browser kept may show what's no longer true.

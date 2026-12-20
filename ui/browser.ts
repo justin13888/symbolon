@@ -1,4 +1,4 @@
-// Runs the pages in Chromium, from a recovery line to an app, against a real server.
+// Runs the pages in Chromium, from the first signed line to an app, against a real server.
 // `node browser.ts FILE.jpg` also saves the picture in the README.
 import { strict as assert } from "node:assert";
 import { execFileSync, spawn } from "node:child_process";
@@ -19,28 +19,17 @@ const file = (name: string, text: string) => {
   writeFileSync(join(dir, name), text, { mode: 0o600 });
   return join(dir, name);
 };
-const recoveryKey = file("recovery.key", symbolon("keygen", "hybrid"));
-const people = file("people.toml", `
-[[person]]
-id = "1"
-username = "ada"
-name = "Ada Lovelace"
-email = "ada@example.com"
-admin = true
-apps = { notes = [] }
-[[person]]
-id = "2"
-username = "grace"
-name = "Grace Hopper"
-email = "grace@example.com"
-apps = { notes = [] }
-`);
+const lineKey = file("line.key", symbolon("keygen", "hybrid"));
+const accounts = [
+  { file: "ada.toml", text: `id = "1"\nusername = "ada"\nname = "Ada Lovelace"\nemail = "ada@example.com"\nadmin = true\napps = { notes = [] }\n` },
+  { file: "grace.toml", text: `id = "2"\nusername = "grace"\nname = "Grace Hopper"\nemail = "grace@example.com"\napps = { notes = [] }\n` },
+];
+const line = (...args: string[]) => symbolon("line", "--key", lineKey, "--portal", account, ...args);
 const config = file("config.toml", `
 issuer = "${auth}"
 rp_id = "demo.localhost"
 session = "12h"
 database = "${join(dir, "symbolon.db")}"
-people = "${people}"
 signing_keys = ["${file("signing.pem", symbolon("keygen", "signing"))}"]
 listen = "127.0.0.1:28080"
 internal_listen = "127.0.0.1:28090"
@@ -48,7 +37,7 @@ internal_listen = "127.0.0.1:28090"
 name = "Example"
 [portal]
 url = "${account}"
-recovery_key = "${symbolon("public", "--key", recoveryKey).trim()}"
+line_key = "${symbolon("public", "--key", lineKey).trim()}"
 [[app]]
 id = "notes"
 name = "Notes"
@@ -94,9 +83,14 @@ try {
   const request = `${auth}/authorize?${new URLSearchParams({ client_id: "notes", redirect_uri: app, response_type: "code", scope: "openid", state: "s" })}`;
   const arrived = () => page.waitForURL((url) => url.href.startsWith(app) && url.searchParams.has("code"));
 
-  // A first passkey, from a recovery line.
-  await page.goto(`${account}/recover`);
-  await page.fill("textarea", symbolon("recover", "--key", recoveryKey, "--portal", account, "--email", "ada@example.com"));
+  // The first accounts and passkey, from signed lines.
+  await page.goto(`${account}/line`);
+  for (const { file: name, text } of accounts) {
+    await page.fill("textarea", line("set-account", file(name, text)));
+    await page.click("text=Continue");
+    await page.waitForSelector("text=Saved new account");
+  }
+  await page.fill("textarea", line("add-passkey", "ada@example.com"));
   await page.fill("input", "Laptop");
   await page.press("input", "Enter");
   await page.waitForURL(`${account}/`);
@@ -147,7 +141,7 @@ try {
   await page.click("li:has-text('Notes') >> text=End");
   await page.waitForSelector("li:has-text('Notes')", { state: "detached" });
   await page.click("text=Sign out");
-  await page.waitForSelector("text=Use a recovery line");
+  await page.waitForSelector("text=Use a signed line");
   await page.goto(request);
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Continue as Ada Lovelace");

@@ -4,9 +4,11 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
 
+	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
@@ -21,6 +23,9 @@ func setup(t *testing.T) *Service {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
+	testkit.Seed(t, func(a accounts.Account, line string) error {
+		return s.SetAccount(t.Context(), a, store.Line{ID: line, Created: time.Now().Add(-time.Hour).UnixMilli()})
+	})
 	service, err := New(c, s)
 	if err != nil {
 		t.Fatal(err)
@@ -31,11 +36,11 @@ func setup(t *testing.T) *Service {
 func register(t *testing.T, s *Service, person string) *testkit.Passkey {
 	t.Helper()
 	p := testkit.NewPasskey()
-	prompt, err := s.Register(t.Context(), browser, person, store.Permit{Line: person})
+	prompt, err := s.Register(t.Context(), browser, person, store.Permit{Line: store.Line{ID: person, Created: time.Now().UnixMilli()}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.Add(t.Context(), browser, store.Permit{Line: person}, prompt.ID, "key", p.Register(t, testkit.Portal, prompt.Options))
+	got, err := s.Add(t.Context(), browser, store.Permit{Line: store.Line{ID: person, Created: time.Now().UnixMilli()}}, prompt.ID, "key", p.Register(t, testkit.Portal, prompt.Options))
 	if err != nil || got != person {
 		t.Fatalf("registered for %q: %v", got, err)
 	}
@@ -57,7 +62,8 @@ func TestCheck(t *testing.T) {
 		{"in another browser", testkit.Issuer, "a", "other", nil, false},
 		{"without verifying the user", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Options.UserNotVerified = true }, false},
 		{"claiming another person", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Options.UserHandle = []byte("2") }, false},
-		{"claiming nobody", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Options.UserHandle = []byte("3") }, false},
+		{"claiming a machine", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Options.UserHandle = []byte("3") }, false},
+		{"claiming nobody", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Options.UserHandle = []byte("9") }, false},
 		{"not registered", testkit.Issuer, "a", browser, func(p *testkit.Passkey) {
 			*p = *testkit.NewPasskey()
 			p.Options.UserHandle = []byte("1")
@@ -102,12 +108,12 @@ func TestOnlyKnownTransportsAreKept(t *testing.T) {
 func TestAddNeedsItsPermit(t *testing.T) {
 	s := setup(t)
 	p := testkit.NewPasskey()
-	prompt, err := s.Register(t.Context(), browser, "1", store.Permit{Line: "line"})
+	prompt, err := s.Register(t.Context(), browser, "1", store.Permit{Line: store.Line{ID: "line", Created: time.Now().UnixMilli()}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	answer := p.Register(t, testkit.Portal, prompt.Options)
-	if _, err := s.Add(t.Context(), browser, store.Permit{Line: "other"}, prompt.ID, "key", answer); !errors.Is(err, ErrRefused) {
+	if _, err := s.Add(t.Context(), browser, store.Permit{Line: store.Line{ID: "other"}}, prompt.ID, "key", answer); !errors.Is(err, ErrRefused) {
 		t.Errorf("got %v, want %v", err, ErrRefused)
 	}
 }

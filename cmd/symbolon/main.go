@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -16,25 +17,26 @@ import (
 
 	"github.com/alecthomas/kong"
 
+	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/hybrid"
-	"github.com/justin13888/symbolon/internal/recovery"
+	"github.com/justin13888/symbolon/internal/line"
 	"github.com/justin13888/symbolon/internal/server"
 )
 
 // cli is every command and its flags.
 type cli struct {
-	Serve   serve       `cmd:"" help:"Run the server."`
-	Check   check       `cmd:"" help:"Check a configuration and every file it names."`
-	Keygen  keygen      `cmd:"" help:"Print a new private key."`
-	Public  publicKey   `cmd:"" help:"Print the public half of a hybrid key."`
-	Recover recoverLine `cmd:"" help:"Print a recovery line, which works once for 30 minutes."`
+	Serve  serve     `cmd:"" help:"Run the server."`
+	Check  check     `cmd:"" help:"Check a configuration and every file it names."`
+	Keygen keygen    `cmd:"" help:"Print a new private key."`
+	Public publicKey `cmd:"" help:"Print the public half of a hybrid key."`
+	Line   signLine  `cmd:"" help:"Print a signed line, which makes one change in the portal, once, within 30 minutes."`
 }
 
 // main runs the command named on the command line.
 func main() {
 	command := kong.Parse(&cli{}, kong.Description("Passkey-only OpenID Connect provider."), kong.UsageOnError())
-	command.FatalIfErrorf(command.Run())
+	command.FatalIfErrorf(command.Run(command))
 }
 
 // serve is the command that runs the server.
@@ -72,7 +74,8 @@ func (c *check) Run() error {
 // keygen groups the commands that make keys.
 type keygen struct {
 	Signing signingKey `cmd:"" help:"A key for signing_keys."`
-	Hybrid  hybridKey  `cmd:"" help:"A key for recovery lines, or for a replica."`
+	Hybrid  hybridKey  `cmd:"" help:"A key for signed lines, or for a replica."`
+	Secret  newSecret  `cmd:"" help:"A secret for a machine account, and the entry its account needs."`
 }
 
 // signingKey is the command that makes a key for signing ID tokens.
@@ -91,7 +94,7 @@ func (signingKey) Run() error {
 	return pem.Encode(os.Stdout, &pem.Block{Type: "PRIVATE KEY", Bytes: der})
 }
 
-// hybridKey is the command that makes a key for recovery or replicas.
+// hybridKey is the command that makes a key for signed lines or replicas.
 type hybridKey struct{}
 
 // Run prints an Ed25519 and ML-DSA-65 key pair as one line.
@@ -101,6 +104,22 @@ func (hybridKey) Run() error {
 		return err
 	}
 	fmt.Println(key.Encode())
+	return nil
+}
+
+// newSecret is the command that makes a machine's secret.
+type newSecret struct {
+	Days int `default:"365" help:"How many days it works."`
+}
+
+// Run prints the secret alone on standard output, and what the account keeps of it on standard error.
+func (c *newSecret) Run() error {
+	if c.Days < 1 {
+		return errors.New("a secret must work for at least a day")
+	}
+	text, kept := accounts.NewSecret(time.Now().AddDate(0, 0, c.Days))
+	fmt.Fprintf(os.Stderr, "[[secrets]]\nhash = %q\nexpires = %s\n", kept.Hash, kept.Expires.Format(time.RFC3339))
+	fmt.Println(text)
 	return nil
 }
 
@@ -119,26 +138,55 @@ func (c *publicKey) Run() error {
 	return nil
 }
 
-// recoverLine is the command that signs a recovery line. It needs no server.
-type recoverLine struct {
-	Key     []byte           `required:"" type:"filecontent" placeholder:"FILE" help:"Recovery key file, or - for standard input."`
-	Portal  string           `required:"" placeholder:"URL" help:"The portal's URL."`
-	Email   string           `required:"" placeholder:"EMAIL" help:"The person's exact email."`
-	Purpose recovery.Purpose `enum:"add-passkey,unblock" default:"add-passkey" help:"One of: ${enum}."`
+// signLine groups the commands that sign a line. They need no server.
+type signLine struct {
+	Key    []byte `required:"" type:"filecontent" placeholder:"FILE" help:"Line key file, or - for standard input."`
+	Portal string `required:"" placeholder:"URL" help:"The portal's URL."`
+
+	AddPasskey    about      `cmd:"" help:"Let a person add a passkey: their first, or after losing one."`
+	StartOver     about      `cmd:"" help:"Let a person replace all their passkeys with a new one, and lift a block."`
+	Unblock       about      `cmd:"" help:"Lift a block."`
+	SetAccount    setAccount `cmd:"" help:"Save an account, new or changed."`
+	RemoveAccount about      `cmd:"" help:"Remove an account with everything it has."`
 }
 
-// Run prints the line alone on standard output, and what it allows on standard error.
-func (c *recoverLine) Run() error {
+// about names the account a line is for.
+type about struct {
+	Who string `arg:"" help:"The account's email or username."`
+}
+
+// Run signs the line that has the command's own name.
+func (a *about) Run(c *signLine, command *kong.Context) error {
+	return c.sign(line.Line{Purpose: line.Purpose(command.Selected().Name), Who: a.Who}, a.Who)
+}
+
+// setAccount is the command that signs a whole account.
+type setAccount struct {
+	File string `arg:"" type:"existingfile" help:"The account, as in account.example.toml."`
+}
+
+// Run signs the account in the file.
+func (a *setAccount) Run(c *signLine) error {
+	var saved accounts.Account
+	if err := config.Decode(a.File, &saved); err != nil {
+		return err
+	}
+	return c.sign(line.Line{Purpose: line.SetAccount, Account: &saved}, "account "+saved.ID+" ("+saved.Username+")")
+}
+
+// sign prints the line alone on standard output, and what it does on standard error.
+func (c *signLine) sign(l line.Line, who string) error {
 	key, err := hybrid.ParsePrivateKey(string(c.Key))
 	if err != nil {
 		return err
 	}
 	now := time.Now()
-	line, err := recovery.Sign(key, c.Portal, c.Purpose, c.Email, now)
+	l.Audience = c.Portal
+	text, err := line.Sign(key, l, now)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "%s for %s at %s, until %s\n", c.Purpose, c.Email, c.Portal, now.Add(recovery.Lifetime).Format(time.TimeOnly))
-	fmt.Println(line)
+	fmt.Fprintf(os.Stderr, "%s for %s at %s, until %s\n", l.Purpose, who, c.Portal, now.Add(line.Lifetime).Format(time.TimeOnly))
+	fmt.Println(text)
 	return nil
 }

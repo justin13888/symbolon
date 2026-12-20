@@ -2,11 +2,13 @@ package web
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/provider"
 	"github.com/justin13888/symbolon/internal/store"
@@ -14,7 +16,7 @@ import (
 
 // account is someone signed in on this browser.
 type account struct {
-	*config.Person
+	*accounts.Account
 	Session string
 }
 
@@ -49,18 +51,24 @@ func (s *Server) signInAPI(api huma.API) {
 }
 
 // accounts lists each signed-in person once, by their newest session.
-func (s *Server) accounts(sessions []store.Session) []account {
+func (s *Server) accounts(ctx context.Context, sessions []store.Session) ([]account, error) {
 	var list []account
 	seen := map[string]bool{}
 	for _, session := range sessions {
-		person := s.Config.People.ByID(session.Person)
-		if person == nil || seen[person.ID] {
+		if seen[session.Person] {
 			continue
 		}
-		seen[person.ID] = true
+		seen[session.Person] = true
+		person, err := s.Store.Account(ctx, session.Person)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
 		list = append(list, account{person, session.ID})
 	}
-	return list
+	return list, nil
 }
 
 // views turns accounts into what the pages show.
@@ -80,7 +88,11 @@ type Accounts struct {
 // signedInHere lists everyone signed in on this browser.
 func (s *Server) signedInHere(ctx context.Context, _ *struct{}) (*Accounts, error) {
 	sessions, err := s.Store.BrowserSessions(ctx, browser(ctx), false)
-	return &Accounts{views(s.accounts(sessions))}, err
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.accounts(ctx, sessions)
+	return &Accounts{views(list)}, err
 }
 
 // request returns an app's request that still waits for someone to continue.
@@ -126,7 +138,11 @@ func (s *Server) describeRequest(ctx context.Context, in *struct {
 		return nil, err
 	}
 	sessions, err := s.Store.BrowserSessions(ctx, browser(ctx), false)
-	return &SignInRequest{app.Name, views(s.accounts(s.Provider.Usable(request, app, sessions)))}, err
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.accounts(ctx, s.Provider.Usable(request, app, sessions))
+	return &SignInRequest{app.Name, views(list)}, err
 }
 
 // Next is where the browser goes now.

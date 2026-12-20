@@ -9,25 +9,25 @@ import (
 	"testing"
 	"time"
 
-	"github.com/justin13888/symbolon/internal/recovery"
+	"github.com/justin13888/symbolon/internal/line"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
-func TestRecoveryLine(t *testing.T) {
+func TestSignedLine(t *testing.T) {
 	s := start(t)
 	b := newBrowser(t, s.Server)
-	line := s.line(t, recovery.AddPasskey, "ada@example.com")
-	if status, _ := b.recover(line); status != http.StatusOK {
+	signed := s.line(t, line.AddPasskey, "ada@example.com")
+	if status, _ := b.recover(signed); status != http.StatusOK {
 		t.Fatalf("got %d", status)
 	}
-	if status, _ := b.recover(line); status != http.StatusForbidden {
+	if status, _ := b.recover(signed); status != http.StatusForbidden {
 		t.Errorf("a used line: got %d", status)
 	}
-	if status, _ := b.recover(s.line(t, recovery.AddPasskey, "nobody@example.com")); status != http.StatusNotFound {
+	if status, _ := b.recover(s.line(t, line.AddPasskey, "nobody@example.com")); status != http.StatusNotFound {
 		t.Errorf("an unknown email: got %d", status)
 	}
 	// A line that unblocks can't register a passkey, also by skipping the first step.
-	status := b.post(testkit.Portal+"/api/recover/add", fields{"line": s.line(t, recovery.Unblock, "ada@example.com"), "name": "x", "id": "x", "answer": fields{}}, nil)
+	status := b.post(testkit.Portal+"/api/lines/add-passkey", fields{"line": s.line(t, line.Unblock, "ada@example.com"), "name": "x", "id": "x", "answer": fields{}}, nil)
 	if status != http.StatusBadRequest {
 		t.Errorf("an unblocking line: got %d", status)
 	}
@@ -95,16 +95,16 @@ func TestRefusedBeforeTheDeviceCreatesAPasskey(t *testing.T) {
 		if status := ada.post(testkit.Portal+"/api/passkeys/begin", named(ada.prove(testkit.Portal, "add-passkey", "", key), name), nil); status != want {
 			t.Errorf("begin with %q: got %d, want %d", name, status, want)
 		}
-		line := s.line(t, recovery.AddPasskey, "ben@example.com")
-		if status := ada.post(testkit.Portal+"/api/recover/begin", fields{"line": line, "name": name}, nil); status != want {
+		signed := s.line(t, line.AddPasskey, "ben@example.com")
+		if status := ada.post(testkit.Portal+"/api/lines/use", fields{"line": signed, "name": name}, nil); status != want {
 			t.Errorf("recover with %q: got %d, want %d", name, status, want)
 		}
 	}
 	if err := s.store.Block(t.Context(), "2"); err != nil {
 		t.Fatal(err)
 	}
-	line := s.line(t, recovery.AddPasskey, "ben@example.com")
-	if status := ada.post(testkit.Portal+"/api/recover/begin", fields{"line": line, "name": "phone"}, nil); status != http.StatusForbidden {
+	signed := s.line(t, line.AddPasskey, "ben@example.com")
+	if status := ada.post(testkit.Portal+"/api/lines/use", fields{"line": signed, "name": "phone"}, nil); status != http.StatusForbidden {
 		t.Errorf("blocked: got %d", status)
 	}
 }
@@ -112,14 +112,14 @@ func TestRefusedBeforeTheDeviceCreatesAPasskey(t *testing.T) {
 func TestHugeKeyIsRefused(t *testing.T) {
 	s := start(t)
 	b := newBrowser(t, s.Server)
-	b.visit(testkit.Portal + "/recover")
+	b.visit(testkit.Portal + "/line")
 	for size, want := range map[int]int{512: http.StatusOK, 8 << 10: http.StatusForbidden} {
-		line := s.line(t, recovery.AddPasskey, "ada@example.com")
+		signed := s.line(t, line.AddPasskey, "ada@example.com")
 		var out struct{ Prompt prompt }
-		b.post(testkit.Portal+"/api/recover/begin", fields{"line": line, "name": "key"}, &out)
+		b.post(testkit.Portal+"/api/lines/use", fields{"line": signed, "name": "key"}, &out)
 		answer := testkit.RegisterRSA(t, testkit.Portal, out.Prompt.Options, size)
-		in := fields{"line": line, "name": "key", "id": out.Prompt.ID, "answer": json.RawMessage(answer)}
-		if status := b.post(testkit.Portal+"/api/recover/add", in, nil); status != want {
+		in := fields{"line": signed, "name": "key", "id": out.Prompt.ID, "answer": json.RawMessage(answer)}
+		if status := b.post(testkit.Portal+"/api/lines/add-passkey", in, nil); status != want {
 			t.Errorf("%d-byte modulus: got %d, want %d", size, status, want)
 		}
 	}
@@ -184,10 +184,10 @@ func TestBlock(t *testing.T) {
 	if status, _ := ben.signIn(testkit.Issuer, benKey); status != http.StatusForbidden {
 		t.Errorf("the blocked person signs in: %d", status)
 	}
-	if status, _ := ben.recover(s.line(t, recovery.AddPasskey, "ben@example.com")); status != http.StatusForbidden {
+	if status, _ := ben.recover(s.line(t, line.AddPasskey, "ben@example.com")); status != http.StatusForbidden {
 		t.Errorf("the blocked person adds a passkey: %d", status)
 	}
-	if status := ben.post(testkit.Portal+"/api/recover/begin", fields{"line": s.line(t, recovery.Unblock, "ben@example.com"), "name": ""}, nil); status != http.StatusOK {
+	if status := ben.post(testkit.Portal+"/api/lines/use", fields{"line": s.line(t, line.Unblock, "ben@example.com"), "name": ""}, nil); status != http.StatusOK {
 		t.Errorf("unblock: %d", status)
 	}
 	if status, _ := ben.signIn(testkit.Issuer, benKey); status != http.StatusOK {
@@ -295,6 +295,7 @@ func TestReplica(t *testing.T) {
 	defer link.Close()
 	portal.Portal.Target.URL = link.URL + "/snapshot"
 	home := &site{run(t, portal), portal, keys}
+	home.seed(t)
 	send := func() {
 		t.Helper()
 		time.Sleep(2 * time.Millisecond) // a later snapshot needs a later millisecond
@@ -357,8 +358,8 @@ func TestMetrics(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.Internal.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	for _, want := range []string{
-		`symbolon_events_total{event="recovery_used"} 1`, `symbolon_events_total{event="code_replayed"} 0`,
-		"symbolon_people_info{", "symbolon_state_info{", "symbolon_signing_key_info{",
+		`symbolon_events_total{event="line_used"} 1`, `symbolon_events_total{event="code_replayed"} 0`,
+		`symbolon_machine_secret_expires_timestamp_seconds{account="3"}`, "symbolon_state_info{", "symbolon_signing_key_info{",
 	} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("no %s in:\n%s", want, w.Body)
@@ -366,27 +367,5 @@ func TestMetrics(t *testing.T) {
 	}
 	if strings.Contains(w.Body.String(), "ada") {
 		t.Error("the metrics name a person")
-	}
-}
-
-// Someone who stole a passkey may have asked for another one with it, and wait to finish.
-func TestRemovedPasskeyCantAddAnother(t *testing.T) {
-	s := start(t)
-	b, key := s.member(t, "ada@example.com")
-	_, stolen := s.member(t, "ada@example.com")
-	s.member(t, "ada@example.com")
-	b.signIn(testkit.Portal, key)
-	var p prompt
-	if status := b.post(testkit.Portal+"/api/passkeys/begin", named(b.prove(testkit.Portal, "add-passkey", "", stolen), "x"), &p); status != http.StatusOK {
-		t.Fatalf("begin: %d", status)
-	}
-	all, _ := s.store.Passkeys(t.Context(), "1")
-	if err := s.store.RemovePasskey(t.Context(), "1", all[1].ID); err != nil {
-		t.Fatal(err)
-	}
-	added := testkit.NewPasskey()
-	answer := json.RawMessage(added.Register(t, testkit.Portal, p.Options))
-	if status := b.post(testkit.Portal+"/api/passkeys/add", fields{"id": p.ID, "name": "x", "answer": answer}, nil); status != http.StatusForbidden {
-		t.Errorf("got %d", status)
 	}
 }

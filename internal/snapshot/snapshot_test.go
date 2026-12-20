@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
@@ -49,9 +50,16 @@ func TestSend(t *testing.T) {
 	}))
 	defer server.Close()
 	portal.Portal.Target.URL = server.URL
-	sender := NewSender(portal.Portal.Target, portal.People, home, &telemetry.Recorder{})
+	testkit.Seed(t, func(a accounts.Account, line string) error {
+		return home.SetAccount(t.Context(), a, store.Line{ID: line, Created: time.Now().Add(-time.Hour).UnixMilli()})
+	})
+	sender := NewSender(portal.Portal.Target, home, &telemetry.Recorder{})
 
-	if err := home.AddPasskey(t.Context(), store.Passkey{ID: []byte("a"), Person: "1", Credential: "{}"}, store.Permit{Line: "line"}); err != nil {
+	lost := open(t, portal.Database+".lost")
+	if err := NewSender(portal.Portal.Target, lost, &telemetry.Recorder{}).Send(t.Context()); err != nil || sent != nil {
+		t.Errorf("sent an empty state: %v", err)
+	}
+	if err := home.AddPasskey(t.Context(), store.Passkey{ID: []byte("a"), Person: "1", Credential: "{}"}, store.Permit{Line: store.Line{ID: "line", Created: time.Now().UnixMilli()}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := sender.Send(t.Context()); err != nil {
@@ -84,7 +92,8 @@ func TestSend(t *testing.T) {
 		"replayed":         sent,
 		"altered":          altered,
 		"empty":            nil,
-		"another key":      sign(keys.Recovery, message{Audience: replica.Issuer, Issued: now}),
+		"a new portal":     sign(keys.Sync, message{Audience: replica.Issuer, Issued: now}),
+		"another key":      sign(keys.Line, message{Audience: replica.Issuer, Issued: now}),
 		"another audience": sign(keys.Sync, message{Audience: portal.Issuer, Issued: now}),
 		"old":              sign(keys.Sync, message{Audience: replica.Issuer, Issued: now - time.Hour.Milliseconds()}),
 		"from the future":  sign(keys.Sync, message{Audience: replica.Issuer, Issued: now + time.Hour.Milliseconds()}),
@@ -110,7 +119,10 @@ func TestReplicaIsNotTrusted(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	portal.Portal.Target.URL = server.URL + "/snapshot"
-	sender := NewSender(portal.Portal.Target, portal.People, home, &telemetry.Recorder{})
+	testkit.Seed(t, func(a accounts.Account, line string) error {
+		return home.SetAccount(t.Context(), a, store.Line{ID: line, Created: time.Now().Add(-time.Hour).UnixMilli()})
+	})
+	sender := NewSender(portal.Portal.Target, home, &telemetry.Recorder{})
 
 	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
 		answer = func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/inside", status) }
@@ -126,7 +138,7 @@ func TestReplicaIsNotTrusted(t *testing.T) {
 	answer = func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode([]store.Session{
 			{ID: "good", Person: "1", Created: 1, Expires: later, Apps: slices.Repeat([]string{"an-app"}, 50)},
-			{ID: "stranger", Person: "3", Created: 1, Expires: later},
+			{ID: "stranger", Person: "9", Created: 1, Expires: later},
 			{ID: "long", Person: "1", Agent: strings.Repeat("x", maxField), Created: 1, Expires: later},
 			{Person: "1", Created: 1, Expires: later},
 			{ID: "not a date", Person: "1", Created: 9e15, Expires: later},

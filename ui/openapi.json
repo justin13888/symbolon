@@ -309,6 +309,47 @@
         },
         "type": "object"
       },
+      "LinePasskey": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "description": "What the browser's passkey API returned, as JSON."
+          },
+          "id": {
+            "type": "string"
+          },
+          "line": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "name",
+          "id",
+          "answer"
+        ],
+        "type": "object"
+      },
+      "LineResult": {
+        "additionalProperties": false,
+        "properties": {
+          "done": {
+            "description": "What has changed, or will once the passkey is made.",
+            "type": "string"
+          },
+          "prompt": {
+            "$ref": "#/components/schemas/Creation",
+            "description": "Absent if the line needs no passkey."
+          }
+        },
+        "required": [
+          "done"
+        ],
+        "type": "object"
+      },
       "NewPasskey": {
         "additionalProperties": false,
         "properties": {
@@ -464,10 +505,14 @@
             "type": "boolean"
           },
           "email": {
+            "description": "A machine's username instead.",
             "type": "string"
           },
           "id": {
             "type": "string"
+          },
+          "machine": {
+            "type": "boolean"
           },
           "name": {
             "type": "string"
@@ -475,6 +520,10 @@
           "passkeys": {
             "format": "int64",
             "type": "integer"
+          },
+          "record": {
+            "description": "The whole account as TOML, to edit and sign again.",
+            "type": "string"
           },
           "self": {
             "type": "boolean"
@@ -493,6 +542,8 @@
           "passkeys",
           "blocked",
           "self",
+          "machine",
+          "record",
           "sessions"
         ],
         "type": "object"
@@ -662,62 +713,6 @@
         ],
         "type": "object"
       },
-      "RecoveredPasskey": {
-        "additionalProperties": false,
-        "properties": {
-          "answer": {
-            "description": "What the browser's passkey API returned, as JSON."
-          },
-          "id": {
-            "type": "string"
-          },
-          "line": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "line",
-          "name",
-          "id",
-          "answer"
-        ],
-        "type": "object"
-      },
-      "Recovery": {
-        "additionalProperties": false,
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "prompt": {
-            "$ref": "#/components/schemas/Creation",
-            "description": "Absent if the line lifted a block."
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "type": "object"
-      },
-      "RecoveryLine": {
-        "additionalProperties": false,
-        "properties": {
-          "line": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "line",
-          "name"
-        ],
-        "type": "object"
-      },
       "RelyingPartyEntity": {
         "additionalProperties": false,
         "properties": {
@@ -816,6 +811,22 @@
         },
         "type": "object"
       },
+      "SignedLine": {
+        "additionalProperties": false,
+        "properties": {
+          "line": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "name"
+        ],
+        "type": "object"
+      },
       "UserEntity": {
         "additionalProperties": false,
         "properties": {
@@ -888,6 +899,80 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Question"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/api/lines/add-passkey": {
+      "post": {
+        "operationId": "addPasskeyByLine",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinePasskey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Empty"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/api/lines/use": {
+      "post": {
+        "operationId": "useLine",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignedLine"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineResult"
                 }
               }
             },
@@ -1100,80 +1185,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SignedIn"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        }
-      }
-    },
-    "/api/recover/add": {
-      "post": {
-        "operationId": "finishRecovery",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RecoveredPasskey"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Empty"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        }
-      }
-    },
-    "/api/recover/begin": {
-      "post": {
-        "operationId": "beginRecovery",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RecoveryLine"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Recovery"
                 }
               }
             },

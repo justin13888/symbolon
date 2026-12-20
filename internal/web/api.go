@@ -148,6 +148,8 @@ func (s *Server) explain(ctx context.Context, err error) problem {
 		return problem{http.StatusNotFound, "That no longer exists. Reload the page."}
 	case errors.Is(err, store.ErrBusy):
 		return problem{http.StatusTooManyRequests, "Too many people are signing in. Try again in a moment."}
+	case errors.Is(err, store.ErrTaken):
+		return problem{http.StatusConflict, "Another account has that username or email, or this ID belongs to the other kind of account."}
 	case errors.Is(err, store.ErrTooLong):
 		return problem{http.StatusBadRequest, "The request is too long."}
 	}

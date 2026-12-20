@@ -174,7 +174,17 @@ func (s *Store) CreateCeremony(ctx context.Context, browser string, c Ceremony) 
 
 // TakeCeremony returns a prompt and deletes it, so each is answered once.
 func (s *Store) TakeCeremony(ctx context.Context, browser, id string) (c Ceremony, err error) {
-	err = s.db.QueryRowContext(ctx, "DELETE FROM ceremonies WHERE id = ? AND browser = ? AND expires > ? RETURNING purpose, person, data",
-		id, hash(browser), now()).Scan(&c.Purpose, &c.Person, &c.Data)
+	take := func() error {
+		return s.db.QueryRowContext(ctx, "DELETE FROM ceremonies WHERE id = ? AND browser = ? AND expires > ? RETURNING purpose, person, data",
+			id, hash(browser), now()).Scan(&c.Purpose, &c.Person, &c.Data)
+	}
+	if err := s.read.QueryRowContext(ctx, "SELECT person FROM ceremonies WHERE id = ?", id).Scan(&c.Person); err != nil {
+		return c, notFound(err)
+	}
+	if c.Person == "" {
+		err = s.prompts.take(take)
+	} else {
+		err = take()
+	}
 	return c, notFound(err)
 }

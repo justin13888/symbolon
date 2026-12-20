@@ -13,6 +13,7 @@ import (
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 	"github.com/zitadel/oidc/v3/pkg/op"
 
+	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
@@ -49,10 +50,13 @@ func (s *storage) AuthorizeClientIDSecret(_ context.Context, id, secret string) 
 	return nil
 }
 
-// person returns who a grant is for, unless the deploy has since taken away their access.
-func (s *storage) person(g *store.Grant) (*config.Person, error) {
-	person := s.config.People.ByID(g.Person)
-	if person == nil || s.config.App(g.App) == nil || !person.CanUse(g.App) {
+// person returns who a grant is for, unless their access has since been taken away.
+func (s *storage) person(ctx context.Context, g *store.Grant) (*accounts.Account, error) {
+	person, err := s.store.Account(ctx, g.Person)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	if err != nil || s.config.App(g.App) == nil || !person.CanUse(g.App) {
 		return nil, oidc.ErrAccessDenied().WithDescription("no access to this app")
 	}
 	return person, nil
@@ -143,7 +147,7 @@ func (s *storage) AuthRequestByCode(ctx context.Context, code string) (op.AuthRe
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.person(grant); err != nil {
+	if _, err := s.person(ctx, grant); err != nil {
 		return nil, err
 	}
 	return parse(id, raw, grant)
@@ -198,7 +202,7 @@ func (s *storage) TokenRequestByRefreshToken(ctx context.Context, token string) 
 	if err != nil {
 		return nil, op.ErrInvalidRefreshToken
 	}
-	if _, err := s.person(g); err != nil {
+	if _, err := s.person(ctx, g); err != nil {
 		return nil, err
 	}
 	return &refresh{g, g.Scopes}, nil
@@ -210,12 +214,12 @@ func (s *storage) SetUserinfoFromScopes(context.Context, *oidc.UserInfo, string,
 }
 
 // SetUserinfoFromRequest fills in the ID token's claims.
-func (s *storage) SetUserinfoFromRequest(_ context.Context, info *oidc.UserInfo, r op.IDTokenRequest, scopes []string) error {
+func (s *storage) SetUserinfoFromRequest(ctx context.Context, info *oidc.UserInfo, r op.IDTokenRequest, scopes []string) error {
 	g, err := grantOf(r)
 	if err != nil {
 		return err
 	}
-	return s.claims(info, g, scopes)
+	return s.claims(ctx, info, g, scopes)
 }
 
 // SetUserinfoFromToken fills in the userinfo answer, if the token still holds.
@@ -225,12 +229,12 @@ func (s *storage) SetUserinfoFromToken(ctx context.Context, info *oidc.UserInfo,
 		s.fault(ctx, err)
 		return oidc.ErrAccessDenied().WithDescription("access token has ended")
 	}
-	return s.claims(info, g, g.Scopes)
+	return s.claims(ctx, info, g, g.Scopes)
 }
 
 // claims fills in what the scopes allow the app to know.
-func (s *storage) claims(info *oidc.UserInfo, g *store.Grant, scopes []string) error {
-	person, err := s.person(g)
+func (s *storage) claims(ctx context.Context, info *oidc.UserInfo, g *store.Grant, scopes []string) error {
+	person, err := s.person(ctx, g)
 	if err != nil {
 		return err
 	}
@@ -238,6 +242,9 @@ func (s *storage) claims(info *oidc.UserInfo, g *store.Grant, scopes []string) e
 	if slices.Contains(scopes, oidc.ScopeProfile) {
 		info.Name = person.Name
 		info.PreferredUsername = person.Username
+		if len(person.Attributes) > 0 {
+			info.AppendClaims("attributes", person.Attributes)
+		}
 	}
 	if slices.Contains(scopes, oidc.ScopeEmail) {
 		info.Email = person.Email
