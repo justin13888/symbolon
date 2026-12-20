@@ -28,6 +28,10 @@ What symbolon assumes, what it needs from where it runs, and what each failure c
 | The portal, or the way to the replica | The replica works from its last copy. Someone blocked since then still gets in there. With `max_staleness`, it refuses sign-ins, machines and renewals once its copy is older than that |
 | What answers for the replica can't prove it | The portal sends nothing |
 
+A replica takes no copy older than its last. If it took one while a clock was ahead, it refuses all later ones until that
+time has passed, and with `max_staleness` it also refuses sign-ins. Correct the clock and wait, or start the replica with an empty
+database: the next copy fills it, and people sign in there again.
+
 `max_staleness` is off by default, since it turns a long portal outage into an outage of the replica. Without it, alert on
 the copy's age.
 

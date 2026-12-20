@@ -381,6 +381,13 @@ func TestStaleReplica(t *testing.T) {
 	if err := away.events.Write(w, nil); err != nil || !strings.Contains(w.Body.String(), `{event="stale_replica"} 4`) || !strings.Contains(w.Body.String(), `{event="internal_error"} 0`) {
 		t.Errorf("got %v", w.Body)
 	}
+	c.Replica.MaxStaleness = config.Duration(time.Hour)
+	if err := away.store.Apply(t.Context(), state, time.Now().Add(time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := b.signIn(testkit.Replica, key); status != http.StatusServiceUnavailable {
+		t.Errorf("with a copy from the future, whose age nobody knows: %d", status)
+	}
 	c.Replica.MaxStaleness = 0
 	if status, _ := b.signIn(testkit.Replica, key); status != http.StatusOK {
 		t.Errorf("without a limit: %d", status)

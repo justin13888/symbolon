@@ -179,6 +179,9 @@ var (
 	ErrStale = errors.New("this replica's copy of the accounts is too old")
 )
 
+// clockSkew is how far ahead a copy may seem. One that's further ahead came while a clock was wrong, so its age is unknown.
+const clockSkew = 2 * time.Minute
+
 // Fresh returns ErrStale if this is a replica whose copy is older than it may be, so that nobody gets in who may have been
 // blocked since.
 func (p *Provider) Fresh(ctx context.Context) error {
@@ -190,7 +193,7 @@ func (p *Provider) Fresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if age := time.Since(time.UnixMilli(applied)); age > time.Duration(replica.MaxStaleness) {
+	if age := time.Since(time.UnixMilli(applied)); age > time.Duration(replica.MaxStaleness) || age < -clockSkew {
 		p.storage.events.Record(ctx, telemetry.StaleReplica, "age", age.Round(time.Second).String())
 		return ErrStale
 	}
