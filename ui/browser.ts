@@ -72,49 +72,85 @@ try {
   page.on("console", (message) => message.type() === "error" && !message.location().url.startsWith(app) && problems.push(message.text()));
   const devices = await context.newCDPSession(page);
   await devices.send("WebAuthn.enable");
+  /** Plugs in a device that can hold passkeys. */
   const plugIn = async () => (await devices.send("WebAuthn.addVirtualAuthenticator", {
     options: {
       protocol: "ctap2", transport: "internal", hasResidentKey: true,
       hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
     },
   })).authenticatorId;
+  let device = await plugIn();
+  /** Adds a passkey on another device. Chromium asks every device, so the first is unplugged once it has confirmed. */
+  const addPasskey = async (name: string) => {
+    await page.click("text=Add a passkey");
+    await page.fill("dialog input", name);
+    devices.once("WebAuthn.credentialAsserted", async () => {
+      await devices.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: device });
+      device = await plugIn();
+    });
+    await page.press("dialog input", "Enter");
+    await page.waitForSelector(`strong:text-is('${name}')`);
+  };
+  const request = `${auth}/authorize?${new URLSearchParams({ client_id: "notes", redirect_uri: app, response_type: "code", scope: "openid", state: "s" })}`;
+  const arrived = () => page.waitForURL((url) => url.href.startsWith(app) && url.searchParams.has("code"));
 
   // A first passkey, from a recovery line.
-  const laptop = await plugIn();
   await page.goto(`${account}/recover`);
   await page.fill("textarea", symbolon("recover", "--key", recoveryKey, "--portal", account, "--email", "ada@example.com"));
   await page.fill("input", "Laptop");
   await page.press("input", "Enter");
   await page.waitForURL(`${account}/`);
+  await devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified: false });
+  await page.click("text=Use your passkey");
+  await page.waitForSelector("text=No passkey was used");
+  await devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified: true });
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Add a second passkey");
 
-  // A second one, on another device. Chromium asks every device, so the first is unplugged once it has confirmed.
-  const [credential] = (await devices.send("WebAuthn.getCredentials", { authenticatorId: laptop })).credentials;
-  assert(credential);
-  await page.click("text=Add a passkey");
-  await page.fill("dialog input", "Phone");
-  devices.once("WebAuthn.credentialAsserted", async () => {
-    await devices.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: laptop });
-    await plugIn();
-  });
-  await page.press("dialog input", "Enter");
-  await page.waitForSelector("strong:text-is('Phone')");
+  // More, and one less.
+  await addPasskey("Phone");
   await page.click("li:has-text('Phone') >> text=Rename");
   await page.fill("dialog input", "iPhone");
   await page.press("dialog input", "Enter");
   await page.waitForSelector("strong:text-is('iPhone')");
   const portal = await shoot(page);
 
-  // An app.
-  await page.goto(`${auth}/authorize?${new URLSearchParams({ client_id: "notes", redirect_uri: app, response_type: "code", scope: "openid", state: "s" })}`);
+  await addPasskey("Tablet");
+  await page.click("li:has-text('iPhone') >> text=Remove");
+  await page.click("dialog button.primary");
+  await page.waitForSelector("strong:text-is('iPhone')", { state: "detached" });
+
+  // Keeping someone out.
+  await page.click("li:has-text('Grace') >> text=Block");
+  await page.click("dialog >> text=Cancel");
+  await page.click("li:has-text('Grace') >> text=Block");
+  await page.click("dialog button.primary");
+  await page.waitForSelector("li:has-text('Grace') >> text=Blocked");
+
+  // An app: with a passkey, then with the account it left signed in.
+  await page.goto(request);
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Continue as Ada Lovelace");
   const signIn = await shoot(page);
   await page.click("text=Continue to Notes");
-  await page.waitForURL((url) => url.href.startsWith(app) && url.searchParams.has("code"));
+  await arrived();
+  await page.goto(request);
+  await page.waitForSelector("text=Choose an account");
+  await page.click("li >> text=Ada Lovelace");
+  await arrived();
+  await page.goto(`${auth}/login`);
+  await page.waitForSelector("text=No app is waiting");
 
-  // Signing out at the issuer.
+  // Leaving: the app's session from the portal, then the portal, then the sign-in page's own list.
+  await page.goto(request);
+  await page.goto(account);
+  await page.click("li:has-text('Notes') >> text=End");
+  await page.waitForSelector("li:has-text('Notes')", { state: "detached" });
+  await page.click("text=Sign out");
+  await page.waitForSelector("text=Use a recovery line");
+  await page.goto(request);
+  await page.click("text=Use your passkey");
+  await page.waitForSelector("text=Continue as Ada Lovelace");
   await page.goto(`${auth}/`);
   await page.click("text=Sign out");
   await page.waitForSelector("text=Open an app to sign in");

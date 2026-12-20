@@ -24,6 +24,7 @@ body {
 
 ul { list-style: none; padding: 0; }
 small { color: var(--muted); font-size: .85rem; }
+h1:focus { outline: none; }
 h1 { font-size: 1.6rem; line-height: 1.2; letter-spacing: -.02em; text-wrap: balance; }
 h2 { font-size: 1.1rem; }
 footer { padding: 1rem; text-align: center; color: var(--muted); font-size: .85rem; }
@@ -192,7 +193,8 @@ form { display: grid; gap: 1rem; }
 menu { display: flex; flex-direction: row-reverse; gap: .5rem; padding: 0; }
 [hidden] { display: none !important; }
 
-.noscript { padding: 1rem; text-align: center; }
+.late { animation: late .3s 3s backwards; }
+@keyframes late { from { visibility: hidden; opacity: 0; } }
 
 @media (max-width: 34rem) {
   .portal .row { flex-wrap: wrap; justify-content: flex-end; }

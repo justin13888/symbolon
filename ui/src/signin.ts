@@ -1,4 +1,4 @@
-import { api, ok, type Schemas } from "./api";
+import { api, ok, Refused, type Schemas } from "./api";
 import { button, h, join, leave, showCard } from "./page";
 import { usePasskey } from "./passkey";
 
@@ -25,6 +25,7 @@ export const who = ({ name, email }: { name: string; email: string }) =>
 /** The page an app sends people to. */
 export async function loginPage() {
   const id = new URLSearchParams(location.search).get("request") ?? "";
+  if (!id) throw new Refused("No app is waiting. Open the app and sign in from there.");
   const path = { params: { path: { id } } };
 
   /** Goes on to the app as one of the accounts. */
@@ -42,6 +43,7 @@ export async function loginPage() {
     const to = h("p", { className: "lead" }, used ? "to " : "to continue to ", h("strong", {}, app));
     const another = button("Use another account", "quiet", usePasskeyThenShow);
     const chosen = accounts.find(({ session }) => session === used);
+    if (used && !chosen) throw new Refused(`${app} asked for another account.`);
     if (chosen) {
       const go = button(`Continue to ${app}`, "primary", () => proceed(chosen));
       go.autofocus = true;

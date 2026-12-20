@@ -38,14 +38,21 @@ async function change(update: () => void) {
   await transition.updateCallbackDone;
 }
 
-/** Shows a card in the middle of the page. Its first focusable element with autofocus gets the focus. */
+/** Moves the focus into new content, so that keyboards and screen readers follow: to its main button, or its title. */
+function focus() {
+  const target = main.querySelector<HTMLElement>("[autofocus]") ?? main.querySelector("h1");
+  if (target?.tagName === "H1") target.tabIndex = -1;
+  target?.focus();
+}
+
+/** Shows a card in the middle of the page. */
 export const showCard = (title: string, look: "" | "joined" | "broken", ...content: Child[]) =>
   change(() => {
     document.title = `${title} · ${brand}`;
     main.className = `card sign-in ${look}`;
     bar.hidden = true;
     main.replaceChildren(token, h("h1", {}, title), ...content.filter((child) => child !== undefined && child !== false), status);
-    main.querySelector<HTMLElement>("[autofocus]")?.focus();
+    focus();
   });
 
 /** Shows sections under a bar. */
@@ -56,6 +63,7 @@ export const showSections = (title: string, corner: Child, ...sections: Node[]) 
     bar.hidden = false;
     bar.replaceChildren(token, h("strong", {}, brand), ...(corner ? [corner] : []));
     main.replaceChildren(...sections, status);
+    focus();
   });
 
 /** Says what happened. */
