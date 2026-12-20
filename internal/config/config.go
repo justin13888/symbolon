@@ -213,8 +213,13 @@ func (c *Config) checkKeys() error {
 			errs = append(errs, fmt.Errorf("portal.recovery_key: %w", err))
 		}
 		if t := c.Portal.Target; t != nil {
-			if t.Issuer == "" || t.URL == "" {
-				errs = append(errs, errors.New("portal.replica needs issuer and url"))
+			if err := c.checkOrigin(t.Issuer); err != nil {
+				errs = append(errs, fmt.Errorf("portal.replica.issuer: %w", err))
+			} else if t.Issuer == c.Issuer {
+				errs = append(errs, errors.New("portal.replica.issuer must be the other server's"))
+			}
+			if u, err := url.Parse(t.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				errs = append(errs, errors.New("portal.replica.url must be an http or https URL"))
 			}
 			text, err := os.ReadFile(t.KeyFile)
 			if err == nil {
@@ -222,6 +227,8 @@ func (c *Config) checkKeys() error {
 			}
 			if err != nil {
 				errs = append(errs, fmt.Errorf("portal.replica.key: %w", err))
+			} else if t.Key.Public().String() == strings.TrimSpace(c.Portal.RecoveryKeyText) {
+				errs = append(errs, errors.New("portal.replica.key must not be the recovery key"))
 			}
 		}
 	}

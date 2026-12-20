@@ -25,7 +25,8 @@ recovery_key = "symbolon-public-v1.…"
 
 # Optional: a second server that gets a copy of the passkeys and blocks.
 [portal.replica]
-issuer = "https://auth.example.net"
+issuer = "https://auth2.example.com"
+# The link must prove it reaches the replica: WireGuard, or https.
 url = "http://10.0.0.2:9090/snapshot"
 key = "/etc/symbolon/replica.key"
 

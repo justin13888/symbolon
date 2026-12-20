@@ -35,6 +35,7 @@ func TestLoad(t *testing.T) {
 	der, _ := x509.MarshalPKCS8PrivateKey(key)
 	signing := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 	recovery, _ := hybrid.GenerateKey()
+	sync, _ := hybrid.GenerateKey()
 
 	valid := `
 issuer = "https://auth.example.com"
@@ -48,6 +49,10 @@ name = "Example"
 [portal]
 url = "https://account.example.com"
 recovery_key = "` + recovery.Public().String() + `"
+[portal.replica]
+issuer = "https://auth2.example.com"
+url = "http://10.0.0.2:9090/snapshot"
+key = "DIR/sync.key"
 [[app]]
 id = "notes"
 name = "Notes"
@@ -68,6 +73,10 @@ redirect_uris = ["https://notes.example.com/callback"]
 		{"bad accent", `name = "Example"`, "name = \"Example\"\naccent = \"red;\"", people, "brand.accent"},
 		{"http redirect", "https://notes", "http://notes", people, "must be an https URL"},
 		{"missing secret", "DIR/secret", "DIR/none", people, "secret:"},
+		{"replica without a scheme", "http://10.0.0.2", "10.0.0.2", people, "portal.replica.url"},
+		{"replica's issuer with a slash", "auth2.example.com", "auth2.example.com/", people, "portal.replica.issuer"},
+		{"replica is itself", "auth2.example.com", "auth.example.com", people, "must be the other server's"},
+		{"one key for both uses", "DIR/sync.key", "DIR/recovery.key", people, "must not be the recovery key"},
 		{"nobody", "", "", "", "nobody is listed"},
 		{"same email", "", "", people + strings.NewReplacer(`"1"`, `"2"`, `"ada"`, `"eve"`, "ada@", "ADA@").Replace(people), "must be unique"},
 		{"access to no app", "", "", strings.Replace(people, "notes", "nope", 1), `no app "nope"`},
@@ -78,6 +87,8 @@ redirect_uris = ["https://notes.example.com/callback"]
 			write(t, dir, "signing.pem", signing)
 			write(t, dir, "secret", strings.Repeat("s", 32)+"\n")
 			write(t, dir, "people.toml", tt.people)
+			write(t, dir, "sync.key", sync.Encode())
+			write(t, dir, "recovery.key", recovery.Encode())
 			write(t, dir, "config.toml", strings.ReplaceAll(strings.Replace(valid, tt.old, tt.new, 1), "DIR", dir))
 			c, err := Load(filepath.Join(dir, "config.toml"))
 			if tt.want != "" {
