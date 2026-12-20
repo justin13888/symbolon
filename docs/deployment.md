@@ -143,7 +143,7 @@ Alert on any increase of these events:
 | --- | --- |
 | `refresh_reused` | An app's refresh token was used twice: it was copied, or the app lost an answer (see below) |
 | `code_replayed` | A code was used twice |
-| `line_refused` | Someone tried a line that's expired, used, forged or out of order |
+| `line_refused` | Someone tried a whole line that's expired, used, forged or out of order. Text that isn't a line counts as `line_malformed`, which needs no alert: anyone can send it |
 | `snapshot_refused` | Something other than the portal talks to the replica, or the clocks differ |
 | `stale_replica` | The replica turned someone away for its old copy |
 | `internal_error` | A fault of symbolon's or of its disk |

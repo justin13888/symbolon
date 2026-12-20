@@ -99,6 +99,23 @@ func TestAccountsComeFromSignedLines(t *testing.T) {
 	}
 }
 
+// An alert on refused lines mustn't go off for what any visitor can type.
+func TestNonsenseIsNoRefusedLine(t *testing.T) {
+	s := start(t)
+	other, _ := hybrid.GenerateKey()
+	forged, _ := line.Sign(other, line.Line{Audience: testkit.Portal, Purpose: line.Unblock, Who: "ada"}, time.Now(), time.Minute)
+	b := newBrowser(t, s.Server)
+	for _, text := range []string{"", "nonsense", "symbolon-line-v1.a.b", forged} {
+		if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": text, "name": "x"}, nil); status != http.StatusForbidden {
+			t.Errorf("%.30q: %d", text, status)
+		}
+	}
+	w := httptest.NewRecorder()
+	if err := s.events.Write(w, nil); err != nil || !strings.Contains(w.Body.String(), `{event="line_refused"} 1`) || !strings.Contains(w.Body.String(), `{event="line_malformed"} 3`) {
+		t.Errorf("got %v", w.Body)
+	}
+}
+
 func TestStartOver(t *testing.T) {
 	s := start(t)
 	thief, stolen := s.member(t, "ada@example.com")

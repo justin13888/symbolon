@@ -303,9 +303,13 @@ func (s *Server) line(ctx context.Context, text string) (*line.Line, *accounts.A
 	return l, about, nil
 }
 
-// badLine records why a line was refused, and says little about it.
+// badLine records why a line was refused, and says little about it. Anyone can send nonsense, so that counts apart.
 func (s *Server) badLine(ctx context.Context, err error) problem {
-	s.Events.Record(ctx, telemetry.LineRefused, "error", err)
+	event := telemetry.LineRefused
+	if errors.Is(err, line.ErrMalformed) {
+		event = telemetry.LineMalformed
+	}
+	s.Events.Record(ctx, event, "error", err)
 	return problem{http.StatusForbidden, "That line isn't valid. It may have expired, been used, or be older than a later change. Ask for a new one."}
 }
 
