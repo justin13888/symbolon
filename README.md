@@ -16,7 +16,7 @@ bin/symbolon serve -config config.toml
 ```
 
 [`config.example.toml`](config.example.toml) and [`people.example.toml`](people.example.toml) describe every setting.
-Put a TLS proxy in front that keeps the `Host` header.
+Put a TLS proxy in front that keeps the `Host` header and limits requests per address.
 
 ## Recover
 
