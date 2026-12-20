@@ -107,6 +107,26 @@ ever adds to the database, so an older one can use it.
 | --- | --- |
 | 0.3 to 0.4 | Access tokens from the other version don't work, so a sign-in during the swap may need a second try. Nobody is signed out |
 
+### From 0.3 to 0.4
+
+**Apps' secrets.** The configuration now holds `secret_sha256` in place of a file. 0.3 ignored white space around the secret in
+the file, such as a last line break, and a hash of the whole file doesn't. This does, and works for any secret without white
+space inside:
+
+```sh
+tr -d '[:space:]' < FILE | sha256sum
+```
+
+**Two servers.** A 0.3 portal can't send to a 0.4 replica, nor a 0.4 portal to a 0.3 one, so the replica works from its last copy
+until both are new:
+
+1. Make a key for the replica, and write both new configurations. Open the replica's `:9443` to the portal.
+2. Upgrade the replica, then the portal right after it. Expect `snapshot_failed` in between.
+3. Check that `symbolon_delivery_result{result="delivered"}` is 1 and that both servers have the same `symbolon_state_info`.
+
+Don't block or remove anyone in between if it can wait: the replica learns of it only once both are new. To roll back, roll back
+both.
+
 ## Verifying an image
 
 Deploy by digest, never by tag. Each release is built and attested by this repository's workflow:
