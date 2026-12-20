@@ -1,0 +1,98 @@
+package snapshot
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/justin13888/symbolon/internal/hybrid"
+	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/telemetry"
+	"github.com/justin13888/symbolon/internal/testkit"
+)
+
+func open(t *testing.T, path string) *store.Store {
+	t.Helper()
+	s, err := store.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func hash(t *testing.T, s *store.Store) string {
+	t.Helper()
+	state, err := s.State(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state.Hash()
+}
+
+func TestSend(t *testing.T) {
+	portal, replica, keys := testkit.Configs(t)
+	home, away := open(t, portal.Database), open(t, replica.Database)
+	var sent []byte
+	receiver := &Receiver{replica.Issuer, replica.Replica.Key, away, &telemetry.Recorder{}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent, _ = io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(sent))
+		receiver.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	portal.Portal.Target.URL = server.URL
+	sender := NewSender(portal.Portal.Target, home, &telemetry.Recorder{})
+
+	if err := home.AddPasskey(t.Context(), store.Passkey{ID: []byte("a"), Person: "1", Credential: "{}"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := sender.Send(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if hash(t, home) != hash(t, away) {
+		t.Error("the copies differ")
+	}
+	if _, err := away.CreateSession(t.Context(), "browser", "1", []byte("a"), "Firefox", false, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond) // a later snapshot needs a later millisecond
+	if err := sender.Send(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := home.ReplicaSessions(t.Context()); err != nil || len(got) != 1 || got[0].Agent != "Firefox" {
+		t.Errorf("got %+v, %v", got, err)
+	}
+
+	sign := func(key *hybrid.PrivateKey, m message) []byte {
+		payload, _ := json.Marshal(m)
+		signature, _ := key.Sign(purpose, payload)
+		return append(signature, payload...)
+	}
+	now := time.Now().Add(time.Second).UnixMilli()
+	altered := bytes.Clone(sent)
+	altered[len(altered)-5] ^= 1
+	before := hash(t, away)
+	for name, body := range map[string][]byte{
+		"replayed":         sent,
+		"altered":          altered,
+		"empty":            nil,
+		"another key":      sign(keys.Recovery, message{Audience: replica.Issuer, Issued: now}),
+		"another audience": sign(keys.Sync, message{Audience: portal.Issuer, Issued: now}),
+		"old":              sign(keys.Sync, message{Audience: replica.Issuer, Issued: now - time.Hour.Milliseconds()}),
+		"from the future":  sign(keys.Sync, message{Audience: replica.Issuer, Issued: now + time.Hour.Milliseconds()}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			receiver.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/", bytes.NewReader(body)))
+			if w.Code != http.StatusForbidden || hash(t, away) != before {
+				t.Errorf("accepted with %d", w.Code)
+			}
+		})
+	}
+}
