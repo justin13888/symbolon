@@ -81,11 +81,13 @@ const (
 // Results lists every result.
 var Results = []Result{Delivered, Unreachable, Unproven, Refused, Empty, Failed}
 
-// errUnreachable marks the network's errors, and errRefused the replica's. errEmpty is no fault.
+// errUnreachable marks the network's errors, errUnproven those of whoever answers, and errRefused the replica's once it's
+// proven. errEmpty is no fault.
 var (
 	errEmpty       = errors.New("no accounts")
 	errUnreachable = errors.New("no working link")
-	errRefused     = errors.New("replica refused")
+	errUnproven    = errors.New("replica's proof")
+	errRefused     = errors.New("refused")
 )
 
 // resultOf sorts an error of send.
@@ -95,7 +97,7 @@ func resultOf(err error) Result {
 		return Delivered
 	case errors.Is(err, errUnreachable):
 		return Unreachable
-	case errors.Is(err, hybrid.ErrSignature):
+	case errors.Is(err, errUnproven):
 		return Unproven
 	case errors.Is(err, errRefused):
 		return Refused

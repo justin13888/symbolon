@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -90,7 +91,10 @@ func dial(ctx context.Context, address string, key *hybrid.PublicKey) (*link, er
 	}
 	if err != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("replica's proof: %w", err)
+		if errors.Is(err, errUnreachable) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: %w", errUnproven, err)
 	}
 	return l, nil
 }

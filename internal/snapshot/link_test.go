@@ -96,6 +96,7 @@ func TestOnlyTheReplicaGetsASnapshot(t *testing.T) {
 		"another replica":      {real, stranger.Public(), Unproven},
 		"a relay":              {listen(t, secure, relay), portal.Portal.Target.ReplicaKey, Unproven},
 		"no proof":             {listen(t, secure, silent), portal.Portal.Target.ReplicaKey, Unproven},
+		"another website":      {listen(t, secure, http.NotFoundHandler()), portal.Portal.Target.ReplicaKey, Unproven},
 		"plain HTTP":           {listen(t, nil, silent), portal.Portal.Target.ReplicaKey, Unreachable},
 		"a classical exchange": {listen(t, classical, handler), portal.Portal.Target.ReplicaKey, Unreachable},
 		"nobody":               {"127.0.0.1:1", portal.Portal.Target.ReplicaKey, Unreachable},
