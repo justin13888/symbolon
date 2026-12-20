@@ -1,10 +1,11 @@
 // Package snapshot copies passkeys and blocks one way, from the portal's server to its replica. The sender signs each
-// snapshot, so whoever controls the replica or the path between can't change one.
+// snapshot, so whoever controls the replica or the path between can't change one. The replica proves itself on each
+// connection first, so nobody else gets one.
 package snapshot
 
 import (
-	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,18 +51,12 @@ type Sender struct {
 	target  *config.Target
 	store   *store.Store
 	events  *telemetry.Recorder
-	client  *http.Client
 	changed chan struct{}
 }
 
 // NewSender returns a sender for target, which may be nil if there's no replica.
 func NewSender(target *config.Target, s *store.Store, events *telemetry.Recorder) *Sender {
-	client := &http.Client{
-		Timeout: 20 * time.Second,
-		// Following a redirect would let the replica aim requests at this server's own network.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	return &Sender{target, s, events, client, make(chan struct{}, 1)}
+	return &Sender{target, s, events, make(chan struct{}, 1)}
 }
 
 // Changed sends a snapshot soon.
@@ -92,7 +87,7 @@ func (s *Sender) Run(ctx context.Context) {
 	}
 }
 
-// Send sends one snapshot and stores the replica's sessions from its answer.
+// Send sends one snapshot, once the replica has proven itself, and stores the replica's sessions from its answer.
 func (s *Sender) Send(ctx context.Context) error {
 	// Issued is read first: a change made after it is always in a later snapshot.
 	issued := time.Now().UnixMilli()
@@ -111,21 +106,20 @@ func (s *Sender) Send(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, s.target.URL, bytes.NewReader(append(signature, payload...)))
+	ctx, cancel := context.WithTimeout(ctx, linkTimeout)
+	defer cancel()
+	link, err := dial(ctx, s.target.Address, s.target.ReplicaKey)
 	if err != nil {
 		return err
 	}
-	response, err := s.client.Do(request)
+	defer link.conn.Close() //nolint:errcheck // the answer is complete, or already an error
+	proof, err := s.target.Key.Sign(portalPurpose, link.bound)
 	if err != nil {
 		return err
 	}
-	defer response.Body.Close() //nolint:errcheck // nothing is written
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxAnswer))
+	body, err := link.exchange(ctx, http.MethodPost, proof, append(signature, payload...))
 	if err != nil {
 		return err
-	}
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("replica answered %d", response.StatusCode)
 	}
 	var sessions []store.Session
 	if err := json.Unmarshal(body, &sessions); err != nil {
@@ -142,20 +136,50 @@ func plausible(sessions []store.Session, known []accounts.Account) []store.Sessi
 	})
 }
 
-// Receiver is the replica's side: an HTTP handler for what Send posts.
+// Receiver is the replica's side.
 type Receiver struct {
 	Issuer string
-	Key    *hybrid.PublicKey
+	Config *config.Replica
 	Store  *store.Store
 	Events *telemetry.Recorder
 }
 
-// ServeHTTP applies a snapshot and answers with this server's sessions.
-func (h *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSize))
+// Server returns the server that Send talks to, with its TLS ready.
+func (h *Receiver) Server() (*http.Server, error) {
+	secure, err := listenConfig()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /snapshot", h.prove)
+	mux.HandleFunc("POST /snapshot", h.receive)
+	var plain http.Protocols // HTTP/2 would let one connection send many requests at once
+	plain.SetHTTP1(true)
+	return &http.Server{Protocols: &plain, Addr: h.Config.Listen, Handler: mux, TLSConfig: secure, ReadHeaderTimeout: linkTimeout}, err
+}
+
+// prove signs the connection, so that the portal knows who is at this end.
+func (h *Receiver) prove(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/octet-stream")
+	bound, err := binding(*r.TLS)
 	if err == nil {
-		err = h.apply(ctx, body)
+		var proof []byte
+		if proof, err = h.Config.Key.Sign(replicaPurpose, bound); err == nil {
+			_, err = w.Write(proof) //nolint:gosec // a signature, never a page
+		}
+	}
+	if err != nil {
+		slog.ErrorContext(r.Context(), "proving this server", "error", err)
+		http.Error(w, "can't prove this server", http.StatusInternalServerError)
+	}
+}
+
+// receive applies a snapshot and answers with this server's sessions.
+func (h *Receiver) receive(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	err := h.checkPortal(r)
+	if err == nil {
+		var body []byte
+		if body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxSize)); err == nil {
+			err = h.apply(ctx, body)
+		}
 	}
 	if err != nil {
 		h.Events.Record(ctx, telemetry.SnapshotRefused, "error", err)
@@ -174,13 +198,26 @@ func (h *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// checkPortal fails unless the portal is at the other end, so that a stranger can't make this server hold its requests.
+func (h *Receiver) checkPortal(r *http.Request) error {
+	bound, err := binding(*r.TLS)
+	if err != nil {
+		return err
+	}
+	proof, err := base64.StdEncoding.DecodeString(r.Header.Get(proofHeader))
+	if err != nil {
+		return err
+	}
+	return h.Config.PortalKey.Verify(portalPurpose, bound, proof)
+}
+
 // apply checks who signed the snapshot, for whom and when, then stores it.
 func (h *Receiver) apply(ctx context.Context, body []byte) error {
 	if len(body) < hybrid.SignatureSize {
 		return hybrid.ErrSignature
 	}
 	signature, payload := body[:hybrid.SignatureSize], body[hybrid.SignatureSize:]
-	if err := h.Key.Verify(purpose, payload, signature); err != nil {
+	if err := h.Config.PortalKey.Verify(purpose, payload, signature); err != nil {
 		return err
 	}
 	var m message

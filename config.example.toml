@@ -11,7 +11,7 @@ database = "/data/symbolon.db"
 # `symbolon keygen signing`. The first signs; the others are still accepted, for rotation.
 signing_keys = ["/etc/symbolon/signing.pem"]
 listen = ":8080"
-# Health, metrics and snapshots. Never expose it.
+# Health and metrics. Never expose it.
 internal_listen = ":9090"
 
 [brand]
@@ -27,13 +27,19 @@ line_key = "symbolon-public-v1.…"
 # Optional: a second server that gets a copy of the accounts, passkeys and blocks.
 [portal.replica]
 issuer = "https://auth2.example.com"
-# The link must prove it reaches the replica: WireGuard, or https.
-url = "http://10.0.0.2:9090/snapshot"
-key = "/etc/symbolon/replica.key"
+# The replica's `listen`. Nothing is sent until it proves that it holds the key below, so this needs no certificate.
+address = "10.0.0.2:9443"
+# `symbolon keygen hybrid`. Signs each copy. The replica has the public half, `symbolon public`.
+key = "/etc/symbolon/portal.key"
+replica_key = "symbolon-public-v1.…"
 
 # On the second server, instead of [portal].
 # [replica]
-# key = "symbolon-public-v1.…"
+# For the portal only.
+# listen = ":9443"
+# Its own key from `symbolon keygen hybrid`, whose public half is the portal's `replica_key`.
+# key = "/etc/symbolon/replica.key"
+# portal_key = "symbolon-public-v1.…"
 
 [[app]]
 id = "notes"

@@ -29,6 +29,7 @@ func TestLoad(t *testing.T) {
 	signing := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 	recovery, _ := hybrid.GenerateKey()
 	sync, _ := hybrid.GenerateKey()
+	replica, _ := hybrid.GenerateKey()
 
 	valid := `
 issuer = "https://auth.example.com"
@@ -43,14 +44,16 @@ url = "https://account.example.com"
 line_key = "` + recovery.Public().String() + `"
 [portal.replica]
 issuer = "https://auth2.example.com"
-url = "http://10.0.0.2:9090/snapshot"
+address = "10.0.0.2:9443"
 key = "DIR/sync.key"
+replica_key = "` + replica.Public().String() + `"
 [[app]]
 id = "notes"
 name = "Notes"
 secret = "DIR/secret"
 redirect_uris = ["https://notes.example.com/callback"]
 `
+	portalTable := valid[strings.Index(valid, "[portal]"):strings.Index(valid, "[[app]]")]
 	tests := []struct {
 		name, old, new, want string
 	}{
@@ -65,10 +68,17 @@ redirect_uris = ["https://notes.example.com/callback"]
 		{"bad accent", `name = "Example"`, "name = \"Example\"\naccent = \"red;\"", "brand.accent"},
 		{"http redirect", "https://notes", "http://notes", "must be an https URL"},
 		{"missing secret", "DIR/secret", "DIR/none", "secret:"},
-		{"replica without a scheme", "http://10.0.0.2", "10.0.0.2", "portal.replica.url"},
+		{"replica without a port", "10.0.0.2:9443", "10.0.0.2", "portal.replica.address"},
 		{"replica's issuer with a slash", "auth2.example.com", "auth2.example.com/", "portal.replica.issuer"},
 		{"replica is itself", "auth2.example.com", "auth.example.com", "must be the other server's"},
-		{"one key for both uses", "DIR/sync.key", "DIR/line.key", "must not be the line key"},
+		{"one key for both uses", "DIR/sync.key", "DIR/line.key", "may be the line key"},
+		{"the line key as the replica's", replica.Public().String(), recovery.Public().String(), "may be the line key"},
+		{"no key for the replica", "replica_key", "# replica_key", "public key: doesn't start"},
+		{"a private key for the replica", replica.Public().String(), replica.Encode(), "public key: doesn't start"},
+		{"its own key for the replica", replica.Public().String(), sync.Public().String(), "this server's own"},
+		{"a key instead of its file", "DIR/sync.key", sync.Encode(), "must be a file"},
+		{"a replica without its key", portalTable, "[replica]\nportal_key = \"" + sync.Public().String() + "\"\n", "replica.key"},
+		{"a replica with its own key", portalTable, "[replica]\nkey = \"DIR/sync.key\"\nportal_key = \"" + sync.Public().String() + "\"\n", "this server's own"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -82,6 +92,9 @@ redirect_uris = ["https://notes.example.com/callback"]
 			if tt.want != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.want) {
 					t.Fatalf("got %v, want an error with %q", err, tt.want)
+				}
+				if strings.Contains(err.Error(), sync.Encode()) {
+					t.Error("the error holds a private key")
 				}
 				return
 			}

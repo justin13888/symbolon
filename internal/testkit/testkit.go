@@ -73,10 +73,10 @@ var signing = sync.OnceValue(func() []byte {
 
 // Keys are the private halves of what the configurations trust.
 type Keys struct {
-	Line, Sync *hybrid.PrivateKey
+	Line, Sync, Replica *hybrid.PrivateKey
 }
 
-// Configs returns a portal's configuration and its replica's. A test that syncs sets the target's URL.
+// Configs returns a portal's configuration and its replica's. A test that syncs sets the target's address.
 func Configs(t *testing.T) (portal, replica *config.Config, keys Keys) {
 	t.Helper()
 	dir := t.TempDir()
@@ -92,6 +92,9 @@ func Configs(t *testing.T) (portal, replica *config.Config, keys Keys) {
 		t.Fatal(err)
 	}
 	if keys.Sync, err = hybrid.GenerateKey(); err != nil {
+		t.Fatal(err)
+	}
+	if keys.Replica, err = hybrid.GenerateKey(); err != nil {
 		t.Fatal(err)
 	}
 	secret := write("secret", Secret)
@@ -124,9 +127,9 @@ redirect_uris = ["https://short.example.com/callback"]
 		}
 		return c
 	}
-	portal = load("portal", Issuer, fmt.Sprintf("[portal]\nurl = %q\nline_key = %q\n[portal.replica]\nissuer = %q\nurl = %q\nkey = %q\n",
-		Portal, keys.Line.Public(), Replica, "http://replica.invalid/sync", write("sync.key", keys.Sync.Encode())))
-	replica = load("replica", Replica, fmt.Sprintf("[replica]\nkey = %q\n", keys.Sync.Public()))
+	portal = load("portal", Issuer, fmt.Sprintf("[portal]\nurl = %q\nline_key = %q\n[portal.replica]\nissuer = %q\naddress = %q\nkey = %q\nreplica_key = %q\n",
+		Portal, keys.Line.Public(), Replica, "replica.invalid:9443", write("sync.key", keys.Sync.Encode()), keys.Replica.Public()))
+	replica = load("replica", Replica, fmt.Sprintf("[replica]\nkey = %q\nportal_key = %q\n", write("replica.key", keys.Replica.Encode()), keys.Sync.Public()))
 	return portal, replica, keys
 }
 

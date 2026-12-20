@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"regexp"
@@ -57,18 +58,25 @@ type Portal struct {
 
 // Target is the replica a portal sends its passkeys and blocks to.
 type Target struct {
-	Issuer  string `toml:"issuer"`
-	URL     string `toml:"url"`
-	KeyFile string `toml:"key"`
+	Issuer string `toml:"issuer"`
+	// Address is a host and port. Nothing trusts it: the replica proves itself with ReplicaKey.
+	Address        string `toml:"address"`
+	KeyFile        string `toml:"key"`
+	ReplicaKeyText string `toml:"replica_key"`
 
-	Key *hybrid.PrivateKey `toml:"-"`
+	Key        *hybrid.PrivateKey `toml:"-"`
+	ReplicaKey *hybrid.PublicKey  `toml:"-"`
 }
 
 // Replica is set on a server that receives its passkeys and blocks from a portal.
 type Replica struct {
-	KeyText string `toml:"key"`
+	// Listen is for the portal only, and has its own TLS.
+	Listen        string `toml:"listen"`
+	KeyFile       string `toml:"key"`
+	PortalKeyText string `toml:"portal_key"`
 
-	Key *hybrid.PublicKey `toml:"-"`
+	Key       *hybrid.PrivateKey `toml:"-"`
+	PortalKey *hybrid.PublicKey  `toml:"-"`
 }
 
 // App is one application that signs people in here.
@@ -205,9 +213,12 @@ func (c *Config) checkKeys() error {
 		c.SigningKeys = append(c.SigningKeys, key)
 	}
 	var err error
-	if c.Replica != nil {
-		if c.Replica.Key, err = hybrid.ParsePublicKey(c.Replica.KeyText); err != nil {
-			errs = append(errs, fmt.Errorf("replica.key: %w", err))
+	if r := c.Replica; r != nil {
+		if r.Listen == "" {
+			r.Listen = ":9443"
+		}
+		if r.Key, r.PortalKey, err = loadPair(r.KeyFile, r.PortalKeyText); err != nil {
+			errs = append(errs, fmt.Errorf("replica.key and portal_key: %w", err))
 		}
 	}
 	if c.Portal != nil {
@@ -220,21 +231,40 @@ func (c *Config) checkKeys() error {
 			} else if t.Issuer == c.Issuer {
 				errs = append(errs, errors.New("portal.replica.issuer must be the other server's"))
 			}
-			if u, err := url.Parse(t.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-				errs = append(errs, errors.New("portal.replica.url must be an http or https URL"))
+			if host, port, err := net.SplitHostPort(t.Address); err != nil || host == "" || port == "" {
+				errs = append(errs, errors.New("portal.replica.address must be a host and port"))
 			}
-			text, err := os.ReadFile(t.KeyFile)
-			if err == nil {
-				t.Key, err = hybrid.ParsePrivateKey(string(text))
-			}
-			if err != nil {
-				errs = append(errs, fmt.Errorf("portal.replica.key: %w", err))
-			} else if t.Key.Public().String() == strings.TrimSpace(c.Portal.LineKeyText) {
-				errs = append(errs, errors.New("portal.replica.key must not be the line key"))
+			if t.Key, t.ReplicaKey, err = loadPair(t.KeyFile, t.ReplicaKeyText); err != nil {
+				errs = append(errs, fmt.Errorf("portal.replica.key and replica_key: %w", err))
+			} else if lineKey := strings.TrimSpace(c.Portal.LineKeyText); lineKey == t.Key.Public().String() || lineKey == t.ReplicaKey.String() {
+				errs = append(errs, errors.New("portal.replica: neither key may be the line key"))
 			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// loadPair loads this server's private key from a file, and the other server's public key.
+func loadPair(file, other string) (*hybrid.PrivateKey, *hybrid.PublicKey, error) {
+	if strings.HasPrefix(file, "symbolon-") {
+		return nil, nil, errors.New("key must be a file, not the key itself") // which an error must not repeat
+	}
+	text, err := os.ReadFile(file) //nolint:gosec // the path is the deploy's own setting
+	if err != nil {
+		return nil, nil, err
+	}
+	own, err := hybrid.ParsePrivateKey(string(text))
+	if err != nil {
+		return nil, nil, err
+	}
+	public, err := hybrid.ParsePublicKey(other)
+	if err != nil {
+		return nil, nil, err
+	}
+	if own.Public().String() == public.String() {
+		return nil, nil, errors.New("the other server's public key is this server's own")
+	}
+	return own, public, nil
 }
 
 // loadRSA reads a signing key, and refuses a weak one.

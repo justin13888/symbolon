@@ -291,9 +291,11 @@ func TestOtherSitesCantPost(t *testing.T) {
 func TestReplica(t *testing.T) {
 	portal, replica, keys := testkit.Configs(t)
 	away := run(t, replica)
-	link := httptest.NewServer(away.Internal)
+	link := httptest.NewUnstartedServer(away.Sync.Handler)
+	link.TLS = away.Sync.TLSConfig
+	link.StartTLS()
 	defer link.Close()
-	portal.Portal.Target.URL = link.URL + "/snapshot"
+	portal.Portal.Target.Address = link.Listener.Addr().String()
 	home := &site{run(t, portal), portal, keys}
 	home.seed(t)
 	send := func() {

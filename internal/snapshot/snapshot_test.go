@@ -2,17 +2,15 @@ package snapshot
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"io"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
@@ -41,22 +39,15 @@ func hash(t *testing.T, s *store.Store) string {
 func TestSend(t *testing.T) {
 	portal, replica, keys := testkit.Configs(t)
 	home, away := open(t, portal.Database), open(t, replica.Database)
-	var sent []byte
-	receiver := &Receiver{replica.Issuer, replica.Replica.Key, away, &telemetry.Recorder{}}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sent, _ = io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(sent))
-		receiver.ServeHTTP(w, r)
-	}))
-	defer server.Close()
-	portal.Portal.Target.URL = server.URL
+	handler, secure, posted := replicaSide(t, replica)
+	portal.Portal.Target.Address = listen(t, secure, handler)
 	testkit.Seed(t, func(a accounts.Account, line string) error {
 		return home.SetAccount(t.Context(), a, store.Line{ID: line, Created: time.Now().Add(-time.Hour).UnixMilli()})
 	})
 	sender := NewSender(portal.Portal.Target, home, &telemetry.Recorder{})
 
 	lost := open(t, portal.Database+".lost")
-	if err := NewSender(portal.Portal.Target, lost, &telemetry.Recorder{}).Send(t.Context()); err != nil || sent != nil {
+	if err := NewSender(portal.Portal.Target, lost, &telemetry.Recorder{}).Send(t.Context()); err != nil || len(*posted) != 0 {
 		t.Errorf("sent an empty state: %v", err)
 	}
 	if err := home.AddPasskey(t.Context(), store.Passkey{ID: []byte("a"), Person: "1", Credential: "{}"}, store.Permit{Line: store.Line{ID: "line", Created: time.Now().UnixMilli()}}); err != nil {
@@ -85,6 +76,7 @@ func TestSend(t *testing.T) {
 		return append(signature, payload...)
 	}
 	now := time.Now().Add(time.Second).UnixMilli()
+	sent := (*posted)[len(*posted)-1]
 	altered := bytes.Clone(sent)
 	altered[len(altered)-5] ^= 1
 	before := hash(t, away)
@@ -99,26 +91,65 @@ func TestSend(t *testing.T) {
 		"from the future":  sign(keys.Sync, message{Audience: replica.Issuer, Issued: now + time.Hour.Milliseconds()}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			w := httptest.NewRecorder()
-			receiver.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/", bytes.NewReader(body)))
-			if w.Code != http.StatusForbidden || hash(t, away) != before {
-				t.Errorf("accepted with %d", w.Code)
+			if err := post(t, portal.Portal.Target, keys.Sync, body); err == nil || !strings.Contains(err.Error(), "403") || hash(t, away) != before {
+				t.Errorf("got %v", err)
 			}
 		})
 	}
+
+	var m message
+	if err := json.Unmarshal(sent[hybrid.SignatureSize:], &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Issued = now
+	fresh := sign(keys.Sync, m)
+	if err := post(t, portal.Portal.Target, keys.Line, fresh); err == nil {
+		t.Error("took a snapshot from a stranger")
+	}
+	if err := post(t, portal.Portal.Target, nil, fresh); err == nil {
+		t.Error("took a snapshot with another connection's proof")
+	}
+	if err := post(t, portal.Portal.Target, keys.Sync, fresh); err != nil {
+		t.Errorf("refused the portal: %v", err)
+	}
+}
+
+// post sends body on a new link with key's proof of it, or with another link's if key is nil.
+func post(t *testing.T, target *config.Target, key *hybrid.PrivateKey, body []byte) error {
+	t.Helper()
+	link, err := dial(t.Context(), target.Address, target.ReplicaKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.conn.Close() //nolint:errcheck // a test
+	bound := link.bound
+	if key == nil {
+		other, err := dial(t.Context(), target.Address, target.ReplicaKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer other.conn.Close() //nolint:errcheck // a test
+		key, bound = target.Key, other.bound
+	}
+	proof, err := key.Sign(portalPurpose, bound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = link.exchange(t.Context(), http.MethodPost, proof, body)
+	return err
 }
 
 func TestReplicaIsNotTrusted(t *testing.T) {
-	portal, _, _ := testkit.Configs(t)
+	portal, replica, _ := testkit.Configs(t)
 	home := open(t, portal.Database)
+	proven, secure, _ := replicaSide(t, replica)
 	answer := func(w http.ResponseWriter, _ *http.Request) {}
 	touched := false
 	mux := http.NewServeMux()
-	mux.HandleFunc("/snapshot", func(w http.ResponseWriter, r *http.Request) { answer(w, r) })
+	mux.Handle("GET /snapshot", proven)
+	mux.HandleFunc("POST /snapshot", func(w http.ResponseWriter, r *http.Request) { answer(w, r) })
 	mux.HandleFunc("/inside", func(http.ResponseWriter, *http.Request) { touched = true })
-	server := httptest.NewServer(mux)
-	defer server.Close()
-	portal.Portal.Target.URL = server.URL + "/snapshot"
+	portal.Portal.Target.Address = listen(t, secure, mux)
 	testkit.Seed(t, func(a accounts.Account, line string) error {
 		return home.SetAccount(t.Context(), a, store.Line{ID: line, Created: time.Now().Add(-time.Hour).UnixMilli()})
 	})

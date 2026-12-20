@@ -25,8 +25,10 @@ const drain = 5 * time.Second
 
 // Server is one configured server.
 type Server struct {
-	// Public is for browsers and apps. Internal is for the operator and the portal's snapshots.
+	// Public is for browsers and apps. Internal is for the operator.
 	Public, Internal http.Handler
+	// Sync is for the portal's snapshots, on a replica only.
+	Sync *http.Server
 
 	config *config.Config
 	store  *store.Store
@@ -34,7 +36,7 @@ type Server struct {
 	events *telemetry.Recorder
 }
 
-// New opens the database and prepares both handlers.
+// New opens the database and prepares the handlers.
 func New(ctx context.Context, c *config.Config) (*Server, error) {
 	db, err := store.Open(ctx, c.Database)
 	if err != nil {
@@ -47,7 +49,7 @@ func New(ctx context.Context, c *config.Config) (*Server, error) {
 	return s, nil
 }
 
-// prepare builds both handlers.
+// prepare builds the handlers.
 func (s *Server) prepare() error {
 	var target *config.Target
 	if s.config.Portal != nil {
@@ -75,7 +77,10 @@ func (s *Server) prepare() error {
 	})
 	mux.HandleFunc("GET /metrics", s.metrics)
 	if s.config.Replica != nil {
-		mux.Handle("POST /snapshot", &snapshot.Receiver{Issuer: s.config.Issuer, Key: s.config.Replica.Key, Store: s.store, Events: s.events})
+		receiver := &snapshot.Receiver{Issuer: s.config.Issuer, Config: s.config.Replica, Store: s.store, Events: s.events}
+		if s.Sync, err = receiver.Server(); err != nil {
+			return err
+		}
 	}
 	s.Internal = mux
 	return nil
@@ -136,6 +141,9 @@ func (s *Server) Run(ctx context.Context) error {
 		{Addr: s.config.Listen, Handler: s.Public},
 		{Addr: s.config.InternalListen, Handler: s.Internal},
 	}
+	if s.Sync != nil {
+		servers = append(servers, s.Sync)
+	}
 	failed := make(chan error, len(servers))
 	for _, server := range servers {
 		server.ReadHeaderTimeout, server.ReadTimeout = 5*time.Second, 15*time.Second
@@ -147,7 +155,13 @@ func (s *Server) Run(ctx context.Context) error {
 			break
 		}
 		slog.InfoContext(ctx, "listening", "address", server.Addr)
-		go func() { failed <- server.Serve(listener) }()
+		go func() {
+			if server.TLSConfig != nil {
+				failed <- server.ServeTLS(listener, "", "")
+			} else {
+				failed <- server.Serve(listener)
+			}
+		}()
 	}
 
 	var result error
