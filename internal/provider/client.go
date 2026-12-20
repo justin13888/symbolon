@@ -10,7 +10,8 @@ import (
 )
 
 // tokenLifetime is how long ID and access tokens last. Access tokens are also checked against the store on use.
-const tokenLifetime = 5 * time.Minute
+// Some apps renew five minutes early, so it must be longer than that.
+const tokenLifetime = 10 * time.Minute
 
 // client is an app as the library wants it: confidential, and limited to the code flow.
 type client struct{ *config.App }
