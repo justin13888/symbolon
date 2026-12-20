@@ -7,6 +7,8 @@ issuer = "https://auth.example.com"
 rp_id = "example.com"
 # How long a sign-in lasts. Each app may override it.
 session = "12h"
+# Needed for a session over 24h, here and for an app. `symbolon check` warns about it, as about every weaker choice.
+allow_long_session = false
 database = "/data/symbolon.db"
 # `symbolon keygen signing`. The first signs; the others are still accepted, for rotation.
 signing_keys = ["/etc/symbolon/signing.pem"]
@@ -50,5 +52,6 @@ secret_sha256 = "000000000000000000000000000000000000000000000000000000000000000
 redirect_uris = ["https://notes.example.com/callback"]
 post_logout_redirect_uris = ["https://notes.example.com/"]
 session = "720h"
+allow_long_session = true
 # For an app that can't send a PKCE challenge.
-without_pkce = false
+legacy_without_pkce = false

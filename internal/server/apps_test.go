@@ -111,17 +111,18 @@ func TestAuthorizeRefuses(t *testing.T) {
 		pairs []string
 		error string // sent back to the app, or empty if the app can't be trusted with an answer
 	}{
-		"unknown app":           {[]string{"client_id", "nope"}, ""},
-		"another redirect URI":  {[]string{"redirect_uri", "https://evil.example.com/"}, ""},
-		"redirect URI suffix":   {[]string{"redirect_uri", callback + "/../x"}, ""},
-		"no PKCE":               {[]string{"code_challenge", "", "code_challenge_method", ""}, "invalid_request"},
-		"plain PKCE":            {[]string{"code_challenge_method", "plain"}, "invalid_request"},
-		"implicit flow":         {[]string{"response_type", "id_token"}, "unauthorized_client"},
-		"hybrid flow":           {[]string{"response_type", "code id_token"}, "unauthorized_client"},
-		"no openid scope":       {[]string{"scope", "email"}, "invalid_scope"},
-		"form_post":             {[]string{"response_mode", "form_post"}, "invalid_request"},
-		"request object":        {[]string{"request", "eyJhbGciOiJub25lIn0.e30."}, "request_not_supported"},
-		"silent, nobody signed": {[]string{"prompt", "none"}, "login_required"},
+		"unknown app":                    {[]string{"client_id", "nope"}, ""},
+		"another redirect URI":           {[]string{"redirect_uri", "https://evil.example.com/"}, ""},
+		"redirect URI suffix":            {[]string{"redirect_uri", callback + "/../x"}, ""},
+		"no PKCE":                        {[]string{"code_challenge", "", "code_challenge_method", ""}, "invalid_request"},
+		"plain PKCE":                     {[]string{"code_challenge_method", "plain"}, "invalid_request"},
+		"plain PKCE where none is asked": {[]string{"code_challenge_method", "plain", "client_id", "short", "redirect_uri", "https://short.example.com/callback"}, "invalid_request"},
+		"implicit flow":                  {[]string{"response_type", "id_token"}, "unauthorized_client"},
+		"hybrid flow":                    {[]string{"response_type", "code id_token"}, "unauthorized_client"},
+		"no openid scope":                {[]string{"scope", "email"}, "invalid_scope"},
+		"form_post":                      {[]string{"response_mode", "form_post"}, "invalid_request"},
+		"request object":                 {[]string{"request", "eyJhbGciOiJub25lIn0.e30."}, "request_not_supported"},
+		"silent, nobody signed":          {[]string{"prompt", "none"}, "login_required"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBrowser(t, s.Server)
@@ -135,7 +136,7 @@ func TestAuthorizeRefuses(t *testing.T) {
 				}
 				return
 			}
-			if next == nil || next.Host != "notes.example.com" {
+			if next == nil || !strings.HasSuffix(next.Path, "/callback") {
 				t.Fatalf("got %d to %v, want %s", status, next, tt.error)
 			}
 			// Flows that answer in the fragment get their errors there too.

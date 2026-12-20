@@ -51,6 +51,9 @@ func (c *serve) Run() error {
 	if err != nil {
 		return err
 	}
+	for _, warning := range loaded.Warnings() {
+		slog.Warn("weaker than the default", "setting", warning)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	s, err := server.New(ctx, loaded)
@@ -65,10 +68,17 @@ type check struct {
 	Config string `required:"" type:"existingfile" placeholder:"FILE" help:"Configuration file."`
 }
 
-// Run loads the configuration and reports every problem.
+// Run loads the configuration and reports every problem, then every setting that's weaker than the default. Those are
+// someone's choice, so they're no failure.
 func (c *check) Run() error {
-	_, err := config.Load(c.Config)
-	return err
+	loaded, err := config.Load(c.Config)
+	if err != nil {
+		return err
+	}
+	for _, warning := range loaded.Warnings() {
+		fmt.Println("warning:", warning)
+	}
+	return nil
 }
 
 // keygen groups the commands that make keys.

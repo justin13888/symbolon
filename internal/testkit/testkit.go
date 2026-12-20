@@ -118,7 +118,7 @@ id = "short"
 name = "Short"
 secret_sha256 = %q
 session = "1ms"
-without_pkce = true
+legacy_without_pkce = true
 redirect_uris = ["https://short.example.com/callback"]
 `, secret, secret)
 	load := func(name, issuer, role string) *config.Config {

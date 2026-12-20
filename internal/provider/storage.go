@@ -72,7 +72,7 @@ func (s *storage) CreateAuthRequest(ctx context.Context, r *oidc.AuthRequest, hi
 		return nil, oidc.ErrInvalidScope().WithDescription("openid is required")
 	case r.ResponseMode != "" && r.ResponseMode != oidc.ResponseModeQuery:
 		return nil, oidc.ErrInvalidRequest().WithDescription("only response_mode=query is supported")
-	case r.CodeChallenge == "" && !app.WithoutPKCE:
+	case r.CodeChallenge == "" && !app.LegacyWithoutPKCE:
 		return nil, oidc.ErrInvalidRequest().WithDescription("code_challenge is required")
 	case r.CodeChallenge != "" && r.CodeChallengeMethod != oidc.CodeChallengeMethodS256:
 		return nil, oidc.ErrInvalidRequest().WithDescription("code_challenge_method must be S256")

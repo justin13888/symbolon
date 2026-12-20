@@ -60,6 +60,9 @@ redirect_uris = ["https://notes.example.com/callback"]
 		{"valid", "", "", ""},
 		{"unknown setting", `rp_id`, "typo = 1\nrp_id", "unknown setting typo"},
 		{"no session length", `session = "12h"`, "", "session is required"},
+		{"a long session", `session = "12h"`, `session = "25h"`, "allow_long_session"},
+		{"an app's long session", `name = "Notes"`, "name = \"Notes\"\nsession = \"25h\"", "allow_long_session"},
+		{"a long session allowed elsewhere", `name = "Notes"`, "name = \"Notes\"\nallow_long_session = true\n[[app]]\nid = \"b\"\nsession = \"25h\"", "allow_long_session"},
 		{"plain http", "https://auth", "http://auth", "must use https"},
 		{"issuer with a path", "auth.example.com", "auth.example.com/x", "scheme and host only"},
 		{"outside rp_id", "auth.example.com", "auth.badexample.com", "isn't under rp_id"},
@@ -108,6 +111,22 @@ redirect_uris = ["https://notes.example.com/callback"]
 				t.Errorf("app session is %v, want the default", got)
 			}
 		})
+	}
+}
+
+func TestWarnings(t *testing.T) {
+	long := Duration(25 * time.Hour)
+	c := Config{Session: Duration(24 * time.Hour), Apps: []*App{{ID: "a", Session: Duration(24 * time.Hour)}}}
+	if got := c.Warnings(); len(got) != 0 {
+		t.Errorf("warned about nothing weak: %q", got)
+	}
+	c.Apps = append(c.Apps, &App{ID: "b", Session: long}, &App{ID: "c", Session: 1, LegacyWithoutPKCE: true})
+	if got := strings.Join(c.Warnings(), "\n"); strings.Count(got, "\n") != 1 || !strings.Contains(got, `"b": session`) || !strings.Contains(got, `"c": legacy_without_pkce`) {
+		t.Errorf("got %q", got)
+	}
+	c.Session = long
+	if got := c.Warnings(); len(got) != 2 || !strings.HasPrefix(got[0], "session") { // b now has the server's own
+		t.Errorf("got %q", got)
 	}
 }
 

@@ -43,7 +43,7 @@ id = "notes"
 name = "Notes"
 secret_sha256 = "${"a1".repeat(32)}"
 redirect_uris = ["${app}"]
-without_pkce = true
+legacy_without_pkce = true
 `);
 
 const server = spawn(binary, ["serve", "--config", config], { stdio: ["ignore", "ignore", "inherit"] });

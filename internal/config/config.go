@@ -25,17 +25,19 @@ import (
 
 // Config is the whole configuration, with every file it names loaded.
 type Config struct {
-	Issuer         string   `toml:"issuer"`
-	RPID           string   `toml:"rp_id"`
-	Session        Duration `toml:"session"`
-	Listen         string   `toml:"listen"`
-	InternalListen string   `toml:"internal_listen"`
-	Database       string   `toml:"database"`
-	SigningFiles   []string `toml:"signing_keys"`
-	Brand          Brand    `toml:"brand"`
-	Portal         *Portal  `toml:"portal"`
-	Replica        *Replica `toml:"replica"`
-	Apps           []*App   `toml:"app"`
+	Issuer  string   `toml:"issuer"`
+	RPID    string   `toml:"rp_id"`
+	Session Duration `toml:"session"`
+	// AllowLongSession accepts a Session over longSession.
+	AllowLongSession bool     `toml:"allow_long_session"`
+	Listen           string   `toml:"listen"`
+	InternalListen   string   `toml:"internal_listen"`
+	Database         string   `toml:"database"`
+	SigningFiles     []string `toml:"signing_keys"`
+	Brand            Brand    `toml:"brand"`
+	Portal           *Portal  `toml:"portal"`
+	Replica          *Replica `toml:"replica"`
+	Apps             []*App   `toml:"app"`
 
 	// SigningKeys sign ID tokens: the first signs, all are published.
 	SigningKeys []*rsa.PrivateKey `toml:"-"`
@@ -89,8 +91,10 @@ type App struct {
 	PostLogoutRedirectURIs []string `toml:"post_logout_redirect_uris"`
 	// Session overrides the server's default.
 	Session Duration `toml:"session"`
-	// WithoutPKCE accepts an app that can't send a code challenge.
-	WithoutPKCE bool `toml:"without_pkce"`
+	// AllowLongSession accepts a Session over longSession.
+	AllowLongSession bool `toml:"allow_long_session"`
+	// LegacyWithoutPKCE accepts an app that can't send a code challenge.
+	LegacyWithoutPKCE bool `toml:"legacy_without_pkce"`
 
 	SecretHash [sha256.Size]byte `toml:"-"`
 }
@@ -109,6 +113,34 @@ func (d *Duration) UnmarshalText(text []byte) error {
 	}
 	*d = Duration(parsed)
 	return err
+}
+
+// longSession is the longest session that needs no explicit word.
+const longSession = Duration(24 * time.Hour)
+
+// tooLong refuses a long session nobody allowed.
+func tooLong(session Duration, allowed bool) error {
+	if session > longSession && !allowed {
+		return errors.New("a session over 24h also needs allow_long_session = true")
+	}
+	return nil
+}
+
+// Warnings names every setting that is weaker than the default, each of which someone chose.
+func (c *Config) Warnings() []string {
+	var all []string
+	if c.Session > longSession {
+		all = append(all, "session is over 24h for every app without its own")
+	}
+	for _, app := range c.Apps {
+		if app.Session > longSession && app.Session != c.Session {
+			all = append(all, fmt.Sprintf("app %q: session is over 24h", app.ID))
+		}
+		if app.LegacyWithoutPKCE {
+			all = append(all, fmt.Sprintf("app %q: legacy_without_pkce accepts sign-ins without a PKCE challenge", app.ID))
+		}
+	}
+	return all
 }
 
 // Load reads the file at path and everything it names, and reports every problem at once.
@@ -147,6 +179,9 @@ func (c *Config) checkServer() error {
 	}
 	if c.Session == 0 {
 		fail("session is required: how long a sign-in lasts, for example \"12h\"")
+	}
+	if err := tooLong(c.Session, c.AllowLongSession); err != nil {
+		fail("%w", err)
 	}
 	if c.Database == "" {
 		fail("database is required")
@@ -312,6 +347,8 @@ func (c *Config) checkApps() error {
 		}
 		if app.Session == 0 {
 			app.Session = c.Session
+		} else if err := tooLong(app.Session, app.AllowLongSession); err != nil {
+			fail("%w", err)
 		}
 		if sum, err := hex.DecodeString(app.SecretText); err != nil || len(sum) != sha256.Size {
 			fail("secret_sha256 must be the hash that `symbolon keygen secret` prints") // not repeated: it may be the secret
