@@ -293,6 +293,15 @@ func TestSignOutFromAnApp(t *testing.T) {
 	if status, _ := s.userinfo(t, got.Access); status == http.StatusOK {
 		t.Error("the access token still works")
 	}
+	// Without proof of who it's about, they choose: sending them on would look as if they were signed out.
+	silent := testkit.Issuer + "/end_session?client_id=notes&post_logout_redirect_uri=https://notes.example.com/"
+	if _, next, _ := b.get(silent); next == nil || next.Host != "notes.example.com" {
+		t.Errorf("nobody is signed in, but went to %v", next)
+	}
+	b.signIn(testkit.Issuer, key)
+	if _, next, _ := b.get(silent); next == nil || next.String() != testkit.Issuer+"/" {
+		t.Errorf("went to %v", next)
+	}
 }
 
 func TestOnlyWhatIsNeededIsServed(t *testing.T) {

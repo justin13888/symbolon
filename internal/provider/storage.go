@@ -249,10 +249,15 @@ func (s *storage) claims(info *oidc.UserInfo, g *store.Grant, scopes []string) e
 	return nil
 }
 
-// TerminateSessionFromRequest signs the person out of this browser, if the app proved who they are.
+// TerminateSessionFromRequest signs the person out of this browser, if the app proved who they are. Otherwise they choose
+// on the page of signed-in accounts, rather than think they're signed out.
 func (s *storage) TerminateSessionFromRequest(ctx context.Context, r *op.EndSessionRequest) (string, error) {
 	if r.UserID == "" {
-		return r.RedirectURI, nil
+		sessions, err := s.store.BrowserSessions(ctx, Browser(ctx), false)
+		if len(sessions) > 0 {
+			return s.config.Issuer + "/", nil
+		}
+		return r.RedirectURI, err
 	}
 	err := s.store.EndBrowserSessions(ctx, Browser(ctx), r.UserID)
 	if errors.Is(err, store.ErrNotFound) {
