@@ -5,8 +5,8 @@ A small OpenID Connect provider where people sign in with passkeys only.
 ![Signing in to an app, and the portal](docs/screenshot.jpg)
 
 - **Apps come from a file.** Nothing at runtime can add one.
-- **Accounts change by signed lines.** Each is made offline, pasted into the portal, and works once for 30 minutes. A
-  server that's broken into can't make a valid one, and an old one can't undo a later change.
+- **Accounts change by signed lines.** Each is made offline, pasted into the portal, and works once, for minutes. The
+  server can't make a valid one, and an old one can't undo a later change.
 - **One portal** for people to manage their passkeys and sessions, and for admins to block someone.
 - **Machines** get short tokens for one app, in return for a secret that ends.
 - **A second server** can get a signed copy of the accounts. It can't change them, and has its own signing key.
@@ -20,10 +20,14 @@ docker run -p 8080:8080 -v ./config:/etc/symbolon:ro -v symbolon:/data ghcr.io/j
 ```
 
 Without a command, the image runs `symbolon serve --config /etc/symbolon/config.toml`. `symbolon check` finds
-what's wrong with a configuration, and `symbolon --help` lists the rest.
+what's wrong with a configuration and warns about each weaker choice in it, and `symbolon --help` lists the rest.
 
 [`config.example.toml`](config.example.toml) describes every setting.
-Put a TLS proxy in front that keeps the `Host` header and limits requests per address.
+
+## Deploy
+
+[`docs/deployment.md`](docs/deployment.md) says what symbolon needs around it, such as a TLS proxy that limits requests,
+whom it trusts with what, how to swap versions, how to verify an image, and what to monitor. Read it first.
 
 ## Accounts
 
@@ -42,9 +46,17 @@ symbolon line --key line.key --portal https://account.example.com add-passkey ad
 | `unblock` | Lifts a block |
 | `remove-account` | Removes an account with everything it has |
 
+A line that lets someone in, `add-passkey` or `start-over`, works for 5 minutes, and the others for 30. `--valid` sets
+another time, up to 30 minutes.
+
+## Secrets
+
+`symbolon keygen secret` makes a secret for an app or a machine, and prints the hash to configure. The server never needs
+the secret itself. Don't choose one yourself: the hash protects only a random one.
+
 ## Machines
 
-`symbolon keygen secret` prints a secret, and the entry its account needs. The machine trades it for a token that
+A machine has an account with the hash of its secret. The machine trades it for a token that
 lasts 10 minutes and works at one app. Use one account per server: a secret works at both.
 
 ```sh
@@ -71,19 +83,6 @@ the replica's port can get a proof of who it is, but nothing else, so open it to
 symbolon keygen hybrid > own.key   # on each server, its own
 symbolon public --key own.key      # goes in the other server's configuration
 ```
-
-## Operate
-
-The internal port serves `/healthz` and `/metrics`. Every security event is a JSON log line and a count in
-`symbolon_events_total`; accounts appear by ID only. `symbolon_machine_secret_expires_timestamp_seconds` says when each
-machine needs a new secret.
-
-Keep the clocks right on both servers and where lines are signed. Lines count in the order they were signed, so one
-more than 5 seconds ahead is refused, and a block made while the portal's clock is ahead holds lines off until then.
-
-All state, accounts included, is in one SQLite file: back it up. A restored copy also
-brings back whatever was blocked or removed since, so repeat those changes. Run one server on it; a new version can start beside it before the old one stops,
-on the same machine. SQLite isn't safe over a network file system.
 
 ## Develop
 
