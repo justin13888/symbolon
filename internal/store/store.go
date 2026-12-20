@@ -46,27 +46,39 @@ var schema string
 
 // Store is the database. Its methods are safe for concurrent use, also by another process.
 type Store struct {
-	db *sql.DB
+	db   *sql.DB // one connection, for writes
+	read *sql.DB // refuses writes
 }
 
 // Open opens the database at path, creating or migrating it.
 func Open(ctx context.Context, path string) (*Store, error) {
-	dsn := url.URL{Scheme: "file", Opaque: path, RawQuery: url.Values{
-		"_txlock": {"immediate"},
-		"_pragma": {"busy_timeout(5000)", "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(1)"},
-	}.Encode()}
-	db, err := sql.Open("sqlite", dsn.String())
+	db, err := connect(path, "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(1)")
 	if err != nil {
 		return nil, err
 	}
-	// SQLite lets a waiting writer starve, so requests queue here instead, in order. With four connections, four people
-	// signing in at once made some wait five seconds and fail.
+	// SQLite lets a waiting writer starve, so writes queue here instead. With four connections, four people signing in
+	// at once made some wait five seconds and fail.
 	db.SetMaxOpenConns(1)
-	s := &Store{db}
+	// Reads wait for no writer, not even another process's.
+	read, err := connect(path, "query_only(1)")
+	if err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	read.SetMaxOpenConns(4)
+	s := &Store{db, read}
 	if err := s.migrate(ctx); err != nil {
-		return nil, errors.Join(fmt.Errorf("database %s: %w", path, err), db.Close())
+		return nil, errors.Join(fmt.Errorf("database %s: %w", path, err), s.Close())
 	}
 	return s, nil
+}
+
+// connect returns a pool of connections to the file at path.
+func connect(path string, pragmas ...string) (*sql.DB, error) {
+	dsn := url.URL{Scheme: "file", Opaque: path, RawQuery: url.Values{
+		"_txlock": {"immediate"},
+		"_pragma": append([]string{"busy_timeout(5000)"}, pragmas...),
+	}.Encode()}
+	return sql.Open("sqlite", dsn.String())
 }
 
 // migrate brings the schema up to date, in one transaction.
@@ -89,12 +101,12 @@ func (s *Store) migrate(ctx context.Context) error {
 }
 
 // Close closes the database.
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error { return errors.Join(s.read.Close(), s.db.Close()) }
 
 // Ping checks that the database answers.
 func (s *Store) Ping(ctx context.Context) error {
 	var one int
-	return s.db.QueryRowContext(ctx, "SELECT 1 FROM sqlite_schema LIMIT 1").Scan(&one)
+	return s.read.QueryRowContext(ctx, "SELECT 1 FROM sqlite_schema LIMIT 1").Scan(&one)
 }
 
 // tx runs do in one write transaction.

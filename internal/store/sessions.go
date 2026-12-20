@@ -21,12 +21,33 @@ type Session struct {
 	Apps     []string `json:"apps"`
 }
 
+// RenewBrowser moves everything a browser has to a new ID, and returns that. The old one is worth nothing then.
+func (s *Store) RenewBrowser(ctx context.Context, old string) (string, error) {
+	id := rand.Text()
+	return id, s.tx(ctx, func(tx *sql.Tx) error {
+		for _, move := range []string{
+			"UPDATE sessions SET browser = ? WHERE browser = ?",
+			"UPDATE requests SET browser = ? WHERE browser = ?",
+			"UPDATE ceremonies SET browser = ? WHERE browser = ?",
+		} {
+			if _, err := tx.ExecContext(ctx, move, hash(id), hash(old)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // CreateSession records that person used a passkey in a browser.
 func (s *Store) CreateSession(ctx context.Context, browser, person string, passkey []byte, agent string, portal bool, length time.Duration) (string, error) {
 	id, created := rand.Text(), now()
 	expires := created + length.Milliseconds()
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		// The same person signing in again in this browser replaces nothing: apps keep the older session.
+		// The portal shows one person. Anyone before them must not reappear when they sign out.
+		if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE browser = ? AND portal AND ?", hash(browser), portal); err != nil {
+			return err
+		}
+		// Elsewhere, signing in again replaces nothing: apps keep the older session.
 		err := one(tx.ExecContext(ctx, `INSERT INTO sessions
 			(id, browser, portal, person, passkey, agent, created, reusable, expires) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
 			WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE person = ?)`,
@@ -63,13 +84,13 @@ func scanSession(rows *sql.Rows, s *Session) error {
 
 // BrowserSessions returns the sessions a browser can still use, newest first.
 func (s *Store) BrowserSessions(ctx context.Context, browser string, portal bool) ([]Session, error) {
-	return query(ctx, s.db, scanSession, selectSessions+"WHERE browser = ? AND portal = ? AND reusable > ? ORDER BY created DESC",
+	return query(ctx, s.read, scanSession, selectSessions+"WHERE browser = ? AND portal = ? AND reusable > ? ORDER BY created DESC",
 		hash(browser), portal, now())
 }
 
 // Sessions returns every session that hasn't ended, newest first.
 func (s *Store) Sessions(ctx context.Context) ([]Session, error) {
-	return query(ctx, s.db, scanSession, selectSessions+"WHERE expires > ? ORDER BY created DESC", now())
+	return query(ctx, s.read, scanSession, selectSessions+"WHERE expires > ? ORDER BY created DESC", now())
 }
 
 // EndSession ends a session of person and everything it signed in to.

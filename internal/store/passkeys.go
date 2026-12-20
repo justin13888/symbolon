@@ -28,7 +28,7 @@ const selectPasskeys = "SELECT id, person, name, credential, created, used FROM 
 
 // Passkeys returns a person's passkeys, oldest first.
 func (s *Store) Passkeys(ctx context.Context, person string) ([]Passkey, error) {
-	return query(ctx, s.db, scanPasskey, selectPasskeys+"WHERE person = ? ORDER BY created, id", person)
+	return query(ctx, s.read, scanPasskey, selectPasskeys+"WHERE person = ? ORDER BY created, id", person)
 }
 
 // Permit is what allows a new passkey: a portal session, or a recovery line.
@@ -89,7 +89,13 @@ func (s *Store) Block(ctx context.Context, person string) error {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO blocks (person, created) VALUES (?, ?) ON CONFLICT DO NOTHING", person, now()); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE person = ?", person)
+		if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE person = ?", person); err != nil {
+			return err
+		}
+		// The replica gets the latest state only, so it wouldn't learn of a block lifted before the next snapshot.
+		_, err := tx.ExecContext(ctx, `INSERT INTO ended (session) SELECT value ->> 'id'
+			FROM json_each((SELECT value FROM meta WHERE key = 'replica_sessions'))
+			WHERE value ->> 'person' = ? ON CONFLICT DO NOTHING`, person)
 		return err
 	})
 }
@@ -106,10 +112,10 @@ func (s *Store) Unblock(ctx context.Context, person, line string) error {
 
 // Blocked returns everyone who is blocked.
 func (s *Store) Blocked(ctx context.Context) ([]string, error) {
-	return blocked(ctx, s.db)
+	return blocked(ctx, s.read)
 }
 
-// blocked reports whether a person is blocked.
+// blocked returns everyone who is blocked.
 func blocked(ctx context.Context, db queryer) ([]string, error) {
 	return query(ctx, db, func(rows *sql.Rows, person *string) error { return rows.Scan(person) },
 		"SELECT person FROM blocks ORDER BY person")
@@ -117,7 +123,7 @@ func blocked(ctx context.Context, db queryer) ([]string, error) {
 
 // LineUsed reports whether a recovery line was already used.
 func (s *Store) LineUsed(ctx context.Context, id string) (used bool, err error) {
-	err = s.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM lines WHERE id = ?)", id).Scan(&used)
+	err = s.read.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM lines WHERE id = ?)", id).Scan(&used)
 	return used, err
 }
 

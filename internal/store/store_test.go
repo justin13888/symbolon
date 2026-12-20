@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -275,6 +276,47 @@ func TestPurgeKeepsWhatIsLive(t *testing.T) {
 	}
 }
 
+// While another process writes, during a swap, people must still be able to open pages.
+func TestReadsDontWaitForWriters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	s, other, ctx := openAt(t, path), openAt(t, path), t.Context()
+	addPasskeys(t, s, "1", "a")
+	waiting := make(chan error, 1)
+	check(t, other.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM passkeys"); err != nil {
+			return err
+		}
+		go func() { waiting <- s.Block(ctx, "2") }() // now this process's writer waits too
+		time.Sleep(50 * time.Millisecond)
+		soon, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		if got, err := s.Passkeys(soon, "1"); err != nil || len(got) != 1 {
+			t.Errorf("got %v, %v", got, err)
+		}
+		return nil
+	}), nil)
+	check(t, <-waiting, nil)
+}
+
+// A block lifted before the replica hears of it must still end the person's sessions there.
+func TestShortBlockReachesTheReplica(t *testing.T) {
+	home, replica, ctx := open(t), open(t), t.Context()
+	addPasskeys(t, home, "1", "a")
+	addPasskeys(t, home, "2", "b")
+	issued := now()
+	first := must[State](t)(home.State(ctx))
+	check(t, replica.Apply(ctx, first, issued), nil)
+	must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
+	kept := must[string](t)(replica.CreateSession(ctx, browser, "2", []byte("b"), "", false, hour))
+	check(t, home.Delivered(ctx, first, issued, must[[]Session](t)(replica.Sessions(ctx))), nil)
+	check(t, home.Block(ctx, "1"), nil)
+	check(t, home.Unblock(ctx, "1", "line"), nil)
+	check(t, replica.Apply(ctx, must[State](t)(home.State(ctx)), issued+1), nil)
+	if left := must[[]Session](t)(replica.Sessions(ctx)); len(left) != 1 || left[0].ID != kept {
+		t.Errorf("got %+v, want only the other person's session", left)
+	}
+}
+
 func TestReplication(t *testing.T) {
 	home, replica, ctx := open(t), open(t), t.Context()
 	addPasskeys(t, home, "1", "a", "b", "c")
@@ -297,7 +339,7 @@ func TestReplication(t *testing.T) {
 	check(t, home.EndOnReplica(ctx, ended), nil)
 	check(t, home.RemovePasskey(ctx, "1", []byte("b")), nil)
 	check(t, home.Block(ctx, "2"), nil)
-	if got := must[[]Session](t)(home.ReplicaSessions(ctx)); len(got) != 3 {
+	if got := must[[]Session](t)(home.ReplicaSessions(ctx)); len(got) != 2 {
 		t.Errorf("an ended session is still listed: %+v", got)
 	}
 	check(t, replica.Apply(ctx, must[State](t)(home.State(ctx)), issued+1), nil)
@@ -309,7 +351,7 @@ func TestReplication(t *testing.T) {
 	// An answer to an older state, from another process, arrives now. It must not withdraw the request.
 	check(t, home.Delivered(ctx, late, issued-1, nil), nil)
 	asked := must[State](t)(home.State(ctx))
-	if len(asked.Ended) != 1 || len(must[[]Session](t)(home.ReplicaSessions(ctx))) == 0 {
+	if len(asked.Ended) != 2 || len(must[[]Session](t)(home.ReplicaSessions(ctx))) == 0 {
 		t.Errorf("a late answer changed what was asked: %+v", asked.Ended)
 	}
 	check(t, home.Delivered(ctx, asked, issued+1, left), nil)

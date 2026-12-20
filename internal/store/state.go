@@ -120,7 +120,7 @@ func (s *Store) Delivered(ctx context.Context, state State, issued int64, sessio
 // ReplicaSessions returns the sessions the replica last reported, without those asked to end.
 func (s *Store) ReplicaSessions(ctx context.Context) ([]Session, error) {
 	var raw string
-	err := s.db.QueryRowContext(ctx, "SELECT value FROM meta WHERE key = 'replica_sessions'").Scan(&raw)
+	err := s.read.QueryRowContext(ctx, "SELECT value FROM meta WHERE key = 'replica_sessions'").Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -131,7 +131,7 @@ func (s *Store) ReplicaSessions(ctx context.Context) ([]Session, error) {
 	if err := json.Unmarshal([]byte(raw), &all); err != nil {
 		return nil, err
 	}
-	ended, err := query(ctx, s.db, func(rows *sql.Rows, id *string) error { return rows.Scan(id) }, "SELECT session FROM ended")
+	ended, err := query(ctx, s.read, func(rows *sql.Rows, id *string) error { return rows.Scan(id) }, "SELECT session FROM ended")
 	return slices.DeleteFunc(all, func(one Session) bool {
 		return one.Expires <= now() || slices.Contains(ended, one.ID)
 	}), err
@@ -139,7 +139,7 @@ func (s *Store) ReplicaSessions(ctx context.Context) ([]Session, error) {
 
 // Times returns when the state last changed, was last delivered to the replica, and was last applied here.
 func (s *Store) Times(ctx context.Context) (changed, delivered, applied int64, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT
+	err = s.read.QueryRowContext(ctx, `SELECT
 		coalesce((SELECT value FROM meta WHERE key = 'changed'), 0),
 		coalesce((SELECT value FROM meta WHERE key = 'delivered'), 0),
 		coalesce((SELECT value FROM meta WHERE key = 'applied'), 0)`).Scan(&changed, &delivered, &applied)

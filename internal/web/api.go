@@ -91,7 +91,11 @@ func (s *Server) startSession(ctx context.Context, in Answered, agent string, po
 	if err != nil {
 		return nil, err
 	}
-	id, err := s.Store.CreateSession(ctx, browser(ctx), person.ID, key, agentName(agent), portal, time.Duration(s.Config.Session))
+	renewed, err := s.renewBrowser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := s.Store.CreateSession(ctx, renewed, person.ID, key, agentName(agent), portal, time.Duration(s.Config.Session))
 	if err != nil {
 		return nil, err
 	}

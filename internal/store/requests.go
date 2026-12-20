@@ -49,7 +49,7 @@ func (s *Store) CreateRequest(ctx context.Context, browser, data string) (string
 // Request returns the request's data, and its grant once someone has continued. It must come from the same browser.
 func (s *Store) Request(ctx context.Context, browser, id string) (data string, grant *Grant, err error) {
 	var grantID sql.NullString
-	err = s.db.QueryRowContext(ctx, `SELECT data, "grant" FROM requests WHERE id = ? AND browser = ? AND expires > ?`,
+	err = s.read.QueryRowContext(ctx, `SELECT data, "grant" FROM requests WHERE id = ? AND browser = ? AND expires > ?`,
 		id, hash(browser), now()).Scan(&data, &grantID)
 	if err != nil || !grantID.Valid {
 		return data, nil, notFound(err)
@@ -104,7 +104,7 @@ func (s *Store) Redeem(ctx context.Context, code string) (id, data string, grant
 func (s *Store) grant(ctx context.Context, where string, arg any) (*Grant, error) {
 	var g Grant
 	var scopes string
-	err := s.db.QueryRowContext(ctx, "SELECT id, person, app, scopes, created, expires FROM grants WHERE "+where+" AND expires > ?", arg, now()). //nolint:gosec // fixed conditions
+	err := s.read.QueryRowContext(ctx, "SELECT id, person, app, scopes, created, expires FROM grants WHERE "+where+" AND expires > ?", arg, now()). //nolint:gosec // fixed conditions
 																			Scan(&g.ID, &g.Person, &g.App, &scopes, &g.Created, &g.Expires)
 	g.Scopes = strings.Fields(scopes)
 	return &g, notFound(err)
@@ -112,7 +112,7 @@ func (s *Store) grant(ctx context.Context, where string, arg any) (*Grant, error
 
 // HasGrant reports whether a session already signed in to the app.
 func (s *Store) HasGrant(ctx context.Context, session, app string) (has bool, err error) {
-	err = s.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM grants WHERE session = ? AND app = ? AND expires > ?)",
+	err = s.read.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM grants WHERE session = ? AND app = ? AND expires > ?)",
 		session, app, now()).Scan(&has)
 	return has, err
 }

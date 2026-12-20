@@ -2,10 +2,12 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"fmt"
 	"html/template"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -106,6 +108,15 @@ func (s *Server) headers(next http.Handler) http.Handler {
 			h.Set("Strict-Transport-Security", "max-age=63072000")
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		// Read it here, or Huma reports a connection that broke as the server's own failure.
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, "can't read the request", http.StatusBadRequest)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
 		answer := &watched{ResponseWriter: w}
 		next.ServeHTTP(answer, r)
 		if answer.status >= http.StatusInternalServerError {
@@ -143,14 +154,31 @@ func withBrowser(next http.Handler) http.Handler {
 		if len(id) != len(rand.Text()) {
 			id = rand.Text()
 		}
-		if r.Method == http.MethodGet && r.Header.Get("Authorization") == "" && !strings.HasPrefix(r.URL.Path, "/assets/") {
+		remember := func(id string) {
 			http.SetCookie(w, &http.Cookie{
 				Name: cookie, Value: id, Path: "/", MaxAge: int(cookieLifetime.Seconds()),
 				Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 			})
 		}
-		next.ServeHTTP(w, r.WithContext(provider.WithBrowser(r.Context(), id)))
+		if r.Method == http.MethodGet && r.Header.Get("Authorization") == "" &&
+			!strings.HasPrefix(r.URL.Path, "/assets/") && !strings.HasPrefix(r.URL.Path, "/api/") {
+			remember(id)
+		}
+		ctx := context.WithValue(provider.WithBrowser(r.Context(), id), rememberKey{}, remember)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// rememberKey is where a context keeps the function that sets the cookie.
+type rememberKey struct{}
+
+// renewBrowser gives the browser a new ID, so that a copy of its cookie made before a sign-in never gains from it.
+func (s *Server) renewBrowser(ctx context.Context) (string, error) {
+	id, err := s.Store.RenewBrowser(ctx, browser(ctx))
+	if err == nil {
+		ctx.Value(rememberKey{}).(func(string))(id)
+	}
+	return id, err
 }
 
 // browser returns the ID of the browser that sent the request.

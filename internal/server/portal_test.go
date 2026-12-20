@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -188,6 +189,41 @@ func TestBlock(t *testing.T) {
 	}
 	if status, _ := ben.signIn(testkit.Issuer, benKey); status != http.StatusOK {
 		t.Errorf("the unblocked person can't sign in: %d", status)
+	}
+}
+
+// A cookie copied before a sign-in, or from an earlier one, must gain nothing from it.
+func TestCopiedCookie(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	thief := newBrowser(t, s.Server)
+	for range 2 {
+		for _, origin := range []string{testkit.Portal, testkit.Issuer} {
+			address, _ := url.Parse(origin)
+			thief.client.Jar.SetCookies(address, b.client.Jar.Cookies(address))
+			b.signIn(origin, key)
+		}
+		for _, page := range []string{testkit.Portal + "/api/portal", testkit.Issuer + "/api/accounts"} {
+			if _, _, body := b.get(page); !strings.Contains(body, "ada@example.com") {
+				t.Errorf("%s: the person isn't signed in", page)
+			}
+			if _, _, body := thief.get(page); strings.Contains(body, "ada@example.com") {
+				t.Errorf("%s: the copied cookie is signed in", page)
+			}
+		}
+	}
+}
+
+// Signing out of the portal must not uncover whoever used this browser before.
+func TestPortalShowsOnePerson(t *testing.T) {
+	s := start(t)
+	b, adaKey := s.member(t, "ada@example.com")
+	_, benKey := s.member(t, "ben@example.com")
+	b.signIn(testkit.Portal, adaKey)
+	_, session := b.signIn(testkit.Portal, benKey)
+	b.post(testkit.Portal+"/api/sign-out", fields{"session": session}, nil)
+	if _, _, body := b.get(testkit.Portal + "/api/portal"); strings.Contains(body, "ada@example.com") {
+		t.Error("the person before is signed in again")
 	}
 }
 
