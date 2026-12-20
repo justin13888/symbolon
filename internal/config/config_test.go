@@ -101,3 +101,12 @@ redirect_uris = ["https://notes.example.com/callback"]
 		})
 	}
 }
+
+func TestExamplesNameEverySetting(t *testing.T) {
+	if err := decode("../../config.example.toml", &Config{}); err != nil {
+		t.Error(err)
+	}
+	if _, err := loadPeople("../../people.example.toml"); err != nil {
+		t.Error(err)
+	}
+}
