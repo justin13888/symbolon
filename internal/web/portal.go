@@ -22,6 +22,7 @@ import (
 // The actions that need a fresh passkey. Each prompt names its action and target, and allows only that.
 const (
 	addPasskey    = "add-passkey"
+	renamePasskey = "rename-passkey"
 	removePasskey = "remove-passkey"
 	block         = "block"
 	endAnySession = "end-session"
@@ -106,7 +107,7 @@ var (
 
 // Confirmation is what a fresh passkey should allow.
 type Confirmation struct {
-	Action string `json:"action" enum:"add-passkey,remove-passkey,block,end-session"`
+	Action string `json:"action" enum:"add-passkey,rename-passkey,remove-passkey,block,end-session"`
 	Target string `json:"target" doc:"The passkey, person or session it's for. Empty for a new passkey."`
 }
 
@@ -169,6 +170,7 @@ func keyID(text string) []byte {
 
 // PasskeyName is a new name for a passkey.
 type PasskeyName struct {
+	Answered
 	Passkey string `json:"passkey"`
 	Name    string `json:"name"`
 }
@@ -177,6 +179,10 @@ type PasskeyName struct {
 func (s *Server) renamePasskey(ctx context.Context, me *account, in PasskeyName) (*Empty, error) {
 	name, err := cleanName(in.Name)
 	if err != nil {
+		return nil, err
+	}
+	// A thief with an open page could swap two names, so that the wrong one gets removed.
+	if err := s.confirm(ctx, me, renamePasskey, in.Passkey, in.Answered); err != nil {
 		return nil, err
 	}
 	return &Empty{}, s.Store.RenamePasskey(ctx, me.ID, keyID(in.Passkey), name)

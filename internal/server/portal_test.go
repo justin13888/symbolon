@@ -54,6 +54,9 @@ func TestPasskeys(t *testing.T) {
 		return b.post(testkit.Portal+"/api/passkeys/remove", proof, nil)
 	}
 	second := add()
+	if status := b.post(testkit.Portal+"/api/passkeys/rename", fields{"passkey": b.keysOn()[0], "name": "x", "id": "", "answer": fields{}}, nil); status != http.StatusForbidden {
+		t.Errorf("renaming without a passkey: got %d", status)
+	}
 	first := b.keysOn()[0]
 	if status := remove(first, b.prove(testkit.Portal, "remove-passkey", first, key)); status != http.StatusConflict {
 		t.Errorf("removing one of two: got %d", status)
@@ -71,7 +74,7 @@ func TestPasskeys(t *testing.T) {
 	if status, _ := b.signIn(testkit.Portal, key); status != http.StatusForbidden {
 		t.Errorf("the removed passkey signs in: %d", status)
 	}
-	if status := b.post(testkit.Portal+"/api/passkeys/rename", fields{"passkey": first, "name": "x"}, nil); status != http.StatusUnauthorized {
+	if status := b.post(testkit.Portal+"/api/passkeys/rename", fields{"passkey": first, "name": "x", "id": "", "answer": fields{}}, nil); status != http.StatusUnauthorized {
 		t.Errorf("its session goes on: %d", status)
 	}
 }

@@ -89,11 +89,11 @@ async function add() {
   await portalPage();
 }
 
-/** Renames a passkey. */
+/** Renames a passkey, confirmed with any. */
 async function rename({ id, name: old }: Schemas["Passkey"]) {
   const name = await ask({ title: "Rename passkey", accept: "Rename", name: old });
   if (name === null) return;
-  await ok(api.POST("/api/passkeys/rename", { body: { passkey: id, name } }));
+  await ok(api.POST("/api/passkeys/rename", { body: { passkey: id, name, ...(await confirm("rename-passkey", id)) } }));
   await portalPage();
 }
 

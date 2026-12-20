@@ -129,6 +129,7 @@
           "action": {
             "enum": [
               "add-passkey",
+              "rename-passkey",
               "remove-passkey",
               "block",
               "end-session"
@@ -415,6 +416,12 @@
       "PasskeyName": {
         "additionalProperties": false,
         "properties": {
+          "answer": {
+            "description": "What the browser's passkey API returned, as JSON."
+          },
+          "id": {
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -424,7 +431,9 @@
         },
         "required": [
           "passkey",
-          "name"
+          "name",
+          "id",
+          "answer"
         ],
         "type": "object"
       },
