@@ -1,0 +1,291 @@
+package provider
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+
+	jose "github.com/go-jose/go-jose/v4"
+	"github.com/zitadel/oidc/v3/pkg/oidc"
+	"github.com/zitadel/oidc/v3/pkg/op"
+
+	"github.com/justin13888/symbolon/internal/config"
+	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/telemetry"
+)
+
+var errUnsupported = errors.New("not supported")
+
+// storage is op.Storage.
+type storage struct {
+	config *config.Config
+	store  *store.Store
+	events *telemetry.Recorder
+}
+
+func (s *storage) Health(ctx context.Context) error { return s.store.Ping(ctx) }
+
+func (s *storage) GetClientByClientID(_ context.Context, id string) (op.Client, error) {
+	if app := s.config.App(id); app != nil {
+		return client{app}, nil
+	}
+	return nil, oidc.ErrInvalidClient().WithDescription("unknown client")
+}
+
+func (s *storage) AuthorizeClientIDSecret(_ context.Context, id, secret string) error {
+	sum := sha256.Sum256([]byte(secret))
+	app := s.config.App(id)
+	if app == nil || subtle.ConstantTimeCompare(sum[:], app.SecretHash[:]) != 1 {
+		return oidc.ErrInvalidClient().WithDescription("wrong client ID or secret")
+	}
+	return nil
+}
+
+// person returns who a grant is for, unless the deploy has since taken away their access.
+func (s *storage) person(g *store.Grant) (*config.Person, error) {
+	person := s.config.People.ByID(g.Person)
+	if person == nil || s.config.App(g.App) == nil || !person.CanUse(g.App) {
+		return nil, oidc.ErrAccessDenied().WithDescription("no access to this app")
+	}
+	return person, nil
+}
+
+// CreateAuthRequest takes a request the library has checked, and adds this server's own rules.
+func (s *storage) CreateAuthRequest(ctx context.Context, r *oidc.AuthRequest, hint string) (op.AuthRequest, error) {
+	app := s.config.App(r.ClientID)
+	switch {
+	case app == nil:
+		return nil, oidc.ErrInvalidClient()
+	case !slices.Contains(r.Scopes, oidc.ScopeOpenID):
+		return nil, oidc.ErrInvalidScope().WithDescription("openid is required")
+	case r.ResponseMode != "" && r.ResponseMode != oidc.ResponseModeQuery:
+		return nil, oidc.ErrInvalidRequest().WithDescription("only response_mode=query is supported")
+	case r.CodeChallenge == "" && !app.WithoutPKCE:
+		return nil, oidc.ErrInvalidRequest().WithDescription("code_challenge is required")
+	case r.CodeChallenge != "" && r.CodeChallengeMethod != oidc.CodeChallengeMethodS256:
+		return nil, oidc.ErrInvalidRequest().WithDescription("code_challenge_method must be S256")
+	}
+	request := &Request{
+		App:         r.ClientID,
+		RedirectURI: r.RedirectURI,
+		State:       r.State,
+		Nonce:       r.Nonce,
+		Scopes:      r.Scopes,
+		Challenge:   r.CodeChallenge,
+		Silent:      slices.Contains(r.Prompt, oidc.PromptNone),
+		Person:      hint,
+	}
+	if r.MaxAge != nil {
+		seconds := int64(min(*r.MaxAge, 1<<31)) //nolint:gosec // bounded, so the conversion and the product fit
+		request.NotBefore = time.Now().UnixMilli() - seconds*1000
+	}
+	raw, err := json.Marshal(request)
+	if err != nil {
+		return nil, err
+	}
+	request.ID, err = s.store.CreateRequest(ctx, Browser(ctx), string(raw))
+	if errors.Is(err, store.ErrBusy) {
+		return nil, oidc.ErrServerError().WithDescription("too many sign-ins are waiting, try again soon")
+	}
+	return request, err
+}
+
+func (s *storage) AuthRequestByID(ctx context.Context, id string) (op.AuthRequest, error) {
+	return s.request(ctx, id)
+}
+
+func (s *storage) request(ctx context.Context, id string) (*Request, error) {
+	raw, grant, err := s.store.Request(ctx, Browser(ctx), id)
+	if err != nil {
+		return nil, oidc.ErrInvalidRequest().WithDescription("this sign-in has expired, or began in another browser").WithParent(err)
+	}
+	return parse(id, raw, grant)
+}
+
+func parse(id, raw string, grant *store.Grant) (*Request, error) {
+	r := &Request{ID: id, grant: grant}
+	return r, json.Unmarshal([]byte(raw), r)
+}
+
+func (s *storage) SaveAuthCode(ctx context.Context, id, code string) error {
+	return s.store.SaveCode(ctx, id, code)
+}
+
+// AuthRequestByCode uses the code up, whatever the library decides next.
+func (s *storage) AuthRequestByCode(ctx context.Context, code string) (op.AuthRequest, error) {
+	id, raw, grant, err := s.store.Redeem(ctx, code)
+	if errors.Is(err, store.ErrUsed) {
+		s.events.Record(ctx, telemetry.CodeReplayed)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.person(grant); err != nil {
+		return nil, err
+	}
+	return parse(id, raw, grant)
+}
+
+// DeleteAuthRequest does nothing: a redeemed request is kept until it expires, to notice a replayed code.
+func (s *storage) DeleteAuthRequest(context.Context, string) error { return nil }
+
+func grantOf(r op.TokenRequest) (*store.Grant, error) {
+	switch r := r.(type) {
+	case *Request:
+		return r.grant, nil
+	case *refresh:
+		return r.Grant, nil
+	}
+	return nil, errUnsupported
+}
+
+func (s *storage) CreateAccessToken(ctx context.Context, r op.TokenRequest) (string, time.Time, error) {
+	g, err := grantOf(r)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	expires := time.Now().Add(tokenLifetime)
+	if end := time.UnixMilli(g.Expires); end.Before(expires) {
+		expires = end
+	}
+	id, err := s.store.CreateToken(ctx, g.ID, expires)
+	return id, expires, err
+}
+
+// CreateAccessAndRefreshTokens keeps one refresh token per grant: it works only with the app's secret, and is checked
+// against the store on each use.
+func (s *storage) CreateAccessAndRefreshTokens(ctx context.Context, r op.TokenRequest, current string) (string, string, time.Time, error) {
+	id, expires, err := s.CreateAccessToken(ctx, r)
+	if err != nil || current != "" {
+		return id, current, expires, err
+	}
+	g, err := grantOf(r)
+	if err != nil {
+		return "", "", time.Time{}, err
+	}
+	token, err := s.store.CreateRefresh(ctx, g.ID)
+	return id, token, expires, err
+}
+
+func (s *storage) TokenRequestByRefreshToken(ctx context.Context, token string) (op.RefreshTokenRequest, error) {
+	g, err := s.store.ByRefresh(ctx, token)
+	if err != nil {
+		return nil, op.ErrInvalidRefreshToken
+	}
+	if _, err := s.person(g); err != nil {
+		return nil, err
+	}
+	return &refresh{g, g.Scopes}, nil
+}
+
+// SetUserinfoFromScopes is empty, as the library asks; SetUserinfoFromRequest does the work.
+func (s *storage) SetUserinfoFromScopes(context.Context, *oidc.UserInfo, string, string, []string) error {
+	return nil
+}
+
+func (s *storage) SetUserinfoFromRequest(_ context.Context, info *oidc.UserInfo, r op.IDTokenRequest, scopes []string) error {
+	g, err := grantOf(r)
+	if err != nil {
+		return err
+	}
+	return s.claims(info, g, scopes)
+}
+
+func (s *storage) SetUserinfoFromToken(ctx context.Context, info *oidc.UserInfo, id, _, _ string) error {
+	g, err := s.store.ByToken(ctx, id)
+	if err != nil {
+		return oidc.ErrAccessDenied().WithDescription("access token has ended")
+	}
+	return s.claims(info, g, g.Scopes)
+}
+
+func (s *storage) claims(info *oidc.UserInfo, g *store.Grant, scopes []string) error {
+	person, err := s.person(g)
+	if err != nil {
+		return err
+	}
+	info.Subject = person.ID
+	if slices.Contains(scopes, oidc.ScopeProfile) {
+		info.Name = person.Name
+		info.PreferredUsername = person.Username
+	}
+	if slices.Contains(scopes, oidc.ScopeEmail) {
+		info.Email = person.Email
+		info.EmailVerified = true
+	}
+	if groups := person.Apps[g.App]; len(groups) > 0 {
+		info.AppendClaims("groups", groups)
+	}
+	return nil
+}
+
+// TerminateSessionFromRequest signs the person out of this browser, if the app proved who they are.
+func (s *storage) TerminateSessionFromRequest(ctx context.Context, r *op.EndSessionRequest) (string, error) {
+	if r.UserID == "" {
+		return r.RedirectURI, nil
+	}
+	s.events.Record(ctx, telemetry.SessionEnded, "person", r.UserID, "by", r.ClientID)
+	return r.RedirectURI, s.store.EndBrowserSessions(ctx, Browser(ctx), r.UserID)
+}
+
+func (s *storage) TerminateSession(context.Context, string, string) error { return errUnsupported }
+
+type key struct{ config *config.Config }
+
+func (k key) SignatureAlgorithm() jose.SignatureAlgorithm { return jose.RS256 }
+func (k key) Key() any                                    { return k.config.SigningKeys[0] }
+func (k key) ID() string                                  { return config.KeyID(k.config.SigningKeys[0]) }
+
+type publicKey struct {
+	id  string
+	key any
+}
+
+func (k publicKey) ID() string                         { return k.id }
+func (k publicKey) Algorithm() jose.SignatureAlgorithm { return jose.RS256 }
+func (k publicKey) Use() string                        { return "sig" }
+func (k publicKey) Key() any                           { return k.key }
+
+func (s *storage) SigningKey(context.Context) (op.SigningKey, error) { return key{s.config}, nil }
+
+func (s *storage) SignatureAlgorithms(context.Context) ([]jose.SignatureAlgorithm, error) {
+	return []jose.SignatureAlgorithm{jose.RS256}, nil
+}
+
+func (s *storage) KeySet(context.Context) ([]op.Key, error) {
+	keys := make([]op.Key, len(s.config.SigningKeys))
+	for i, k := range s.config.SigningKeys {
+		keys[i] = publicKey{config.KeyID(k), &k.PublicKey}
+	}
+	return keys, nil
+}
+
+// The rest belongs to flows this server doesn't have.
+
+func (s *storage) RevokeToken(context.Context, string, string, string) *oidc.Error {
+	return oidc.ErrServerError().WithParent(errUnsupported)
+}
+
+func (s *storage) GetRefreshTokenInfo(context.Context, string, string) (string, string, error) {
+	return "", "", op.ErrInvalidRefreshToken
+}
+
+func (s *storage) SetIntrospectionFromToken(context.Context, *oidc.IntrospectionResponse, string, string, string) error {
+	return errUnsupported
+}
+
+func (s *storage) GetPrivateClaimsFromScopes(context.Context, string, string, []string) (map[string]any, error) {
+	return nil, errUnsupported
+}
+
+func (s *storage) GetKeyByIDAndClientID(context.Context, string, string) (*jose.JSONWebKey, error) {
+	return nil, errUnsupported
+}
+
+func (s *storage) ValidateJWTProfileScopes(context.Context, string, []string) ([]string, error) {
+	return nil, errUnsupported
+}
