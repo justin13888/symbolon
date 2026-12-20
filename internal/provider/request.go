@@ -34,7 +34,7 @@ type Request struct {
 // accepts reports whether a session can answer the request without another passkey prompt.
 func (r *Request) accepts(app *config.App, s store.Session) bool {
 	age := time.Now().UnixMilli() - s.Created
-	recent := r.MaxAge == nil || s.Created >= r.Created || age/1000 < int64(min(*r.MaxAge, 1<<31)) //nolint:gosec // bounded
+	recent := r.MaxAge == nil || s.Created > r.Created || age/1000 < int64(min(*r.MaxAge, 1<<31)) //nolint:gosec // bounded
 	return recent && age < app.SessionLength().Milliseconds() && (r.Person == "" || r.Person == s.Person)
 }
 
