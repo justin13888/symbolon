@@ -18,7 +18,11 @@ import (
 // ErrRefused is returned for any answer that isn't a valid use of a known passkey.
 var ErrRefused = errors.New("passkey refused")
 
-const registering = "register "
+const (
+	registering = "register "
+	// maxKey fits every algorithm in use, ML-DSA-65 included. A huge RSA key would make each check cost seconds.
+	maxKey = 2500
+)
 
 // Service runs ceremonies for one RP ID.
 type Service struct {
@@ -121,6 +125,9 @@ func (s *Service) Add(ctx context.Context, browser string, by store.Permit, id, 
 	credential, err := s.webauthn.CreateCredential(u, *session, parsed)
 	if err != nil {
 		return "", refused(err)
+	}
+	if len(credential.PublicKey) > maxKey {
+		return "", refused(errors.New("public key is too long"))
 	}
 	// Keep only what later checks use.
 	raw, err := json.Marshal(webauthn.Credential{

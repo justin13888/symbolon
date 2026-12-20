@@ -105,6 +105,22 @@ func TestRefusedBeforeTheDeviceCreatesAPasskey(t *testing.T) {
 	}
 }
 
+func TestHugeKeyIsRefused(t *testing.T) {
+	s := start(t)
+	b := newBrowser(t, s.Server)
+	b.visit(testkit.Portal + "/recover")
+	for size, want := range map[int]int{512: http.StatusOK, 8 << 10: http.StatusForbidden} {
+		line := s.line(t, recovery.AddPasskey, "ada@example.com")
+		var out struct{ Prompt prompt }
+		b.post(testkit.Portal+"/recover", fields{"line": line, "name": "key"}, &out)
+		answer := testkit.RegisterRSA(t, testkit.Portal, out.Prompt.Options, size)
+		in := fields{"line": line, "name": "key", "id": out.Prompt.ID, "answer": json.RawMessage(answer)}
+		if status := b.post(testkit.Portal+"/recover/add", in, nil); status != want {
+			t.Errorf("%d-byte modulus: got %d, want %d", size, status, want)
+		}
+	}
+}
+
 func TestPendingPasskeyDiesWithItsSession(t *testing.T) {
 	s := start(t)
 	ada, stolen := s.member(t, "ada@example.com")
