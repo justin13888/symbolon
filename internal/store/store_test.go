@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -139,6 +140,24 @@ func TestFloodOnlyPushesOutItsOwn(t *testing.T) {
 	check(t, err, ErrTooLong)
 	_, err = s.CreateCeremony(ctx, browser, Ceremony{Purpose: long})
 	check(t, err, ErrTooLong)
+}
+
+func TestOldestSessionsMakeRoom(t *testing.T) {
+	s, ctx := open(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	addPasskeys(t, s, "2", "b")
+	other := must[string](t)(s.CreateSession(ctx, browser, "2", []byte("b"), "", false, hour))
+	first := must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
+	for range maxSessions {
+		must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
+	}
+	var ids []string
+	for _, session := range must[[]Session](t)(s.Sessions(ctx)) {
+		ids = append(ids, session.ID)
+	}
+	if len(ids) != maxSessions+1 || !slices.Contains(ids, other) || slices.Contains(ids, first) {
+		t.Errorf("kept %d", len(ids))
+	}
 }
 
 func TestWhatEndsAccess(t *testing.T) {

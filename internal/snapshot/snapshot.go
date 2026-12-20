@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/justin13888/symbolon/internal/config"
@@ -26,7 +25,7 @@ const (
 	interval = time.Minute
 	maxSize  = 4 << 20
 	// The replica may be hostile, so its answer is small, and checked before it's kept.
-	maxAnswer   = 256 << 10
+	maxAnswer   = 512 << 10
 	maxSessions = 500
 	maxField    = 200
 	// skew is how far apart the two clocks may be.
@@ -130,8 +129,7 @@ func (s *Sender) Send(ctx context.Context) error {
 // plausible drops sessions the replica can't really have.
 func (s *Sender) plausible(sessions []store.Session) []store.Session {
 	return slices.DeleteFunc(sessions[:min(len(sessions), maxSessions)], func(one store.Session) bool {
-		return s.people.ByID(one.Person) == nil || one.ID == "" || len(one.ID)+len(one.Agent) > maxField ||
-			len(strings.Join(one.Apps, "")) > maxField || len(one.Apps) > maxField
+		return s.people.ByID(one.Person) == nil || one.ID == "" || len(one.ID)+len(one.Agent) > maxField
 	})
 }
 

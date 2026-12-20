@@ -31,6 +31,8 @@ const (
 	maxPendingSize = 8 << 10
 	// MaxPasskeys bounds what one person adds to every snapshot.
 	MaxPasskeys = 20
+	// maxSessions is per person, so that nobody's sessions crowd out others in what the portal lists.
+	maxSessions = 100
 )
 
 // migrations are applied in order. Only ever append, and only ever add to the schema.

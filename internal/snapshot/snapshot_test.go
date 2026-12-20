@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -124,7 +125,7 @@ func TestReplicaIsNotTrusted(t *testing.T) {
 	later := time.Now().Add(time.Hour).UnixMilli()
 	answer = func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode([]store.Session{
-			{ID: "good", Person: "1", Expires: later},
+			{ID: "good", Person: "1", Expires: later, Apps: slices.Repeat([]string{"an-app"}, 50)},
 			{ID: "stranger", Person: "3", Expires: later},
 			{ID: "long", Person: "1", Agent: strings.Repeat("x", maxField), Expires: later},
 			{Person: "1", Expires: later},

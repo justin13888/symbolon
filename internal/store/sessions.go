@@ -37,6 +37,10 @@ func (s *Store) CreateSession(ctx context.Context, browser, person string, passk
 		if err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id IN
+			(SELECT id FROM sessions WHERE person = ? ORDER BY created DESC, rowid DESC LIMIT -1 OFFSET ?)`, person, maxSessions); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, "UPDATE passkeys SET used = ? WHERE id = ?", created, passkey)
 		return err
 	})
