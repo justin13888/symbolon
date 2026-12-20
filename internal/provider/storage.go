@@ -78,10 +78,8 @@ func (s *storage) CreateAuthRequest(ctx context.Context, r *oidc.AuthRequest, hi
 		Challenge:   r.CodeChallenge,
 		Silent:      slices.Contains(r.Prompt, oidc.PromptNone),
 		Person:      hint,
-	}
-	if r.MaxAge != nil {
-		seconds := int64(min(*r.MaxAge, 1<<31)) //nolint:gosec // bounded, so the conversion and the product fit
-		request.NotBefore = time.Now().UnixMilli() - seconds*1000
+		Created:     time.Now().UnixMilli(),
+		MaxAge:      r.MaxAge,
 	}
 	raw, err := json.Marshal(request)
 	if err != nil {

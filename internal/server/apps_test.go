@@ -205,6 +205,20 @@ func TestAccessAndAge(t *testing.T) {
 	t.Run("a huge max_age", func(t *testing.T) { ada.open(ada.begin("max_age", "18446744073709551615"), session) })
 }
 
+func TestAgeIsCheckedWhenAnswered(t *testing.T) {
+	s := start(t)
+	ada, key := s.member(t, "ada@example.com")
+	_, old := ada.signIn(testkit.Issuer, key)
+	request := ada.begin("max_age", "1")
+	time.Sleep(1100 * time.Millisecond)
+	if status := ada.post(testkit.Issuer+"/continue", fields{"request": request, "session": old}, nil); status != http.StatusConflict {
+		t.Errorf("a sign-in that got too old: %d", status)
+	}
+	_, fresh := ada.signIn(testkit.Issuer, key)
+	time.Sleep(1100 * time.Millisecond)
+	ada.open(request, fresh)
+}
+
 func TestOversizedRequestIsRefused(t *testing.T) {
 	b := newBrowser(t, start(t).Server)
 	_, next, _ := b.get(authorize("state", strings.Repeat("<", 8<<10)))

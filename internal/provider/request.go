@@ -21,8 +21,10 @@ type Request struct {
 	Challenge   string   `json:"challenge"`
 	// Silent means the app wants an answer without showing a page.
 	Silent bool `json:"silent"`
-	// NotBefore is the oldest passkey use the app accepts, in Unix milliseconds.
-	NotBefore int64 `json:"not_before"`
+	// Created is when the request arrived, in Unix milliseconds.
+	Created int64 `json:"created"`
+	// MaxAge is how many seconds ago the passkey may have been used, if it was before the request.
+	MaxAge *uint `json:"max_age"`
 	// Person is the only one the app accepts, if it named someone.
 	Person string `json:"person"`
 
@@ -31,8 +33,9 @@ type Request struct {
 
 // accepts reports whether a session can answer the request without another passkey prompt.
 func (r *Request) accepts(app *config.App, s store.Session) bool {
-	fresh := time.Now().UnixMilli() < s.Created+app.SessionLength().Milliseconds()
-	return fresh && s.Created >= r.NotBefore && (r.Person == "" || r.Person == s.Person)
+	age := time.Now().UnixMilli() - s.Created
+	recent := r.MaxAge == nil || s.Created >= r.Created || age/1000 < int64(min(*r.MaxAge, 1<<31)) //nolint:gosec // bounded
+	return recent && age < app.SessionLength().Milliseconds() && (r.Person == "" || r.Person == s.Person)
 }
 
 // The methods below are op.AuthRequest.
