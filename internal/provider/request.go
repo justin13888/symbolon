@@ -6,6 +6,7 @@ import (
 
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 
+	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/store"
 )
@@ -28,7 +29,8 @@ type Request struct {
 	// Person is the only one the app accepts, if it named someone.
 	Person string `json:"person"`
 
-	grant *store.Grant
+	grant  *store.Grant
+	person *accounts.Account
 }
 
 // accepts reports whether a session can answer the request without another passkey prompt.
@@ -107,6 +109,7 @@ var methods = []string{"pop", "mfa"}
 type refresh struct {
 	*store.Grant
 	scopes []string
+	person *accounts.Account
 }
 
 // GetAMR returns how the person signed in.

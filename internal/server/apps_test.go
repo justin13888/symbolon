@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -304,20 +307,94 @@ func TestBrowserCookie(t *testing.T) {
 	}
 }
 
-// An app drops its session on invalid_grant, so a fault here must not look like one.
+// An app drops its session on invalid_grant, so a fault here must not look like one. Nor is the app told what broke.
 func TestFaultIsNotAnEndedSession(t *testing.T) {
 	s := start(t)
 	b, key := s.member(t, "ada@example.com")
 	_, session := b.signIn(testkit.Issuer, key)
 	got := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+	code, waiting := b.open(b.begin(), session), b.begin()
 	_ = s.store.Close()
 	if again := s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", got.Refresh); again.Error != "server_error" {
+		t.Errorf("renewing: %+v", again)
+	}
+	if again := s.token(t, testkit.Secret, "code", code); again.Error != "server_error" {
+		t.Errorf("using a code: %+v", again)
+	}
+	if status, claims := s.userinfo(t, got.Access); status != http.StatusInternalServerError || claims["error"] != "server_error" {
+		t.Errorf("userinfo: %d %v", status, claims)
+	}
+	for path, want := range map[string]int{
+		strings.TrimPrefix(authorize(), testkit.Issuer): http.StatusFound, "/authorize/callback?id=" + waiting: http.StatusInternalServerError,
+		"/api/requests/" + waiting: http.StatusInternalServerError,
+	} {
+		status, next, body := b.get(testkit.Issuer + path)
+		if status != want || strings.Contains(body, "sql") || strings.Contains(body, "database") || (next != nil && (next.Query().Get("error") != "server_error" || next.Query().Has("error_description"))) {
+			t.Errorf("%s: %d to %v: %s", path, status, next, body)
+		}
+	}
+	w := httptest.NewRecorder()
+	if err := s.events.Write(w, nil); err != nil || !strings.Contains(w.Body.String(), `{event="internal_error"} 6`) {
+		t.Errorf("not counted: %v", w.Body)
+	}
+}
+
+// A renewal that fails halfway changes nothing, so the app's next try isn't taken for a thief's.
+func TestFailedRenewalCanBeRepeated(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	_, session := b.signIn(testkit.Issuer, key)
+	got := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+	db, err := sql.Open("sqlite", s.config.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close() //nolint:errcheck // a test
+	renew := func() tokens {
+		return s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", got.Refresh)
+	}
+	for _, step := range []struct{ breaks, mends string }{
+		{"ALTER TABLE tokens RENAME TO away", "ALTER TABLE away RENAME TO tokens"},
+		{"CREATE TRIGGER no BEFORE UPDATE ON grants BEGIN SELECT raise(ABORT, 'no'); END", "DROP TRIGGER no"},
+	} {
+		if _, err := db.ExecContext(t.Context(), step.breaks); err != nil {
+			t.Fatal(err)
+		}
+		if again := renew(); again.Error != "server_error" {
+			t.Errorf("after %q: %+v", step.breaks, again)
+		}
+		if _, err := db.ExecContext(t.Context(), step.mends); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if again := renew(); again.Access == "" || again.Refresh == "" || again.ID == "" {
 		t.Errorf("got %+v", again)
 	}
-	s.userinfo(t, got.Access)
-	w := httptest.NewRecorder()
-	if err := s.events.Write(w, nil); err != nil || !strings.Contains(w.Body.String(), `{event="internal_error"} 2`) {
-		t.Errorf("not counted: %v", w.Body)
+}
+
+// Many renewals at once are a reuse, not a fault.
+func TestRenewingAtOnce(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	_, session := b.signIn(testkit.Issuer, key)
+	for range 10 {
+		got := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+		var wait sync.WaitGroup
+		var renewed atomic.Int32
+		for range 8 {
+			wait.Go(func() {
+				again := s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", got.Refresh)
+				if again.Access != "" {
+					renewed.Add(1)
+				} else if again.Error != "invalid_grant" {
+					t.Errorf("got %+v", again)
+				}
+			})
+		}
+		wait.Wait()
+		if renewed.Load() > 1 {
+			t.Errorf("%d got new tokens", renewed.Load())
+		}
 	}
 }
 

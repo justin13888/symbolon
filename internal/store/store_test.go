@@ -270,7 +270,7 @@ func TestRefreshUsedOnceByTwoProcesses(t *testing.T) {
 	var won atomic.Int32
 	for i := range 20 {
 		wait.Go(func() {
-			if _, err := []*Store{first, second}[i%2].RotateRefresh(ctx, token); err == nil {
+			if _, _, err := []*Store{first, second}[i%2].Renew(ctx, token, time.Now().Add(hour)); err == nil {
 				won.Add(1)
 			} else if !errors.Is(err, ErrNotFound) {
 				t.Error(err)

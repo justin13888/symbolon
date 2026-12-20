@@ -69,9 +69,9 @@ func New(c *config.Config, s *store.Store, events *telemetry.Recorder) (*Provide
 // Handle adds the protocol's endpoints to mux. The library's own router also serves flows this server doesn't have.
 func (p *Provider) Handle(mux *http.ServeMux) {
 	handle := func(pattern string, handler http.HandlerFunc) {
-		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc(pattern, p.answering(func(w http.ResponseWriter, r *http.Request) {
 			handler(w, r.WithContext(op.ContextWithIssuer(r.Context(), p.storage.config.Issuer)))
-		})
+		}))
 	}
 	authorize := func(w http.ResponseWriter, r *http.Request) { op.Authorize(w, r, p.op) }
 	endSession := func(w http.ResponseWriter, r *http.Request) { op.EndSession(w, r, p.op) }
@@ -138,18 +138,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch grant {
-	case oidc.GrantTypeRefreshToken:
-		// The library would call a fault here invalid_grant, and the app would drop a good session.
-		g, err := p.storage.store.ByRefresh(r.Context(), r.FormValue("refresh_token"))
-		if err == nil {
-			_, err = p.storage.store.Account(r.Context(), g.Person)
-		}
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			op.RequestError(w, r, oidc.ErrServerError().WithParent(err), nil)
-			return
-		}
-		op.Exchange(w, r, p.op)
-	case oidc.GrantTypeCode:
+	case oidc.GrantTypeRefreshToken, oidc.GrantTypeCode:
 		op.Exchange(w, r, p.op)
 	case oidc.GrantTypeClientCredentials:
 		p.machineToken(w, r)

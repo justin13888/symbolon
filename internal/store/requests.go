@@ -130,14 +130,24 @@ func (s *Store) ByRefresh(ctx context.Context, token string) (*Grant, error) {
 	return s.grant(ctx, "refresh = ?", hash(token))
 }
 
-// RotateRefresh replaces a refresh token, or returns ErrNotFound if it isn't its grant's current one.
-func (s *Store) RotateRefresh(ctx context.Context, token string) (string, error) {
-	next := rand.Text()
-	return next, s.tx(ctx, func(tx *sql.Tx) error {
-		if err := one(tx.ExecContext(ctx, `INSERT INTO used_refreshes (token, "grant") SELECT refresh, id FROM grants WHERE refresh = ?`, hash(token))); err != nil {
-			return err
+// Renew replaces a refresh token and records a new access token, whose ID it returns. It does both or neither, so that
+// after a fault the app can try again. It returns ErrNotFound if the token isn't its grant's current one.
+func (s *Store) Renew(ctx context.Context, token string, expires time.Time) (id, next string, err error) {
+	id, next = rand.Text(), rand.Text()
+	return id, next, s.tx(ctx, func(tx *sql.Tx) error {
+		for _, step := range []struct {
+			query string
+			args  []any
+		}{
+			{`INSERT INTO used_refreshes (token, "grant") SELECT refresh, id FROM grants WHERE refresh = ?`, []any{hash(token)}},
+			{`INSERT INTO tokens (id, "grant", expires) SELECT ?, id, ? FROM grants WHERE refresh = ?`, []any{tokenKey(id), expires.UnixMilli(), hash(token)}},
+			{"UPDATE grants SET refresh = ? WHERE refresh = ?", []any{hash(next), hash(token)}},
+		} {
+			if err := one(tx.ExecContext(ctx, step.query, step.args...)); err != nil {
+				return err
+			}
 		}
-		return one(tx.ExecContext(ctx, "UPDATE grants SET refresh = ? WHERE refresh = ?", hash(next), hash(token)))
+		return nil
 	})
 }
 
@@ -149,16 +159,19 @@ func (s *Store) EndReused(ctx context.Context, token string) (person, app string
 	return person, app, notFound(err)
 }
 
-// CreateToken records an access token, and returns the ID inside it.
+// tokenKey is how the ID inside an access token is stored.
+func tokenKey(id string) string { return hex.EncodeToString(hash(id)) }
+
+// CreateToken records an access token, and returns the ID inside it, or ErrNotFound if the grant has ended.
 func (s *Store) CreateToken(ctx context.Context, grant string, expires time.Time) (string, error) {
 	id := rand.Text()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO tokens (id, "grant", expires) VALUES (?, ?, ?)`, hex.EncodeToString(hash(id)), grant, expires.UnixMilli())
-	return id, err
+	return id, one(s.db.ExecContext(ctx, `INSERT INTO tokens (id, "grant", expires) SELECT ?, id, ? FROM grants WHERE id = ?`,
+		tokenKey(id), expires.UnixMilli(), grant))
 }
 
 // ByToken returns the grant a live access token belongs to.
 func (s *Store) ByToken(ctx context.Context, id string) (*Grant, error) {
-	return s.grant(ctx, `id = (SELECT "grant" FROM tokens WHERE id = ? AND expires > unixepoch('subsec') * 1000)`, hex.EncodeToString(hash(id)))
+	return s.grant(ctx, `id = (SELECT "grant" FROM tokens WHERE id = ? AND expires > unixepoch('subsec') * 1000)`, tokenKey(id))
 }
 
 // Ceremony is a passkey prompt waiting for its answer.

@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/zitadel/oidc/v3/pkg/oidc"
 
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
@@ -98,6 +99,9 @@ func (s *Server) signedInHere(ctx context.Context, _ *struct{}) (*Accounts, erro
 // request returns an app's request that still waits for someone to continue.
 func (s *Server) request(ctx context.Context, id string) (*provider.Request, *config.App, error) {
 	request, app, err := s.Provider.Request(ctx, id)
+	if errors.Is(err, oidc.ErrServerError()) {
+		return nil, nil, err
+	}
 	if err != nil {
 		return nil, nil, problem{http.StatusBadRequest, "This sign-in has expired, or began in another browser. Open the app and try again."}
 	}
