@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -11,8 +13,31 @@ import (
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/line"
+	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
+
+// machine asks for a token as the machine account, and returns it with any error.
+func (s *Server) machine(t *testing.T, username, secret, app string) tokens {
+	t.Helper()
+	return s.token(t, secret, "grant_type", "client_credentials", "client", username, "audience", app)
+}
+
+// introspect asks about a token as an app.
+func (s *Server) introspect(t *testing.T, app, secret, token string) (int, fields) {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, testkit.Issuer+"/oauth/introspect", strings.NewReader(url.Values{"token": {token}}.Encode()))
+	r.Host = strings.TrimPrefix(s.config.Issuer, "https://")
+	r.URL.Host = r.Host
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.SetBasicAuth(app, secret)
+	response, _ := s.RoundTrip(r)
+	var out fields
+	if err := json.NewDecoder(response.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	return response.StatusCode, out
+}
 
 func TestAccountsComeFromSignedLines(t *testing.T) {
 	s := start(t)
@@ -128,6 +153,90 @@ func TestLineKeepsItsPurpose(t *testing.T) {
 		if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": s.line(t, purpose, "backup"), "name": "x"}, nil); status != http.StatusBadRequest {
 			t.Errorf("%s for a machine: got %d", purpose, status)
 		}
+	}
+}
+
+func TestMachine(t *testing.T) {
+	s := start(t)
+	got := s.machine(t, "backup", testkit.Secret, "notes")
+	if got.Access == "" || got.ID != "" || got.Refresh != "" {
+		t.Fatalf("got %+v", got)
+	}
+	status, about := s.introspect(t, "notes", testkit.Secret, got.Access)
+	for name, want := range (fields{"active": true, "aud": "notes", "iss": testkit.Issuer, "sub": "3", "username": "backup", "groups": []any{"reader"}}) {
+		if status != http.StatusOK || !reflect.DeepEqual(about[name], want) {
+			t.Errorf("%s: got %v, want %v", name, about[name], want)
+		}
+	}
+	for name, tt := range map[string][3]string{
+		"wrong secret":          {"backup", "wrong", "notes"},
+		"no secret":             {"backup", "", "notes"},
+		"a person":              {"ada", "", "notes"},
+		"an app":                {"notes", testkit.Secret, "notes"},
+		"nobody":                {"nobody", testkit.Secret, "notes"},
+		"an app it may not use": {"backup", testkit.Secret, "short"},
+		"no app":                {"backup", testkit.Secret, ""},
+	} {
+		if got := s.machine(t, tt[0], tt[1], tt[2]); got.Access != "" || got.Error == "" {
+			t.Errorf("%s: got %+v", name, got)
+		}
+	}
+
+	both := testkit.Accounts()[2]
+	both.Apps["short"] = nil
+	s.use(t, line.Line{Purpose: line.SetAccount, Account: &both})
+	if status, _ := s.introspect(t, "notes", "wrong", got.Access); status < http.StatusBadRequest {
+		t.Errorf("asking with a wrong secret: %d", status)
+	}
+	b, key := s.member(t, "ada@example.com")
+	_, session := b.signIn(testkit.Issuer, key)
+	person := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+	for name, tt := range map[string][2]string{"another app's token": {"short", got.Access}, "a person's token": {"notes", person.Access}, "no token": {"notes", ""}} {
+		if status, about := s.introspect(t, tt[0], testkit.Secret, tt[1]); status != http.StatusOK || !reflect.DeepEqual(about, fields{"active": false}) {
+			t.Errorf("%s: got %d %v", name, status, about)
+		}
+	}
+	if status, _ := s.userinfo(t, got.Access); status == http.StatusOK {
+		t.Error("a machine's token works at userinfo")
+	}
+}
+
+func TestWhatEndsAMachinesToken(t *testing.T) {
+	machine := testkit.Accounts()[2]
+	later := store.Line{ID: "x", Created: time.Now().Add(time.Minute).UnixMilli()}
+	for name, end := range map[string]func(*site) error{
+		"a new secret": func(s *site) error {
+			_, kept := accounts.NewSecret(time.Now().Add(time.Hour))
+			a := machine
+			a.Secrets = []accounts.Secret{kept}
+			return s.store.SetAccount(t.Context(), a, later)
+		},
+		"an ended one": func(s *site) error {
+			a := machine
+			a.Secrets = []accounts.Secret{{Hash: a.Secrets[0].Hash, Expires: time.Now()}}
+			return s.store.SetAccount(t.Context(), a, later)
+		},
+		"lost access": func(s *site) error { a := machine; a.Apps = nil; return s.store.SetAccount(t.Context(), a, later) },
+		"a removal":   func(s *site) error { return s.store.RemoveAccount(t.Context(), "3", later) },
+		"a block":     func(s *site) error { return s.store.Block(t.Context(), "3") },
+		"a short block": func(s *site) error {
+			_ = s.store.Block(t.Context(), "3")
+			return s.store.Unblock(t.Context(), "3", later)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := start(t)
+			got := s.machine(t, "backup", testkit.Secret, "notes")
+			if err := end(s); err != nil {
+				t.Fatal(err)
+			}
+			if _, about := s.introspect(t, "notes", testkit.Secret, got.Access); about["active"] != false {
+				t.Errorf("got %v", about)
+			}
+			if again := s.machine(t, "backup", testkit.Secret, "notes"); (again.Access != "") != (name == "a short block") {
+				t.Errorf("asking again: %+v", again)
+			}
+		})
 	}
 }
 

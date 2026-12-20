@@ -28,6 +28,7 @@ const (
 	PersonUnblocked Event = "person_unblocked"
 	AccountSaved    Event = "account_saved"
 	AccountRemoved  Event = "account_removed"
+	MachineRefused  Event = "machine_refused"
 	LineUsed        Event = "line_used"
 	LineRefused     Event = "line_refused"
 	SnapshotRefused Event = "snapshot_refused"
@@ -38,7 +39,7 @@ const (
 // events are listed at zero from the start, so an alert sees the first one as an increase.
 var events = []Event{
 	SignedIn, SignInFailed, AppOpened, AppRefused, CodeReplayed, PasskeyAdded, PasskeyRemoved, SessionEnded,
-	PersonBlocked, PersonUnblocked, AccountSaved, AccountRemoved, LineUsed, LineRefused, SnapshotRefused, SnapshotFailed, InternalError,
+	PersonBlocked, PersonUnblocked, AccountSaved, AccountRemoved, MachineRefused, LineUsed, LineRefused, SnapshotRefused, SnapshotFailed, InternalError,
 }
 
 // Recorder counts events. The zero value is ready to use.

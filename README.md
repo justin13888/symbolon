@@ -8,6 +8,7 @@ A small OpenID Connect provider where people sign in with passkeys only.
 - **Accounts change by signed lines.** Each is made offline, pasted into the portal, and works once for 30 minutes. A
   server that's broken into can't make a valid one, and an old one can't undo a later change.
 - **One portal** for people to manage their passkeys and sessions, and for admins to block someone.
+- **Machines** get short tokens for one app, in return for a secret that ends.
 - **A second server** can get a signed copy of the accounts. It can't change them, and has its own signing key.
 
 ## Run
@@ -38,6 +39,18 @@ symbolon line --key line.key --portal https://account.example.com add-passkey ad
 | `start-over` | Replaces every passkey with a new one, and lifts a block: after a theft |
 | `unblock` | Lifts a block |
 | `remove-account` | Removes an account with everything it has |
+
+## Machines
+
+`symbolon keygen secret` prints a secret, and the entry its account needs. The machine trades it for a token that
+lasts 10 minutes and works at one app. Use one account per server: a secret works at both.
+
+```sh
+curl -u backup:SECRET -d grant_type=client_credentials -d audience=notes https://auth.example.com/oauth/token
+```
+
+The app checks the token at `/oauth/introspect` with its own ID and secret. The answer holds the account's ID,
+username, groups and attributes, or only `"active": false`.
 
 ## Operate
 
@@ -71,7 +84,7 @@ on the same machine. SQLite isn't safe over a network file system.
 | `line` | Signed lines |
 | `store` | SQLite: accounts, passkeys, sessions, grants |
 | `passkey` | WebAuthn ceremonies |
-| `provider` | OpenID Connect, on `zitadel/oidc` |
+| `provider` | OpenID Connect, on `zitadel/oidc`, and tokens for machines |
 | `snapshot` | The copy to the second server |
 | `web` | The pages' API, on `huma` |
 

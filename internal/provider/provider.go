@@ -1,5 +1,5 @@
-// Package provider is the OpenID Connect side of the server: the authorization code flow for confidential apps, and
-// nothing else.
+// Package provider is the OpenID Connect side of the server: the authorization code flow for confidential apps, tokens
+// for machines, and nothing else.
 package provider
 
 import (
@@ -7,9 +7,7 @@ import (
 	"crypto/hkdf"
 	"crypto/sha256"
 	"crypto/x509"
-	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 
 	"github.com/zitadel/oidc/v3/pkg/oidc"
@@ -90,6 +88,7 @@ func (p *Provider) Handle(mux *http.ServeMux) {
 	handle("POST /authorize", asGet)
 	handle("GET /authorize/callback", func(w http.ResponseWriter, r *http.Request) { op.AuthorizeCallback(w, r, p.op) })
 	handle("POST /oauth/token", p.token)
+	handle("POST "+introspection, p.introspect)
 	handle("GET /userinfo", userinfo)
 	handle("POST /userinfo", userinfo)
 	handle("GET /end_session", endSession)
@@ -109,18 +108,16 @@ func asGet(w http.ResponseWriter, r *http.Request) {
 func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 	d := op.CreateDiscoveryConfig(r.Context(), p.op, p.storage)
 	d.ResponseTypesSupported = []string{string(oidc.ResponseTypeCode)}
-	d.GrantTypesSupported = []oidc.GrantType{oidc.GrantTypeCode, oidc.GrantTypeRefreshToken}
+	d.GrantTypesSupported = []oidc.GrantType{oidc.GrantTypeCode, oidc.GrantTypeRefreshToken, oidc.GrantTypeClientCredentials}
 	d.RevocationEndpoint, d.DeviceAuthorizationEndpoint, d.RevocationEndpointAuthMethodsSupported = "", "", nil
-	d.IntrospectionEndpoint, d.IntrospectionEndpointAuthMethodsSupported = "", nil
+	d.IntrospectionEndpoint = p.storage.config.Issuer + introspection
+	d.IntrospectionEndpointAuthMethodsSupported = []oidc.AuthMethod{oidc.AuthMethodBasic, oidc.AuthMethodPost}
 	d.IntrospectionEndpointAuthSigningAlgValuesSupported, d.RevocationEndpointAuthSigningAlgValuesSupported = nil, nil
 	d.TokenEndpointAuthMethodsSupported = []oidc.AuthMethod{oidc.AuthMethodBasic, oidc.AuthMethodPost}
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(d); err != nil {
-		slog.WarnContext(r.Context(), "discovery", "error", err)
-	}
+	answer(w, r, d)
 }
 
-// token trades a code or refresh token for tokens, and refuses every other grant.
+// token trades a code, a refresh token or a machine's secret for tokens, and refuses every other grant.
 func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	// An address ends up in logs, and the library fails on an assertion it has no key for.
 	if r.URL.RawQuery != "" || r.PostFormValue("client_assertion_type") != "" {
@@ -141,6 +138,8 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		op.Exchange(w, r, p.op)
 	case oidc.GrantTypeCode:
 		op.Exchange(w, r, p.op)
+	case oidc.GrantTypeClientCredentials:
+		p.machineToken(w, r)
 	default:
 		op.RequestError(w, r, oidc.ErrUnsupportedGrantType().WithDescription("%s not supported", grant), nil)
 	}
