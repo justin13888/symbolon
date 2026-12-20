@@ -58,6 +58,16 @@ try {
   page.setDefaultTimeout(10_000);
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(error.message));
+  // Safari offers its own passkeys only to a call made while the click or key press is still being handled.
+  await page.addInitScript(() => {
+    const { credentials } = navigator;
+    const watch = <T extends unknown[], R>(method: string, call: (...args: T) => R) => (...args: T) => {
+      if (!["click", "submit"].includes(window.event?.type ?? "")) console.error(`credentials.${method} outside a click`);
+      return call(...args);
+    };
+    credentials.create = watch("create", credentials.create.bind(credentials));
+    credentials.get = watch("get", credentials.get.bind(credentials));
+  });
   page.on("console", (message) => message.type() === "error" && !message.location().url.startsWith(app) && problems.push(message.text()));
   const devices = await context.newCDPSession(page);
   await devices.send("WebAuthn.enable");
