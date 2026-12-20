@@ -8,3 +8,4 @@
 - Every function has a comment that says what its name doesn't.
 - The API's Go types are the contract. After changing one, run `mise run api`; the pages then fail to compile where they disagree.
 - See a page change in a browser before committing it.
+- Release with `gh workflow run release.yml -f version=vX.Y.Z`, never by pushing a tag. Use `-rc.N` until it's proven in a real deployment.
