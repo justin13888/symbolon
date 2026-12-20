@@ -254,9 +254,13 @@ type answered struct {
 	Answer json.RawMessage `json:"answer"`
 }
 
+func (s *Server) onPortal(r *http.Request) bool {
+	return s.Config.Portal != nil && r.Host == host(s.Config.Portal.URL)
+}
+
 // startSession checks a sign-in answer and starts a session with it.
 func (s *Server) startSession(r *http.Request, in answered) (any, error) {
-	ctx, portal := r.Context(), s.Config.Portal != nil && r.Host == host(s.Config.Portal.URL)
+	ctx, portal := r.Context(), s.onPortal(r)
 	person, key, err := s.Passkeys.Check(ctx, browser(ctx), signIn, in.ID, in.Answer)
 	if err != nil {
 		return nil, err
@@ -275,17 +279,10 @@ func (s *Server) signOut(r *http.Request, in struct {
 },
 ) (any, error) {
 	ctx := r.Context()
-	for _, portal := range []bool{false, true} {
-		own, err := s.Store.BrowserSessions(ctx, browser(ctx), portal)
-		if err != nil {
-			return nil, err
-		}
-		for _, session := range own {
-			if session.ID == in.Session {
-				s.Events.Record(ctx, telemetry.SessionEnded, "person", session.Person, "by", session.Person)
-				return struct{}{}, s.Store.EndBrowserSessions(ctx, browser(ctx), session.Person)
-			}
-		}
+	session, err := s.ownSession(ctx, in.Session, s.onPortal(r))
+	if err != nil {
+		return nil, err
 	}
-	return nil, store.ErrNotFound
+	s.Events.Record(ctx, telemetry.SessionEnded, "person", session.Person, "by", session.Person)
+	return struct{}{}, s.Store.EndBrowserSessions(ctx, browser(ctx), session.Person)
 }
