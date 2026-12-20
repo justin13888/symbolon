@@ -22,6 +22,7 @@ var (
 	ErrTooMany  = errors.New("too many passkeys")
 	ErrTooFew   = errors.New("the last two passkeys can't be removed")
 	ErrTooLong  = errors.New("too long to store")
+	ErrBusy     = errors.New("too many at once")
 	ErrStale    = errors.New("older than what's stored")
 )
 
@@ -48,6 +49,26 @@ var schema string
 type Store struct {
 	db   *sql.DB // one connection, for writes
 	read *sql.DB // refuses writes
+
+	// Writes that need no session wait here, so that a flood of them can't hold up those that do.
+	requests, prompts turns
+}
+
+// turns lets a few wait, and turns the rest away.
+type turns chan struct{}
+
+// maxWaiting is how many of each kind may wait. Every write waits for the disk, for a few milliseconds.
+const maxWaiting = 16
+
+// take does the work, or returns ErrBusy at once.
+func (t turns) take(do func() error) error {
+	select {
+	case t <- struct{}{}:
+		defer func() { <-t }()
+		return do()
+	default:
+		return ErrBusy
+	}
 }
 
 // Open opens the database at path, creating or migrating it.
@@ -65,7 +86,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, errors.Join(err, db.Close())
 	}
 	read.SetMaxOpenConns(4)
-	s := &Store{db, read}
+	s := &Store{db, read, make(turns, maxWaiting), make(turns, maxWaiting)}
 	if err := s.migrate(ctx); err != nil {
 		return nil, errors.Join(fmt.Errorf("database %s: %w", path, err), s.Close())
 	}

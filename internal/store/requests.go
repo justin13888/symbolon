@@ -35,7 +35,7 @@ func (s *Store) CreateRequest(ctx context.Context, browser, data string) (string
 		return "", ErrTooLong
 	}
 	id := rand.Text()
-	return id, s.tx(ctx, func(tx *sql.Tx) error {
+	store := func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO requests (id, browser, data, expires) VALUES (?, ?, ?, ?)",
 			id, hash(browser), data, now()+requestLifetime.Milliseconds()); err != nil {
 			return err
@@ -43,7 +43,8 @@ func (s *Store) CreateRequest(ctx context.Context, browser, data string) (string
 		_, err := tx.ExecContext(ctx, `DELETE FROM requests WHERE id IN
 			(SELECT id FROM requests WHERE "grant" IS NULL ORDER BY expires DESC LIMIT -1 OFFSET ?)`, maxPending)
 		return err
-	})
+	}
+	return id, s.requests.take(func() error { return s.tx(ctx, store) })
 }
 
 // Request returns the request's data, and its grant once someone has continued. It must come from the same browser.
@@ -156,7 +157,7 @@ func (s *Store) CreateCeremony(ctx context.Context, browser string, c Ceremony) 
 		return "", ErrTooLong
 	}
 	id := rand.Text()
-	return id, s.tx(ctx, func(tx *sql.Tx) error {
+	store := func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO ceremonies (id, browser, purpose, person, data, expires) VALUES (?, ?, ?, ?, ?, ?)",
 			id, hash(browser), c.Purpose, c.Person, c.Data, now()+ceremonyLifetime.Milliseconds()); err != nil {
 			return err
@@ -164,7 +165,11 @@ func (s *Store) CreateCeremony(ctx context.Context, browser string, c Ceremony) 
 		_, err := tx.ExecContext(ctx, `DELETE FROM ceremonies WHERE id IN
 			(SELECT id FROM ceremonies WHERE person = ? ORDER BY expires DESC LIMIT -1 OFFSET ?)`, c.Person, maxPending)
 		return err
-	})
+	}
+	if c.Person != "" {
+		return id, s.tx(ctx, store)
+	}
+	return id, s.prompts.take(func() error { return s.tx(ctx, store) })
 }
 
 // TakeCeremony returns a prompt and deletes it, so each is answered once.

@@ -359,3 +359,22 @@ func TestReplication(t *testing.T) {
 		t.Errorf("still asking to end %v", got.Ended)
 	}
 }
+
+// A flood of what anyone can send is turned away, and doesn't hold up what needs a session.
+func TestFloodIsTurnedAway(t *testing.T) {
+	s, ctx := open(t), t.Context()
+	for range maxWaiting {
+		for _, waiting := range []turns{s.requests, s.prompts} {
+			waiting <- struct{}{}
+		}
+	}
+	_, err := s.CreateRequest(ctx, browser, "data")
+	check(t, err, ErrBusy)
+	_, err = s.CreateCeremony(ctx, browser, Ceremony{})
+	check(t, err, ErrBusy)
+	must[string](t)(s.CreateCeremony(ctx, browser, Ceremony{Person: "1"}))
+	check(t, s.Block(ctx, "1"), nil)
+	<-s.requests
+	must[string](t)(s.CreateRequest(ctx, browser, "data"))
+	must[string](t)(s.CreateRequest(ctx, browser, "a turn is given back"))
+}
