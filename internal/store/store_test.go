@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -188,6 +189,12 @@ func TestWhatEndsAccess(t *testing.T) {
 		"removing its passkey":    func(ctx context.Context, s *Store, _ string) error { return s.RemovePasskey(ctx, "1", []byte("a")) },
 		"blocking the person":     func(ctx context.Context, s *Store, _ string) error { return s.Block(ctx, "1") },
 		"signing the browser out": func(ctx context.Context, s *Store, _ string) error { return s.EndBrowserSessions(ctx, browser, "1") },
+		"ending everything": func(ctx context.Context, s *Store, _ string) error {
+			if got, err := s.EndEverything(ctx); err != nil || got != 1 {
+				return fmt.Errorf("ended %d: %w", got, err)
+			}
+			return nil
+		},
 		"a snapshot without it": func(ctx context.Context, s *Store, _ string) error {
 			return s.Apply(ctx, State{}, now())
 		},
@@ -210,6 +217,32 @@ func TestWhatEndsAccess(t *testing.T) {
 			_, err = s.ByToken(ctx, token)
 			check(t, err, ErrNotFound)
 		})
+	}
+}
+
+// What a backup holds besides sessions mustn't work either. Accounts and passkeys stay.
+func TestEndingEverything(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	_, code := signIn(t, s, "1", "a")
+	machine := must[string](t)(s.CreateMachineToken(ctx, "3", testkit.Accounts()[2].Secrets[0].Hash, "notes", hour))
+	_, _, err := s.MachineToken(ctx, machine, "notes")
+	check(t, err, nil)
+	request := must[string](t)(s.CreateRequest(ctx, browser, "data"))
+	prompt := must[string](t)(s.CreateCeremony(ctx, browser, Ceremony{Person: "1"}))
+	before := must[State](t)(s.State(ctx)).Hash()
+
+	must[int64](t)(s.EndEverything(ctx))
+	_, _, _, err = s.Redeem(ctx, code)
+	check(t, err, ErrNotFound)
+	_, _, err = s.MachineToken(ctx, machine, "notes")
+	check(t, err, ErrNotFound)
+	_, _, err = s.Request(ctx, browser, request)
+	check(t, err, ErrNotFound)
+	_, err = s.TakeCeremony(ctx, browser, prompt)
+	check(t, err, ErrNotFound)
+	if must[State](t)(s.State(ctx)).Hash() != before {
+		t.Error("the accounts or passkeys changed")
 	}
 }
 

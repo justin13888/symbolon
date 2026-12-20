@@ -103,6 +103,23 @@ func (s *Store) EndBrowserSessions(ctx context.Context, browser, person string) 
 	return one(s.db.ExecContext(ctx, "DELETE FROM sessions WHERE browser = ? AND person = ?", hash(browser), person))
 }
 
+// EndEverything ends every session, token and unfinished sign-in, and returns how many sessions there were.
+func (s *Store) EndEverything(ctx context.Context) (sessions int64, err error) {
+	return sessions, s.tx(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, "DELETE FROM sessions") // and all they signed in to
+		if err != nil {
+			return err
+		}
+		for _, end := range []string{"DELETE FROM machine_tokens", "DELETE FROM requests", "DELETE FROM ceremonies"} {
+			if _, err := tx.ExecContext(ctx, end); err != nil {
+				return err
+			}
+		}
+		sessions, err = result.RowsAffected()
+		return err
+	})
+}
+
 // EndOnReplica asks the replica to end one of its sessions.
 func (s *Store) EndOnReplica(ctx context.Context, id string) error {
 	return s.change(ctx, func(tx *sql.Tx) error {

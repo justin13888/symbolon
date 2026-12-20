@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"github.com/alecthomas/kong"
 
 	"github.com/justin13888/symbolon/internal/line"
+	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/testkit"
 )
 
 // symbolon runs one command and returns what it prints.
@@ -37,6 +40,25 @@ func symbolon(t *testing.T, args ...string) string {
 	}
 	text, _ := io.ReadAll(read)
 	return string(text)
+}
+
+func TestEndSessions(t *testing.T) {
+	c, _, _ := testkit.Configs(t)
+	command := endSessions{Config: filepath.Join(filepath.Dir(c.Database), "portal.toml")}
+	if err := command.Run(); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("without a database: %v", err)
+	}
+	if _, err := os.Stat(c.Database); err == nil {
+		t.Error("it made a database")
+	}
+	db, err := store.Open(t.Context(), c.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if got := symbolon(t, "end-sessions", "--config", command.Config); got != "ended 0 sessions\n" {
+		t.Errorf("got %q", got)
+	}
 }
 
 func TestCommands(t *testing.T) {

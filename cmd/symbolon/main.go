@@ -22,15 +22,17 @@ import (
 	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/line"
 	"github.com/justin13888/symbolon/internal/server"
+	"github.com/justin13888/symbolon/internal/store"
 )
 
 // cli is every command and its flags.
 type cli struct {
-	Serve  serve     `cmd:"" help:"Run the server."`
-	Check  check     `cmd:"" help:"Check a configuration and every file it names."`
-	Keygen keygen    `cmd:"" help:"Print a new private key."`
-	Public publicKey `cmd:"" help:"Print the public half of a hybrid key."`
-	Line   signLine  `cmd:"" help:"Print a signed line, which makes one change in the portal, once."`
+	Serve       serve       `cmd:"" help:"Run the server."`
+	Check       check       `cmd:"" help:"Check a configuration and every file it names."`
+	Keygen      keygen      `cmd:"" help:"Print a new private key."`
+	EndSessions endSessions `cmd:"" help:"End every session on this server. Run it on a restored database before serving it."`
+	Public      publicKey   `cmd:"" help:"Print the public half of a hybrid key."`
+	Line        signLine    `cmd:"" help:"Print a signed line, which makes one change in the portal, once."`
 }
 
 // main runs the command named on the command line.
@@ -78,6 +80,33 @@ func (c *check) Run() error {
 	for _, warning := range loaded.Warnings() {
 		fmt.Println("warning:", warning)
 	}
+	return nil
+}
+
+// endSessions is the command that ends what a restored database brings back.
+type endSessions struct {
+	Config string `required:"" type:"existingfile" placeholder:"FILE" help:"Configuration file."`
+}
+
+// Run ends every session in the configured database. It refuses to make a new one, which would mean a wrong path.
+func (c *endSessions) Run() error {
+	loaded, err := config.Load(c.Config)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(loaded.Database); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	db, err := store.Open(ctx, loaded.Database)
+	if err != nil {
+		return err
+	}
+	count, err := db.EndEverything(ctx)
+	if err := errors.Join(err, db.Close()); err != nil {
+		return err
+	}
+	fmt.Printf("ended %d sessions\n", count)
 	return nil
 }
 

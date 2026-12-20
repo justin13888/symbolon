@@ -74,9 +74,18 @@ the copy's age.
 
 ### After restoring a backup
 
-A restored database brings back who could get in at that time. Before letting anyone reach it, repeat every block, removal
-and `start-over` since. A line used since the backup works again until it expires. The replica takes the restored
-state with the next copy.
+A restored database brings back who could get in at that time: sessions that had ended, tokens that were used up, and
+passkeys and accounts that were removed. Before anyone can reach it:
+
+1. Stop the server, put the backup back, remove any `-wal` and `-shm` file that isn't the backup's own, and run
+   `symbolon end-sessions --config FILE`. It ends every session and token on this server, so everyone signs in again.
+2. Start it where only you can reach it. Repeat every block, `remove-account`, `start-over` and `set-account` since, and
+   remove each passkey that was removed since. A person can do that only themselves, so use `start-over` if the passkey was
+   stolen.
+3. Wait until the lines signed since the backup have expired, at most 30 minutes: the server has forgotten which were used.
+
+The replica takes the restored accounts with the next copy. If it's the replica that was restored, do step 1 and wait for a
+copy, which brings the rest up to date.
 
 ## Swapping versions
 
