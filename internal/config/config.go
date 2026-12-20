@@ -147,7 +147,9 @@ func (c *Config) checkServer() error {
 	if c.Brand.Name == "" {
 		fail("brand.name is required")
 	}
-	if c.Brand.Accent != "" && !accent.MatchString(c.Brand.Accent) {
+	if c.Brand.Accent == "" {
+		c.Brand.Accent = "#4f86c6"
+	} else if !accent.MatchString(c.Brand.Accent) {
 		fail("brand.accent must look like #6fa3df")
 	}
 	if (c.Portal == nil) == (c.Replica == nil) {

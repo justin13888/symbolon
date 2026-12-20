@@ -1,7 +1,5 @@
 :root {
   color-scheme: light dark;
-  --accent: #4f86c6;
-  --on-accent: #ffffff;
   --bg: light-dark(#eef3fa, #0d1727);
   --surface: light-dark(#ffffffd9, #14213599);
   --text: light-dark(#14233a, #e8f0fb);

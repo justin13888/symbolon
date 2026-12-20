@@ -9,9 +9,6 @@ import (
 
 // brandCSS sets the accent colour, and black or white for text on it, whichever reads better.
 func brandCSS(accent string) string {
-	if accent == "" {
-		return ""
-	}
 	luminance := 0.0
 	for i, weight := range []float64{0.2126, 0.7152, 0.0722} {
 		v, _ := strconv.ParseUint(accent[1+2*i:3+2*i], 16, 8) // checked by config
