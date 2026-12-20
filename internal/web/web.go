@@ -119,7 +119,7 @@ func (s *Server) headers(next http.Handler) http.Handler {
 		}
 		answer := &watched{ResponseWriter: w}
 		next.ServeHTTP(answer, r)
-		if answer.status >= http.StatusInternalServerError {
+		if answer.status >= http.StatusInternalServerError && r.Context().Err() == nil { // not if the client left
 			s.Events.Record(r.Context(), telemetry.InternalError, "path", r.URL.Path)
 		}
 	})
@@ -140,29 +140,29 @@ func (w *watched) WriteHeader(status int) {
 const (
 	// The __Host- prefix stops other subdomains from setting this cookie.
 	cookie = "__Host-browser"
-	// It's set again on every visit. Browsers allow no longer, and it must outlast every session.
+	// Each sign-in sets it again. Browsers allow no longer, and it must outlast every session.
 	cookieLifetime = 400 * 24 * time.Hour
 )
 
 // withBrowser gives each browser a random ID, which everything it starts is tied to.
 func withBrowser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := ""
-		if c, err := r.Cookie(cookie); err == nil {
-			id = c.Value
-		}
-		if len(id) != len(rand.Text()) {
-			id = rand.Text()
-		}
 		remember := func(id string) {
 			http.SetCookie(w, &http.Cookie{
 				Name: cookie, Value: id, Path: "/", MaxAge: int(cookieLifetime.Seconds()),
 				Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 			})
 		}
-		if r.Method == http.MethodGet && r.Header.Get("Authorization") == "" &&
-			!strings.HasPrefix(r.URL.Path, "/assets/") && !strings.HasPrefix(r.URL.Path, "/api/") {
-			remember(id)
+		id := ""
+		if c, err := r.Cookie(cookie); err == nil {
+			id = c.Value
+		}
+		if len(id) != len(rand.Text()) {
+			id = rand.Text()
+			// Never send back an ID the browser has: a sign-in in another tab may be replacing it right now.
+			if r.Method == http.MethodGet && r.Header.Get("Authorization") == "" && !strings.HasPrefix(r.URL.Path, "/assets/") {
+				remember(id)
+			}
 		}
 		ctx := context.WithValue(provider.WithBrowser(r.Context(), id), rememberKey{}, remember)
 		next.ServeHTTP(w, r.WithContext(ctx))

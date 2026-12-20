@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
@@ -239,21 +240,24 @@ func TestOversizedRequestIsRefused(t *testing.T) {
 	}
 }
 
-func TestBrowserCookieIsRenewed(t *testing.T) {
+// A visit sets the cookie once. Each sign-in replaces it, so it outlasts the session.
+func TestBrowserCookie(t *testing.T) {
 	s := start(t)
-	b := newBrowser(t, s.Server)
-	var ids []string
-	for range 2 {
-		response, err := b.client.Get(testkit.Issuer + "/")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, c := range response.Cookies() {
-			ids = append(ids, c.Value)
-		}
+	b, key := s.member(t, "ada@example.com")
+	b.client.Jar, _ = cookiejar.New(nil)
+	address, _ := url.Parse(testkit.Issuer)
+	current := func() string { return b.client.Jar.Cookies(address)[0].Value }
+	b.visit(testkit.Issuer + "/")
+	first := current()
+	response, err := b.client.Get(testkit.Issuer + "/")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(ids) != 2 || ids[0] != ids[1] {
-		t.Errorf("got %v", ids)
+	if len(response.Cookies()) != 0 || current() != first {
+		t.Error("a second visit set the cookie again")
+	}
+	if status, _ := b.signIn(testkit.Issuer, key); status != http.StatusOK || current() == first {
+		t.Errorf("a sign-in (%d) kept the cookie", status)
 	}
 }
 

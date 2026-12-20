@@ -214,6 +214,22 @@ func TestCopiedCookie(t *testing.T) {
 	}
 }
 
+// A page that loads while another tab signs in must not bring the old cookie back.
+func TestSlowPageKeepsTheSignIn(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	b.visit(testkit.Issuer + "/")
+	address, _ := url.Parse(testkit.Issuer)
+	before := newBrowser(t, s.Server)
+	before.client.Jar.SetCookies(address, b.client.Jar.Cookies(address))
+	b.signIn(testkit.Issuer, key)
+	r, _ := before.client.Get(testkit.Issuer + "/")
+	b.client.Jar.SetCookies(address, r.Cookies())
+	if _, _, body := b.get(testkit.Issuer + "/api/accounts"); !strings.Contains(body, "ada@example.com") {
+		t.Error("the sign-in is gone")
+	}
+}
+
 // Signing out of the portal must not uncover whoever used this browser before.
 func TestPortalShowsOnePerson(t *testing.T) {
 	s := start(t)
