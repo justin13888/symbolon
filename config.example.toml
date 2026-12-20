@@ -15,6 +15,9 @@ signing_keys = ["/etc/symbolon/signing.pem"]
 listen = ":8080"
 # Health and metrics. Never expose it.
 internal_listen = ":9090"
+# Where the proxy in front connects from. Security events then log the address it names in X-Forwarded-For, and the
+# proxy's own otherwise.
+trusted_proxies = ["10.0.0.1/32"]
 
 [brand]
 name = "Example"

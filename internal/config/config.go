@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -29,15 +30,17 @@ type Config struct {
 	RPID    string   `toml:"rp_id"`
 	Session Duration `toml:"session"`
 	// AllowLongSession accepts a Session over longSession.
-	AllowLongSession bool     `toml:"allow_long_session"`
-	Listen           string   `toml:"listen"`
-	InternalListen   string   `toml:"internal_listen"`
-	Database         string   `toml:"database"`
-	SigningFiles     []string `toml:"signing_keys"`
-	Brand            Brand    `toml:"brand"`
-	Portal           *Portal  `toml:"portal"`
-	Replica          *Replica `toml:"replica"`
-	Apps             []*App   `toml:"app"`
+	AllowLongSession bool   `toml:"allow_long_session"`
+	Listen           string `toml:"listen"`
+	InternalListen   string `toml:"internal_listen"`
+	// TrustedProxies are the only peers whose X-Forwarded-For is believed.
+	TrustedProxies []netip.Prefix `toml:"trusted_proxies"`
+	Database       string         `toml:"database"`
+	SigningFiles   []string       `toml:"signing_keys"`
+	Brand          Brand          `toml:"brand"`
+	Portal         *Portal        `toml:"portal"`
+	Replica        *Replica       `toml:"replica"`
+	Apps           []*App         `toml:"app"`
 
 	// SigningKeys sign ID tokens: the first signs, all are published.
 	SigningKeys []*rsa.PrivateKey `toml:"-"`
@@ -182,6 +185,11 @@ func (c *Config) checkServer() error {
 	}
 	if err := tooLong(c.Session, c.AllowLongSession); err != nil {
 		fail("%w", err)
+	}
+	for _, proxies := range c.TrustedProxies {
+		if proxies.Bits() == 0 {
+			fail("trusted_proxies: %s is everyone", proxies)
+		}
 	}
 	if c.Database == "" {
 		fail("database is required")

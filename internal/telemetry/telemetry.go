@@ -49,8 +49,11 @@ type Recorder struct {
 	counts map[Event]int
 }
 
-// Record logs the event with its details and counts it. Accounts are named by ID only.
+// Record logs the event with its details and the client's address, and counts it. Accounts are named by ID only.
 func (r *Recorder) Record(ctx context.Context, event Event, details ...any) {
+	if client, ok := ctx.Value(clientKey{}).(string); ok {
+		details = append(details, "client", client)
+	}
 	slog.InfoContext(ctx, string(event), append([]any{"event", event}, details...)...)
 	r.mu.Lock()
 	defer r.mu.Unlock()

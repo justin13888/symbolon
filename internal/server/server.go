@@ -81,6 +81,7 @@ func (s *Server) prepare() error {
 		if s.Sync, err = receiver.Server(); err != nil {
 			return err
 		}
+		s.Sync.Handler = telemetry.Clients(nil, s.Sync.Handler)
 	}
 	s.Internal = mux
 	return nil

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -365,6 +366,18 @@ func TestDatabaseHoldsNoSecret(t *testing.T) {
 		if file == s.config.Database+"-wal" && !bytes.Contains(raw, []byte(session)) {
 			t.Error("the search finds nothing")
 		}
+	}
+}
+
+func TestEventsNameTheClient(t *testing.T) {
+	s := start(t)
+	var out bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&out, nil)))
+	defer slog.SetDefault(before)
+	s.machine(t, "backup", "wrong", "notes")
+	if got := out.String(); !strings.Contains(got, `"event":"machine_refused"`) || !strings.Contains(got, `"client":"192.0.2.1"`) { // httptest's peer
+		t.Errorf("got %s", got)
 	}
 }
 
