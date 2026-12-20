@@ -1,0 +1,45 @@
+min_version = "2026.10.0"
+
+[settings]
+lockfile = true
+
+[tools]
+go = "1.27.5"
+hk = "2.16.0"
+pkl = "0.33.1"
+typos = "1.53.0"
+actionlint = "1.7.12"
+zizmor = "1.33.1"
+golangci-lint = "2.16.0"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
+
+[env]
+CGO_ENABLED = "0"
+HK_MISE = "1"
+
+[hooks]
+postinstall = "hk install --mise"
+
+[tasks.build]
+description = "Build the binary into bin/"
+run = "go build -trimpath -o bin/symbolon ./cmd/symbolon"
+
+[tasks.test]
+description = "Run the tests"
+run = "go test ./..."
+
+[tasks.lint]
+description = "Run every linter over the whole tree"
+run = "hk check --all"
+
+[tasks.fix]
+description = "Run every linter in fix mode"
+run = "hk fix --all"
+
+[tasks.vuln]
+description = "Fail on a known vulnerability the code reaches"
+run = "govulncheck ./..."
+
+[tasks.ci]
+description = "What CI runs"
+run = ["mise run lint", "mise run test", "mise run vuln"]

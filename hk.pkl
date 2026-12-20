@@ -1,0 +1,33 @@
+amends "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Builtins.pkl"
+
+local linters = new Mapping<String, Step> {
+    ["golangci"] {
+        glob = List("**/*.go", "go.mod", "go.sum", ".golangci.yml")
+        check = "golangci-lint run ./..."
+        fix = "golangci-lint run --fix ./..."
+    }
+    ["typos"] = Builtins.typos
+    ["actionlint"] = Builtins.actionlint
+    ["zizmor"] = Builtins.zizmor
+}
+
+hooks {
+    ["pre-commit"] {
+        fix = true
+        stash = "git"
+        steps = linters
+    }
+    ["commit-msg"] {
+        steps {
+            ["conventional_commit"] = Builtins.check_conventional_commit
+        }
+    }
+    ["check"] {
+        steps = linters
+    }
+    ["fix"] {
+        fix = true
+        steps = linters
+    }
+}
