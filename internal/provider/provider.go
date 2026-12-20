@@ -76,7 +76,13 @@ func (p *Provider) Handle(mux *http.ServeMux) {
 	}
 	authorize := func(w http.ResponseWriter, r *http.Request) { op.Authorize(w, r, p.op) }
 	endSession := func(w http.ResponseWriter, r *http.Request) { op.EndSession(w, r, p.op) }
-	userinfo := func(w http.ResponseWriter, r *http.Request) { op.Userinfo(w, r, p.op) }
+	userinfo := func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("access_token") {
+			http.Error(w, "send the token in the header", http.StatusBadRequest) // an address ends up in logs
+			return
+		}
+		op.Userinfo(w, r, p.op)
+	}
 
 	handle("GET "+oidc.DiscoveryEndpoint, p.discovery)
 	handle("GET /keys", func(w http.ResponseWriter, r *http.Request) { op.Keys(w, r, p.storage) })
@@ -116,6 +122,11 @@ func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 
 // token trades a code or refresh token for tokens, and refuses every other grant.
 func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
+	// An address ends up in logs, and the library fails on an assertion it has no key for.
+	if r.URL.RawQuery != "" || r.PostFormValue("client_assertion_type") != "" {
+		op.RequestError(w, r, oidc.ErrInvalidRequest().WithDescription("send the client's ID and secret in the header or the form"), nil)
+		return
+	}
 	switch grant := oidc.GrantType(r.FormValue("grant_type")); grant {
 	case oidc.GrantTypeRefreshToken:
 		// The library would call a fault here invalid_grant, and the app would drop a good session.

@@ -107,6 +107,10 @@ func (s *Server) headers(next http.Handler) http.Handler {
 		if !s.Config.Insecure() {
 			h.Set("Strict-Transport-Security", "max-age=63072000")
 		}
+		if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+			http.Error(w, "can't read the address", http.StatusBadRequest)
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		// Read it here, or Huma reports a connection that broke as the server's own failure.
 		if strings.HasPrefix(r.URL.Path, "/api/") {

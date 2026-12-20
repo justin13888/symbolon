@@ -321,3 +321,25 @@ func TestOnlyWhatIsNeededIsServed(t *testing.T) {
 		t.Errorf("unknown host: got %d", status)
 	}
 }
+
+// What anyone can send mustn't count as this server's fault, or it would hide real ones.
+func TestNonsenseIsNotAFault(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	b.get(testkit.Issuer + "/end_session?%zz")
+	s.token(t, "x", "grant_type", "refresh_token", "refresh_token", "x", "client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
+	_, session := b.signIn(testkit.Issuer, key)
+	code := b.open(b.begin(), session)
+	form := url.Values{"grant_type": {"authorization_code"}, "redirect_uri": {callback}, "code_verifier": {verifier}, "code": {code}, "client_id": {"notes"}, "client_secret": {testkit.Secret}}
+	if status := b.post(testkit.Issuer+"/oauth/token?"+form.Encode(), nil, nil); status != http.StatusBadRequest {
+		t.Errorf("a secret in the address: %d", status)
+	}
+	got := s.token(t, testkit.Secret, "code", code)
+	if status, _, _ := b.get(testkit.Issuer + "/userinfo?access_token=" + got.Access); status != http.StatusBadRequest {
+		t.Errorf("a token in the address: %d", status)
+	}
+	w := httptest.NewRecorder()
+	if err := s.events.Write(w, nil); err != nil || !strings.Contains(w.Body.String(), `{event="internal_error"} 0`) {
+		t.Errorf("counted: %v", w.Body)
+	}
+}

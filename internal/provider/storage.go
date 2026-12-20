@@ -100,9 +100,10 @@ func (s *storage) CreateAuthRequest(ctx context.Context, r *oidc.AuthRequest, hi
 	return request, err
 }
 
-// fault counts an error that's this server's, where the library answers as if it were the app's.
+// fault counts an error that's this server's, where the library answers as if it were the app's. It isn't one if the
+// client left.
 func (s *storage) fault(ctx context.Context, err error) {
-	if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrUsed) {
+	if err != nil && ctx.Err() == nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrUsed) {
 		s.events.Record(ctx, telemetry.InternalError, "error", err)
 	}
 }
