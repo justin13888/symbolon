@@ -368,3 +368,25 @@ func TestMetrics(t *testing.T) {
 		t.Error("the metrics name a person")
 	}
 }
+
+// Someone who stole a passkey may have asked for another one with it, and wait to finish.
+func TestRemovedPasskeyCantAddAnother(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	_, stolen := s.member(t, "ada@example.com")
+	s.member(t, "ada@example.com")
+	b.signIn(testkit.Portal, key)
+	var p prompt
+	if status := b.post(testkit.Portal+"/api/passkeys/begin", named(b.prove(testkit.Portal, "add-passkey", "", stolen), "x"), &p); status != http.StatusOK {
+		t.Fatalf("begin: %d", status)
+	}
+	all, _ := s.store.Passkeys(t.Context(), "1")
+	if err := s.store.RemovePasskey(t.Context(), "1", all[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	added := testkit.NewPasskey()
+	answer := json.RawMessage(added.Register(t, testkit.Portal, p.Options))
+	if status := b.post(testkit.Portal+"/api/passkeys/add", fields{"id": p.ID, "name": "x", "answer": answer}, nil); status != http.StatusForbidden {
+		t.Errorf("got %d", status)
+	}
+}

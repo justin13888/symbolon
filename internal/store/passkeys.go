@@ -79,6 +79,10 @@ func (s *Store) RemovePasskey(ctx context.Context, person string, id []byte) err
 		if count <= 2 {
 			return ErrTooFew
 		}
+		// This passkey may have allowed another one that isn't made yet.
+		if _, err := tx.ExecContext(ctx, "DELETE FROM ceremonies WHERE person = ?", person); err != nil {
+			return err
+		}
 		return one(tx.ExecContext(ctx, "DELETE FROM passkeys WHERE id = ? AND person = ?", id, person))
 	})
 }
