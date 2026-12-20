@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/justin13888/symbolon/internal/accounts"
@@ -52,11 +53,68 @@ type Sender struct {
 	store   *store.Store
 	events  *telemetry.Recorder
 	changed chan struct{}
+
+	mu        sync.Mutex
+	attempted int64
+	result    Result
+}
+
+// Result is how sending a snapshot went, so that a monitor can tell a server that can't be reached from one that's wrong.
+type Result string
+
+// The results of sending a snapshot.
+const (
+	// Delivered means the replica took it.
+	Delivered Result = "delivered"
+	// Unreachable means no link, or one that broke: a server, firewall or network is down.
+	Unreachable Result = "unreachable"
+	// Unproven means that what answered doesn't hold the replica's key.
+	Unproven Result = "unproven"
+	// Refused means the replica proved itself but didn't take the snapshot. Its log says why.
+	Refused Result = "refused"
+	// Empty means nothing was sent, since this server has no accounts. Its database may be new by mistake.
+	Empty Result = "empty"
+	// Failed is anything else, such as this server's database or an answer without sense.
+	Failed Result = "failed"
+)
+
+// Results lists every result.
+var Results = []Result{Delivered, Unreachable, Unproven, Refused, Empty, Failed}
+
+// errUnreachable marks the network's errors, and errRefused the replica's. errEmpty is no fault.
+var (
+	errEmpty       = errors.New("no accounts")
+	errUnreachable = errors.New("no working link")
+	errRefused     = errors.New("replica refused")
+)
+
+// resultOf sorts an error of send.
+func resultOf(err error) Result {
+	switch {
+	case err == nil:
+		return Delivered
+	case errors.Is(err, errUnreachable):
+		return Unreachable
+	case errors.Is(err, hybrid.ErrSignature):
+		return Unproven
+	case errors.Is(err, errRefused):
+		return Refused
+	case errors.Is(err, errEmpty):
+		return Empty
+	}
+	return Failed
+}
+
+// Last returns when this process last tried to send a snapshot, in Unix milliseconds, and how that went.
+func (s *Sender) Last() (attempted int64, result Result) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.attempted, s.result
 }
 
 // NewSender returns a sender for target, which may be nil if there's no replica.
 func NewSender(target *config.Target, s *store.Store, events *telemetry.Recorder) *Sender {
-	return &Sender{target, s, events, make(chan struct{}, 1)}
+	return &Sender{target: target, store: s, events: events, changed: make(chan struct{}, 1)}
 }
 
 // Changed sends a snapshot soon.
@@ -89,6 +147,18 @@ func (s *Sender) Run(ctx context.Context) {
 
 // Send sends one snapshot, once the replica has proven itself, and stores the replica's sessions from its answer.
 func (s *Sender) Send(ctx context.Context) error {
+	err := s.send(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.attempted, s.result = time.Now().UnixMilli(), resultOf(err)
+	if errors.Is(err, errEmpty) {
+		return nil
+	}
+	return err
+}
+
+// send is Send without the record of how it went.
+func (s *Sender) send(ctx context.Context) error {
 	// Issued is read first: a change made after it is always in a later snapshot.
 	issued := time.Now().UnixMilli()
 	state, err := s.store.State(ctx)
@@ -96,7 +166,7 @@ func (s *Sender) Send(ctx context.Context) error {
 		return err
 	}
 	if state.Empty() {
-		return nil // sending it would empty the replica
+		return errEmpty // sending it would empty the replica
 	}
 	payload, err := json.Marshal(message{s.target.Issuer, issued, state})
 	if err != nil {

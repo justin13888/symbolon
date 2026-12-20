@@ -42,6 +42,8 @@ type Config struct {
 	Replica        *Replica       `toml:"replica"`
 	Apps           []*App         `toml:"app"`
 
+	// Hash is the file's SHA-256 in hex, as sha256sum prints it.
+	Hash string `toml:"-"`
 	// SigningKeys sign ID tokens: the first signs, all are published.
 	SigningKeys []*rsa.PrivateKey `toml:"-"`
 }
@@ -149,9 +151,15 @@ func (c *Config) Warnings() []string {
 // Load reads the file at path and everything it names, and reports every problem at once.
 func Load(path string) (*Config, error) {
 	c := &Config{Listen: ":8080", InternalListen: ":9090"}
-	if err := Decode(path, c); err != nil {
+	text, err := os.ReadFile(path) //nolint:gosec // the path is the deploy's own setting
+	if err != nil {
 		return nil, err
 	}
+	if err := decode(path, string(text), c); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(text)
+	c.Hash = hex.EncodeToString(sum[:])
 	if err := errors.Join(c.checkServer(), c.checkKeys(), c.checkApps()); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -160,7 +168,16 @@ func Load(path string) (*Config, error) {
 
 // Decode reads a TOML file, and refuses settings it doesn't know.
 func Decode(path string, into any) error {
-	meta, err := toml.DecodeFile(path, into)
+	text, err := os.ReadFile(path) //nolint:gosec // the path is the caller's own
+	if err != nil {
+		return err
+	}
+	return decode(path, string(text), into)
+}
+
+// decode is Decode for text that came from path.
+func decode(path, text string, into any) error {
+	meta, err := toml.Decode(text, into)
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}

@@ -78,7 +78,7 @@ func dial(ctx context.Context, address string, key *hybrid.PublicKey) (*link, er
 	config.InsecureSkipVerify = true //nolint:gosec // the proof below replaces the certificate
 	conn, err := (&tls.Dialer{Config: config}).DialContext(ctx, "tcp", address)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	// The replica may be hostile, so all it can ever send is bounded.
 	l := &link{conn: conn, reader: bufio.NewReader(io.LimitReader(conn, 2*maxAnswer))}
@@ -106,15 +106,19 @@ func (l *link) exchange(ctx context.Context, method string, proof, body []byte) 
 		request.Header.Set(proofHeader, base64.StdEncoding.EncodeToString(proof))
 	}
 	if err := request.Write(l.conn); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	response, err := http.ReadResponse(l.reader, request)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	defer response.Body.Close() //nolint:errcheck // nothing is written
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("replica answered %d", response.StatusCode)
+		return nil, fmt.Errorf("%w: status %d", errRefused, response.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(response.Body, maxAnswer))
+	answer, err := io.ReadAll(io.LimitReader(response.Body, maxAnswer))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
+	}
+	return answer, nil
 }

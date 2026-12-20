@@ -46,15 +46,19 @@ func TestSend(t *testing.T) {
 	})
 	sender := NewSender(portal.Portal.Target, home, &telemetry.Recorder{})
 
-	lost := open(t, portal.Database+".lost")
-	if err := NewSender(portal.Portal.Target, lost, &telemetry.Recorder{}).Send(t.Context()); err != nil || len(*posted) != 0 {
-		t.Errorf("sent an empty state: %v", err)
+	lost := NewSender(portal.Portal.Target, open(t, portal.Database+".lost"), &telemetry.Recorder{})
+	err := lost.Send(t.Context())
+	if _, got := lost.Last(); err != nil || got != Empty || len(*posted) != 0 {
+		t.Errorf("sent an empty state: %s, %v", got, err)
 	}
 	if err := home.AddPasskey(t.Context(), store.Passkey{ID: []byte("a"), Person: "1", Credential: "{}"}, store.Permit{Line: store.Line{ID: "line", Created: time.Now().UnixMilli()}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := sender.Send(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	if _, got := sender.Last(); got != Delivered {
+		t.Errorf("got %s", got)
 	}
 	if hash(t, home) != hash(t, away) {
 		t.Error("the copies differ")
@@ -91,7 +95,7 @@ func TestSend(t *testing.T) {
 		"from the future":  sign(keys.Sync, message{Audience: replica.Issuer, Issued: now + time.Hour.Milliseconds()}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := post(t, portal.Portal.Target, keys.Sync, body); err == nil || !strings.Contains(err.Error(), "403") || hash(t, away) != before {
+			if err := post(t, portal.Portal.Target, keys.Sync, body); resultOf(err) != Refused || hash(t, away) != before {
 				t.Errorf("got %v", err)
 			}
 		})

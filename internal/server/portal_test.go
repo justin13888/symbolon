@@ -380,6 +380,8 @@ func TestMetrics(t *testing.T) {
 	for _, want := range []string{
 		`symbolon_events_total{event="line_used"} 1`, `symbolon_events_total{event="code_replayed"} 0`,
 		`symbolon_machine_secret_expires_timestamp_seconds{account="3"}`, "symbolon_state_info{", "symbolon_signing_key_info{",
+		`symbolon_build_info{version="dev"} 1`, `symbolon_config_info{sha256="` + s.config.Hash + `"} 1`,
+		`symbolon_delivery_result{result="delivered"} 0`, "symbolon_delivery_attempt_timestamp_seconds 0",
 	} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("no %s in:\n%s", want, w.Body)

@@ -3,7 +3,6 @@ package snapshot
 import (
 	"bytes"
 	"crypto/tls"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -92,21 +91,23 @@ func TestOnlyTheReplicaGetsASnapshot(t *testing.T) {
 	for name, tt := range map[string]struct {
 		address string
 		key     *hybrid.PublicKey
-		want    error
+		want    Result
 	}{
-		"another replica":      {real, stranger.Public(), hybrid.ErrSignature},
-		"a relay":              {listen(t, secure, relay), portal.Portal.Target.ReplicaKey, hybrid.ErrSignature},
-		"no proof":             {listen(t, secure, silent), portal.Portal.Target.ReplicaKey, hybrid.ErrSignature},
-		"plain HTTP":           {listen(t, nil, silent), portal.Portal.Target.ReplicaKey, nil},
-		"a classical exchange": {listen(t, classical, handler), portal.Portal.Target.ReplicaKey, nil},
-		"TLS 1.2":              {listen(t, old, handler), portal.Portal.Target.ReplicaKey, nil},
+		"another replica":      {real, stranger.Public(), Unproven},
+		"a relay":              {listen(t, secure, relay), portal.Portal.Target.ReplicaKey, Unproven},
+		"no proof":             {listen(t, secure, silent), portal.Portal.Target.ReplicaKey, Unproven},
+		"plain HTTP":           {listen(t, nil, silent), portal.Portal.Target.ReplicaKey, Unreachable},
+		"a classical exchange": {listen(t, classical, handler), portal.Portal.Target.ReplicaKey, Unreachable},
+		"nobody":               {"127.0.0.1:1", portal.Portal.Target.ReplicaKey, Unreachable},
+		"TLS 1.2":              {listen(t, old, handler), portal.Portal.Target.ReplicaKey, Unreachable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			target := *portal.Portal.Target
 			target.Address, target.ReplicaKey = tt.address, tt.key
-			err := NewSender(&target, home, &telemetry.Recorder{}).Send(t.Context())
-			if err == nil || (tt.want != nil && !errors.Is(err, tt.want)) {
-				t.Errorf("got %v", err)
+			sender := NewSender(&target, home, &telemetry.Recorder{})
+			err := sender.Send(t.Context())
+			if at, got := sender.Last(); err == nil || got != tt.want || at == 0 {
+				t.Errorf("got %s: %v", got, err)
 			}
 			if len(*posted) != 0 || received != 0 {
 				t.Error("it got a snapshot")

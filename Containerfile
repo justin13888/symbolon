@@ -15,7 +15,8 @@ COPY internal internal
 COPY ui/ui.go ui/
 COPY --from=ui /ui/dist ui/dist
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /symbolon ./cmd/symbolon
+ARG VERSION=dev
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/justin13888/symbolon/internal/server.Version=$VERSION" -o /symbolon ./cmd/symbolon
 RUN mkdir -p /root-of-image/data
 
 FROM scratch

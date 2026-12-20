@@ -20,6 +20,9 @@ import (
 	"github.com/justin13888/symbolon/internal/web"
 )
 
+// Version is what this build is called. The linker sets it.
+var Version = "dev"
+
 // drain is how long to keep answering after being told to stop, while the new version takes over.
 const drain = 5 * time.Second
 
@@ -88,7 +91,7 @@ func (s *Server) prepare() error {
 	return nil
 }
 
-// metrics serves the event counts, and the times that show whether snapshots arrive.
+// metrics serves the event counts, what runs here, and the times that show whether snapshots arrive.
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	state, err := s.store.State(ctx)
@@ -96,10 +99,12 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		var changed, delivered, applied int64
 		changed, delivered, applied, err = s.store.Times(ctx)
 		gauges := map[string]float64{
-			fmt.Sprintf("symbolon_state_info{hash=%q}", state.Hash()): 1,
-			"symbolon_state_changed_timestamp_seconds":                float64(changed) / 1000,
-			"symbolon_state_delivered_timestamp_seconds":              float64(delivered) / 1000,
-			"symbolon_state_applied_timestamp_seconds":                float64(applied) / 1000,
+			fmt.Sprintf("symbolon_state_info{hash=%q}", state.Hash()):     1,
+			fmt.Sprintf("symbolon_build_info{version=%q}", Version):       1,
+			fmt.Sprintf("symbolon_config_info{sha256=%q}", s.config.Hash): 1,
+			"symbolon_state_changed_timestamp_seconds":                    float64(changed) / 1000,
+			"symbolon_state_delivered_timestamp_seconds":                  float64(delivered) / 1000,
+			"symbolon_state_applied_timestamp_seconds":                    float64(applied) / 1000,
 		}
 		for _, a := range state.Accounts {
 			var last time.Time // a machine works until its last secret ends
@@ -112,6 +117,16 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, key := range s.config.SigningKeys {
 			gauges[fmt.Sprintf("symbolon_signing_key_info{kid=%q}", config.KeyID(key))] = 1
+		}
+		if s.config.Portal != nil && s.config.Portal.Target != nil {
+			attempted, last := s.sender.Last()
+			gauges["symbolon_delivery_attempt_timestamp_seconds"] = float64(attempted) / 1000
+			for _, result := range snapshot.Results {
+				gauges[fmt.Sprintf("symbolon_delivery_result{result=%q}", result)] = 0
+			}
+			if last != "" {
+				gauges[fmt.Sprintf("symbolon_delivery_result{result=%q}", last)] = 1
+			}
 		}
 		if err == nil {
 			w.Header().Set("Content-Type", "text/plain; version=0.0.4")

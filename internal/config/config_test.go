@@ -3,9 +3,11 @@ package config
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,6 +110,10 @@ redirect_uris = ["https://notes.example.com/callback"]
 			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			text, _ := os.ReadFile(filepath.Join(dir, "config.toml"))
+			if c.Hash != fmt.Sprintf("%x", sha256.Sum256(text)) {
+				t.Errorf("the file's hash is %s", c.Hash)
 			}
 			if got := time.Duration(c.App("notes").Session); got != 12*time.Hour {
 				t.Errorf("app session is %v, want the default", got)
