@@ -236,8 +236,14 @@ func (s *storage) TerminateSessionFromRequest(ctx context.Context, r *op.EndSess
 	if r.UserID == "" {
 		return r.RedirectURI, nil
 	}
-	s.events.Record(ctx, telemetry.SessionEnded, "person", r.UserID, "by", r.ClientID)
-	return r.RedirectURI, s.store.EndBrowserSessions(ctx, Browser(ctx), r.UserID)
+	err := s.store.EndBrowserSessions(ctx, Browser(ctx), r.UserID)
+	if errors.Is(err, store.ErrNotFound) {
+		return r.RedirectURI, nil
+	}
+	if err == nil {
+		s.events.Record(ctx, telemetry.SessionEnded, "person", r.UserID, "by", r.ClientID)
+	}
+	return r.RedirectURI, err
 }
 
 func (s *storage) TerminateSession(context.Context, string, string) error { return errUnsupported }

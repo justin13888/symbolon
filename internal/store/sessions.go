@@ -71,10 +71,9 @@ func (s *Store) EndSession(ctx context.Context, person, id string) error {
 	return one(s.db.ExecContext(ctx, "DELETE FROM sessions WHERE id = ? AND person = ?", id, person))
 }
 
-// EndBrowserSessions ends the sessions of person in one browser.
+// EndBrowserSessions ends the sessions of person in one browser, or returns ErrNotFound if there are none.
 func (s *Store) EndBrowserSessions(ctx context.Context, browser, person string) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM sessions WHERE browser = ? AND person = ?", hash(browser), person)
-	return err
+	return one(s.db.ExecContext(ctx, "DELETE FROM sessions WHERE browser = ? AND person = ?", hash(browser), person))
 }
 
 // EndOnReplica asks the replica to end one of its sessions.
