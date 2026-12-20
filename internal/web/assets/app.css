@@ -187,8 +187,9 @@ dialog {
   color: var(--text);
 }
 dialog::backdrop { background: #060c16a6; backdrop-filter: blur(3px); }
-dialog form { display: grid; gap: .9rem; }
-menu { display: flex; justify-content: flex-end; gap: .5rem; padding: 0; }
+form { display: grid; gap: 1rem; }
+/* The main button comes first in the page, so that Enter presses it. */
+menu { display: flex; flex-direction: row-reverse; gap: .5rem; padding: 0; }
 [hidden] { display: none !important; }
 
 .noscript { padding: 1rem; text-align: center; }

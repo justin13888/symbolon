@@ -3,6 +3,7 @@
   {{template "token"}}
   <h1>Use a recovery line</h1>
   <p class="lead">Paste the line an admin gave you. It works once, for 30 minutes.</p>
+  <form>
   <label>Recovery line
     <textarea rows="5" spellcheck="false" autocomplete="off" autocapitalize="off" required></textarea>
   </label>
@@ -10,6 +11,7 @@
     <input maxlength="60" autocomplete="off" placeholder="iPhone">
   </label>
   <button class="primary" data-use-line>Continue</button>
+  </form>
   <a class="quiet" href="/">Back</a>
   {{template "status"}}
 </main>

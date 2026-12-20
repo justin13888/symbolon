@@ -81,6 +81,7 @@ const explain = (error) => {
 
 // run does one thing at a time, with the token showing that it's waiting.
 async function run(task) {
+  const focused = document.activeElement;
   const buttons = [...document.querySelectorAll("button:not(dialog *)")].filter((button) => !button.disabled);
   buttons.forEach((button) => (button.disabled = true));
   main.classList.remove("broken");
@@ -94,7 +95,15 @@ async function run(task) {
   } finally {
     main.classList.remove("waiting");
     buttons.forEach((button) => (button.disabled = false));
+    focused.focus();
   }
+}
+
+// go leaves the page. It never finishes, so nothing can be pressed while the next one loads.
+function go(to) {
+  if (to) location.replace(to);
+  else location.reload();
+  return new Promise(() => {});
 }
 
 async function join() {
@@ -128,18 +137,18 @@ const actions = {
     const { session } = await post("/passkey/sign-in", await usePasskey(await post("/passkey/ask")));
     await join();
     const { request } = main.dataset;
-    location.replace(request ? `/login?request=${request}&as=${session}` : "/");
+    await go(request ? `/login?request=${request}&as=${session}` : "/");
   },
 
   async continue(session) {
     const { next } = await post("/continue", { request: main.dataset.request, session });
     await join();
-    location.assign(next);
+    await go(next);
   },
 
   async signOut(session) {
     await post("/sign-out", { session });
-    location.reload();
+    await go();
   },
 
   async addPasskey() {
@@ -147,34 +156,34 @@ const actions = {
     if (name === null) return;
     const prompt = await post("/passkeys/begin", { ...(await confirmWith("add-passkey")), name });
     await post("/passkeys/add", { ...(await createPasskey(prompt)), name });
-    location.reload();
+    await go();
   },
 
   async rename(passkey, { name: old }) {
     const name = await ask({ title: "Rename passkey", button: "Rename", name: old });
     if (name === null) return;
     await post("/passkeys/rename", { passkey, name });
-    location.reload();
+    await go();
   },
 
   async remove(passkey, { name }) {
     const text = "It stops working, and every session it started ends.";
     if (!(await ask({ title: `Remove ${name}?`, text, button: "Remove" }))) return;
     await post("/passkeys/remove", { passkey, ...(await confirmWith("remove-passkey", passkey)) });
-    location.reload();
+    await go();
   },
 
   async end(session, { confirm }) {
     const proof = confirm === undefined ? {} : await confirmWith("end-session", session);
     await post("/sessions/end", { session, ...proof });
-    location.reload();
+    await go();
   },
 
   async block(person, { name }) {
     const text = "Every session of theirs ends, and they can't sign in until a recovery line unblocks them.";
     if (!(await ask({ title: `Block ${name}?`, text, button: "Block" }))) return;
     await post("/people/block", { person, ...(await confirmWith("block", person)) });
-    location.reload();
+    await go();
   },
 
   async useLine() {
@@ -184,7 +193,7 @@ const actions = {
     if (prompt) await post("/recover/add", { line, ...(await createPasskey(prompt)), name: passkey });
     await join();
     say(prompt ? `Passkey added for ${name}.` : `${name} is unblocked.`);
-    if (prompt) location.replace("/");
+    if (prompt) await go("/");
   },
 };
 
@@ -192,6 +201,16 @@ document.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   const action = Object.keys(actions).find((name) => button?.dataset[name] !== undefined);
   if (action) run(() => actions[action](button.dataset[action], button.dataset));
+});
+
+// Buttons do the work. The dialog's form only closes it.
+document.addEventListener("submit", (event) => {
+  if (event.target.method !== "dialog") event.preventDefault();
+});
+
+// A page the browser kept may show what's no longer true.
+addEventListener("pageshow", (event) => {
+  if (event.persisted) location.reload();
 });
 
 const formatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
