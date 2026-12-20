@@ -27,7 +27,8 @@ func (s *Store) CreateSession(ctx context.Context, browser, person string, passk
 	expires := created + length.Milliseconds()
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		// The same person signing in again in this browser replaces nothing: apps keep the older session.
-		err := one(tx.ExecContext(ctx, `INSERT INTO sessions SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+		err := one(tx.ExecContext(ctx, `INSERT INTO sessions
+			(id, browser, portal, person, passkey, agent, created, reusable, expires) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
 			WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE person = ?)`,
 			id, hash(browser), portal, person, passkey, agent, created, expires, expires, person))
 		if errors.Is(err, ErrNotFound) {
@@ -79,7 +80,7 @@ func (s *Store) EndBrowserSessions(ctx context.Context, browser, person string) 
 // EndOnReplica asks the replica to end one of its sessions.
 func (s *Store) EndOnReplica(ctx context.Context, id string) error {
 	return s.change(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "INSERT INTO ended VALUES (?) ON CONFLICT DO NOTHING", id)
+		_, err := tx.ExecContext(ctx, "INSERT INTO ended (session) VALUES (?) ON CONFLICT DO NOTHING", id)
 		return err
 	})
 }

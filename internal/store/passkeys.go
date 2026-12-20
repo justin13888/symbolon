@@ -69,7 +69,7 @@ func (s *Store) RemovePasskey(ctx context.Context, person string, id []byte) err
 // Block stops a person signing in and ends every session of theirs.
 func (s *Store) Block(ctx context.Context, person string) error {
 	return s.change(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO blocks VALUES (?, ?) ON CONFLICT DO NOTHING", person, now()); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO blocks (person, created) VALUES (?, ?) ON CONFLICT DO NOTHING", person, now()); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE person = ?", person)
@@ -105,7 +105,7 @@ func (s *Store) LineUsed(ctx context.Context, id string) (used bool, err error) 
 
 func useLine(ctx context.Context, tx *sql.Tx, id string) error {
 	// A line lives 30 minutes; a day is well past that.
-	err := one(tx.ExecContext(ctx, "INSERT INTO lines VALUES (?, ?) ON CONFLICT DO NOTHING", id, now()+(24*time.Hour).Milliseconds()))
+	err := one(tx.ExecContext(ctx, "INSERT INTO lines (id, expires) VALUES (?, ?) ON CONFLICT DO NOTHING", id, now()+(24*time.Hour).Milliseconds()))
 	if errors.Is(err, ErrNotFound) {
 		return ErrUsed
 	}

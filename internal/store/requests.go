@@ -60,7 +60,7 @@ func (s *Store) Continue(ctx context.Context, browser, request string, session S
 			expires, session.ID, hash(browser))); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO grants VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
+		if _, err := tx.ExecContext(ctx, "INSERT INTO grants (id, session, person, app, scopes, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?)",
 			id, session.ID, session.Person, app, strings.Join(scopes, " "), session.Created, expires); err != nil {
 			return err
 		}
@@ -124,7 +124,7 @@ func (s *Store) ByRefresh(ctx context.Context, token string) (*Grant, error) {
 // CreateToken records an access token.
 func (s *Store) CreateToken(ctx context.Context, grant string, expires time.Time) (string, error) {
 	id := rand.Text()
-	_, err := s.db.ExecContext(ctx, "INSERT INTO tokens VALUES (?, ?, ?)", id, grant, expires.UnixMilli())
+	_, err := s.db.ExecContext(ctx, `INSERT INTO tokens (id, "grant", expires) VALUES (?, ?, ?)`, id, grant, expires.UnixMilli())
 	return id, err
 }
 

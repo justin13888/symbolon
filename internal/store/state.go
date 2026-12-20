@@ -45,7 +45,7 @@ func (s *Store) State(ctx context.Context) (state State, err error) {
 func (s *Store) Apply(ctx context.Context, state State, issued int64) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		// ON CONFLICT ... WHERE touches no row unless this state is newer.
-		err := one(tx.ExecContext(ctx, `INSERT INTO meta VALUES ('applied', ?1)
+		err := one(tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES ('applied', ?1)
 			ON CONFLICT (key) DO UPDATE SET value = ?1 WHERE value < ?1`, issued))
 		if errors.Is(err, ErrNotFound) {
 			return ErrStale
@@ -77,7 +77,7 @@ func (s *Store) Apply(ctx context.Context, state State, issued int64) error {
 			return err
 		}
 		for _, person := range state.Blocked {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO blocks VALUES (?, ?)", person, issued); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO blocks (person, created) VALUES (?, ?)", person, issued); err != nil {
 				return err
 			}
 		}
@@ -150,6 +150,6 @@ func (s *Store) change(ctx context.Context, do func(*sql.Tx) error) error {
 }
 
 func set(ctx context.Context, tx *sql.Tx, key string, value any) error {
-	_, err := tx.ExecContext(ctx, "INSERT INTO meta VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2", key, value)
+	_, err := tx.ExecContext(ctx, "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2", key, value)
 	return err
 }
