@@ -88,8 +88,8 @@ func (s *storage) CreateAuthRequest(ctx context.Context, r *oidc.AuthRequest, hi
 		return nil, err
 	}
 	request.ID, err = s.store.CreateRequest(ctx, Browser(ctx), string(raw))
-	if errors.Is(err, store.ErrBusy) {
-		return nil, oidc.ErrServerError().WithDescription("too many sign-ins are waiting, try again soon")
+	if errors.Is(err, store.ErrTooLong) {
+		return nil, oidc.ErrInvalidRequest().WithDescription("the request is too long")
 	}
 	return request, err
 }

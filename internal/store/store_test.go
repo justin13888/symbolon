@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -110,6 +111,34 @@ func TestBlockedPersonLeavesTheState(t *testing.T) {
 	if got := must[State](t)(s.State(ctx)); len(got.Passkeys) != 1 || got.Passkeys[0].Person != "1" {
 		t.Errorf("got %+v", got)
 	}
+}
+
+func TestFloodOnlyPushesOutItsOwn(t *testing.T) {
+	s, ctx := open(t), t.Context()
+	admin := must[string](t)(s.CreateCeremony(ctx, browser, Ceremony{Person: "1"}))
+	first := must[string](t)(s.CreateCeremony(ctx, browser, Ceremony{}))
+	request := must[string](t)(s.CreateRequest(ctx, browser, "{}"))
+	if _, err := s.db.ExecContext(ctx, `
+		CREATE TEMP TABLE n AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < ?1) SELECT i, ?2 AS expires FROM n;
+		INSERT INTO ceremonies (id, browser, purpose, person, data, expires) SELECT i, x'', '', '', '', expires FROM n;
+		INSERT INTO requests (id, browser, data, expires) SELECT i, x'', '', expires FROM n`, maxPending-1, now()+1e7); err != nil {
+		t.Fatal(err)
+	}
+	last := must[string](t)(s.CreateCeremony(ctx, browser, Ceremony{}))
+	must[string](t)(s.CreateRequest(ctx, browser, "{}"))
+	for _, id := range []string{admin, last} {
+		must[Ceremony](t)(s.TakeCeremony(ctx, browser, id))
+	}
+	_, err := s.TakeCeremony(ctx, browser, first)
+	check(t, err, ErrNotFound)
+	_, _, err = s.Request(ctx, browser, request)
+	check(t, err, ErrNotFound)
+
+	long := strings.Repeat("x", maxPendingSize+1)
+	_, err = s.CreateRequest(ctx, browser, long)
+	check(t, err, ErrTooLong)
+	_, err = s.CreateCeremony(ctx, browser, Ceremony{Purpose: long})
+	check(t, err, ErrTooLong)
 }
 
 func TestWhatEndsAccess(t *testing.T) {

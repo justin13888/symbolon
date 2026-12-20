@@ -205,6 +205,14 @@ func TestAccessAndAge(t *testing.T) {
 	t.Run("a huge max_age", func(t *testing.T) { ada.open(ada.begin("max_age", "18446744073709551615"), session) })
 }
 
+func TestOversizedRequestIsRefused(t *testing.T) {
+	b := newBrowser(t, start(t).Server)
+	_, next, _ := b.get(authorize("state", strings.Repeat("<", 8<<10)))
+	if next == nil || next.Query().Get("error") != "invalid_request" {
+		t.Errorf("got %.200v", next)
+	}
+}
+
 func TestSignOutFromAnApp(t *testing.T) {
 	s := start(t)
 	b, key := s.member(t, "ada@example.com")

@@ -21,13 +21,14 @@ var (
 	ErrUsed     = errors.New("already used")
 	ErrTooMany  = errors.New("too many passkeys")
 	ErrTooFew   = errors.New("the last two passkeys can't be removed")
-	ErrBusy     = errors.New("too many sign-ins are waiting")
+	ErrTooLong  = errors.New("too long to store")
 	ErrStale    = errors.New("older than what's stored")
 )
 
 const (
 	// maxPending bounds what people who haven't signed in can make the server store.
-	maxPending = 10_000
+	maxPending     = 10_000
+	maxPendingSize = 8 << 10
 	// MaxPasskeys bounds what one person adds to every snapshot.
 	MaxPasskeys = 20
 )
@@ -53,6 +54,8 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	// More would only queue for SQLite's single write lock, where waiting ends in an error.
+	db.SetMaxOpenConns(4)
 	s := &Store{db}
 	if err := s.migrate(ctx); err != nil {
 		return nil, errors.Join(fmt.Errorf("database %s: %w", path, err), db.Close())

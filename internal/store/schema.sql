@@ -64,7 +64,7 @@ CREATE TABLE requests (
   code_expires INTEGER NOT NULL DEFAULT 0,
   redeemed     INTEGER NOT NULL DEFAULT 0
 ) STRICT;
-CREATE INDEX requests_grant ON requests ("grant");
+CREATE INDEX requests_grant ON requests ("grant", expires);
 
 -- A passkey prompt waiting for its answer.
 CREATE TABLE ceremonies (
@@ -75,6 +75,7 @@ CREATE TABLE ceremonies (
   data    TEXT NOT NULL,
   expires INTEGER NOT NULL
 ) STRICT;
+CREATE INDEX ceremonies_person ON ceremonies (person, expires);
 
 -- Recovery lines already used, kept until they would have expired.
 CREATE TABLE lines (

@@ -25,19 +25,22 @@ type Grant struct {
 	Expires int64
 }
 
-// CreateRequest stores an app's sign-in request for one browser.
+// CreateRequest stores an app's sign-in request for one browser. The oldest make room for new ones, so that a flood
+// must outrun how fast people sign in to keep them out.
 func (s *Store) CreateRequest(ctx context.Context, browser, data string) (string, error) {
-	id := rand.Text()
-	return id, pending(s.db.ExecContext(ctx,
-		"INSERT INTO requests (id, browser, data, expires) SELECT ?, ?, ?, ? WHERE (SELECT count(*) FROM requests) < ?",
-		id, hash(browser), data, now()+requestLifetime.Milliseconds(), maxPending))
-}
-
-func pending(result sql.Result, err error) error {
-	if err = one(result, err); errors.Is(err, ErrNotFound) {
-		return ErrBusy
+	if len(data) > maxPendingSize {
+		return "", ErrTooLong
 	}
-	return err
+	id := rand.Text()
+	return id, s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO requests (id, browser, data, expires) VALUES (?, ?, ?, ?)",
+			id, hash(browser), data, now()+requestLifetime.Milliseconds()); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM requests WHERE id IN
+			(SELECT id FROM requests WHERE "grant" IS NULL ORDER BY expires DESC LIMIT -1 OFFSET ?)`, maxPending)
+		return err
+	})
 }
 
 // Request returns the request's data, and its grant once someone has continued. It must come from the same browser.
@@ -142,11 +145,22 @@ type Ceremony struct {
 	Data   string
 }
 
-// CreateCeremony stores a prompt for one browser.
+// CreateCeremony stores a prompt for one browser. The oldest make room, but only for the same person's, so a flood of
+// anonymous ones can't stop an admin from blocking someone.
 func (s *Store) CreateCeremony(ctx context.Context, browser string, c Ceremony) (string, error) {
+	if len(c.Purpose)+len(c.Data) > maxPendingSize {
+		return "", ErrTooLong
+	}
 	id := rand.Text()
-	return id, pending(s.db.ExecContext(ctx, "INSERT INTO ceremonies SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM ceremonies) < ?",
-		id, hash(browser), c.Purpose, c.Person, c.Data, now()+ceremonyLifetime.Milliseconds(), maxPending))
+	return id, s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO ceremonies (id, browser, purpose, person, data, expires) VALUES (?, ?, ?, ?, ?, ?)",
+			id, hash(browser), c.Purpose, c.Person, c.Data, now()+ceremonyLifetime.Milliseconds()); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM ceremonies WHERE id IN
+			(SELECT id FROM ceremonies WHERE person = ? ORDER BY expires DESC LIMIT -1 OFFSET ?)`, c.Person, maxPending)
+		return err
+	})
 }
 
 // TakeCeremony returns a prompt and deletes it, so each is answered once.

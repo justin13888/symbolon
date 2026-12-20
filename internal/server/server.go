@@ -122,6 +122,7 @@ func (s *Server) Run(ctx context.Context) error {
 	for _, server := range servers {
 		server.ReadHeaderTimeout, server.ReadTimeout = 5*time.Second, 15*time.Second
 		server.WriteTimeout, server.IdleTimeout = 30*time.Second, 2*time.Minute
+		server.MaxHeaderBytes = 32 << 10
 		listener, err := new(net.ListenConfig).Listen(ctx, "tcp", server.Addr)
 		if err != nil {
 			failed <- err
