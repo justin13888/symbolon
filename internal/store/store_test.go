@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -235,6 +236,33 @@ func TestCodeReplayEndsTheGrant(t *testing.T) {
 	check(t, err, ErrUsed)
 	_, err = s.ByRefresh(ctx, refresh)
 	check(t, err, ErrNotFound)
+}
+
+// Only one of many uses at once gets a new token, whichever process it reaches.
+func TestRefreshUsedOnceByTwoProcesses(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "symbolon.db")
+	first, second, ctx := openAt(t, path), openAt(t, path), t.Context()
+	seed(t, first)
+	addPasskeys(t, first, "2", "b")
+	_, code := signIn(t, first, "2", "b")
+	_, _, grant, err := first.Redeem(ctx, code)
+	check(t, err, nil)
+	token := must[string](t)(first.CreateRefresh(ctx, grant.ID))
+	var wait sync.WaitGroup
+	var won atomic.Int32
+	for i := range 20 {
+		wait.Go(func() {
+			if _, err := []*Store{first, second}[i%2].RotateRefresh(ctx, token); err == nil {
+				won.Add(1)
+			} else if !errors.Is(err, ErrNotFound) {
+				t.Error(err)
+			}
+		})
+	}
+	wait.Wait()
+	if won.Load() != 1 {
+		t.Errorf("%d got a new token", won.Load())
+	}
 }
 
 func TestCodeRedeemedOnceByTwoProcesses(t *testing.T) {

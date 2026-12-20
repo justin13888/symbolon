@@ -181,12 +181,19 @@ func (s *storage) CreateAccessToken(ctx context.Context, r op.TokenRequest) (str
 	return id, expires, err
 }
 
-// CreateAccessAndRefreshTokens keeps one refresh token per grant: it works only with the app's secret, and is checked
-// against the store on each use.
+// CreateAccessAndRefreshTokens gives a grant its first refresh token, or a new one for the one just used. That comes
+// last, so that after a fault the app can try again with the one it has.
 func (s *storage) CreateAccessAndRefreshTokens(ctx context.Context, r op.TokenRequest, current string) (string, string, time.Time, error) {
 	id, expires, err := s.CreateAccessToken(ctx, r)
-	if err != nil || current != "" {
-		return id, current, expires, err
+	if err != nil {
+		return "", "", time.Time{}, err
+	}
+	if current != "" {
+		next, err := s.store.RotateRefresh(ctx, current)
+		if errors.Is(err, store.ErrNotFound) { // used by another request since this one began
+			err = s.reused(ctx, current)
+		}
+		return id, next, expires, err
 	}
 	g, err := grantOf(r)
 	if err != nil {
@@ -196,9 +203,23 @@ func (s *storage) CreateAccessAndRefreshTokens(ctx context.Context, r op.TokenRe
 	return id, token, expires, err
 }
 
+// reused ends what a refresh token that was already used gave out: either the app or someone who copied it has the next
+// one, and nothing tells them apart. RFC 9700 section 4.14.2 asks for this.
+func (s *storage) reused(ctx context.Context, token string) error {
+	person, app, err := s.store.EndReused(ctx, token)
+	if err == nil {
+		s.events.Record(ctx, telemetry.RefreshReused, "person", person, "app", app)
+	}
+	s.fault(ctx, err)
+	return oidc.ErrInvalidGrant()
+}
+
 // TokenRequestByRefreshToken returns what a refresh token grants, if its person still has access.
 func (s *storage) TokenRequestByRefreshToken(ctx context.Context, token string) (op.RefreshTokenRequest, error) {
 	g, err := s.store.ByRefresh(ctx, token)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, s.reused(ctx, token)
+	}
 	if err != nil {
 		return nil, op.ErrInvalidRefreshToken
 	}

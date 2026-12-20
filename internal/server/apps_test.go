@@ -105,6 +105,45 @@ func TestReplayedCodeEndsItsTokens(t *testing.T) {
 	}
 }
 
+// Both the app and a thief hold a used token's successor, or could, so neither keeps access.
+func TestRefreshTokenWorksOnce(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	_, session := b.signIn(testkit.Issuer, key)
+	refresh := func(secret, token string, pairs ...string) tokens {
+		return s.token(t, secret, append([]string{"grant_type", "refresh_token", "refresh_token", token}, pairs...)...)
+	}
+	first := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+	other := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+	second := refresh(testkit.Secret, first.Refresh)
+	third := refresh(testkit.Secret, second.Refresh)
+	if third.Refresh == "" || second.Refresh == first.Refresh || third.Refresh == second.Refresh {
+		t.Fatalf("not replaced: %+v", third)
+	}
+	if got := refresh("wrong", first.Refresh); got.Error != "invalid_client" {
+		t.Errorf("without the app's secret: %+v", got)
+	}
+	if status, _ := s.userinfo(t, third.Access); status != http.StatusOK {
+		t.Errorf("someone without the app's secret ended its access: %d", status)
+	}
+	if got := refresh(testkit.Secret, first.Refresh); got.Error != "invalid_grant" {
+		t.Errorf("a used token: %+v", got)
+	}
+	if got := refresh(testkit.Secret, third.Refresh); got.Error != "invalid_grant" {
+		t.Errorf("the latest token still works: %+v", got)
+	}
+	if status, _ := s.userinfo(t, third.Access); status == http.StatusOK {
+		t.Error("the access token still works")
+	}
+	if got := refresh(testkit.Secret, other.Refresh); got.Access == "" {
+		t.Errorf("another sign-in ended too: %+v", got)
+	}
+	w := httptest.NewRecorder()
+	if err := s.events.Write(w, nil); err != nil || !strings.Contains(w.Body.String(), `{event="refresh_reused"} 1`) {
+		t.Errorf("not counted: %v", w.Body)
+	}
+}
+
 func TestAuthorizeRefuses(t *testing.T) {
 	s := start(t)
 	for name, tt := range map[string]struct {

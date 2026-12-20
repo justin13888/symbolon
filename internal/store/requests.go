@@ -129,6 +129,25 @@ func (s *Store) ByRefresh(ctx context.Context, token string) (*Grant, error) {
 	return s.grant(ctx, "refresh = ?", hash(token))
 }
 
+// RotateRefresh replaces a refresh token, or returns ErrNotFound if it isn't its grant's current one.
+func (s *Store) RotateRefresh(ctx context.Context, token string) (string, error) {
+	next := rand.Text()
+	return next, s.tx(ctx, func(tx *sql.Tx) error {
+		if err := one(tx.ExecContext(ctx, `INSERT INTO used_refreshes (token, "grant") SELECT refresh, id FROM grants WHERE refresh = ?`, hash(token))); err != nil {
+			return err
+		}
+		return one(tx.ExecContext(ctx, "UPDATE grants SET refresh = ? WHERE refresh = ?", hash(next), hash(token)))
+	})
+}
+
+// EndReused ends the grant of a refresh token that was already used, and returns whose it was. It returns ErrNotFound
+// for any other token.
+func (s *Store) EndReused(ctx context.Context, token string) (person, app string, err error) {
+	err = s.db.QueryRowContext(ctx, `DELETE FROM grants WHERE id = (SELECT "grant" FROM used_refreshes WHERE token = ?)
+		RETURNING person, app`, hash(token)).Scan(&person, &app)
+	return person, app, notFound(err)
+}
+
 // CreateToken records an access token.
 func (s *Store) CreateToken(ctx context.Context, grant string, expires time.Time) (string, error) {
 	id := rand.Text()
