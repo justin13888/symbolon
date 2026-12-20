@@ -212,4 +212,5 @@ menu { display: flex; flex-direction: row-reverse; gap: .5rem; padding: 0; }
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  .late { animation: late .01s 3s backwards !important; }
 }

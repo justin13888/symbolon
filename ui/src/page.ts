@@ -42,7 +42,7 @@ async function change(update: () => void) {
 function focus() {
   const target = main.querySelector<HTMLElement>("[autofocus]") ?? main.querySelector("h1");
   if (target?.tagName === "H1") target.tabIndex = -1;
-  target?.focus();
+  target?.focus({ preventScroll: true });
 }
 
 /** Shows a card in the middle of the page. */
