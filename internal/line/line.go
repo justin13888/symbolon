@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -19,8 +20,10 @@ const (
 	// maxSize bounds what is decoded before the signature is checked.
 	maxSize = 16 << 10
 
-	// Lifetime is how long a line works after it's signed.
-	Lifetime = 30 * time.Minute
+	// MaxLifetime is the longest a line may work after it's signed. The server refuses any that says longer.
+	MaxLifetime = 30 * time.Minute
+	// passkeyLifetime is the default for a line that lets its holder in, whoever that is.
+	passkeyLifetime = 5 * time.Minute
 	// skew is how far ahead the signing machine's clock may be. A line from the future would outlive a block or a newer
 	// line, so it's short.
 	skew = 5 * time.Second
@@ -38,6 +41,14 @@ const (
 	SetAccount    Purpose = "set-account"
 	RemoveAccount Purpose = "remove-account"
 )
+
+// Lifetime is how long a line with this purpose works unless its signer says otherwise.
+func (p Purpose) Lifetime() time.Duration {
+	if p == AddPasskey || p == StartOver {
+		return passkeyLifetime
+	}
+	return MaxLifetime
+}
 
 // Line is the signed content.
 type Line struct {
@@ -79,8 +90,11 @@ var (
 // encoding survives copying and pasting.
 var encoding = base64.RawURLEncoding.Strict()
 
-// Sign returns the text of a line, and completes it with an ID and times.
-func Sign(key *hybrid.PrivateKey, l Line, now time.Time) (string, error) {
+// Sign returns the text of a line that works for lifetime, and completes it with an ID and times.
+func Sign(key *hybrid.PrivateKey, l Line, now time.Time, lifetime time.Duration) (string, error) {
+	if lifetime < time.Minute || lifetime > MaxLifetime {
+		return "", fmt.Errorf("a line works for 1 to %.0f minutes", MaxLifetime.Minutes())
+	}
 	if l.Audience == "" {
 		return "", errors.New("a portal URL is required")
 	}
@@ -88,7 +102,7 @@ func Sign(key *hybrid.PrivateKey, l Line, now time.Time) (string, error) {
 		return "", err
 	}
 	l.ID, l.Created = rand.Text(), now.UTC().Truncate(time.Second)
-	l.Expires = l.Created.Add(Lifetime)
+	l.Expires = l.Created.Add(lifetime)
 	payload, err := json.Marshal(l)
 	if err != nil {
 		return "", err
@@ -126,7 +140,7 @@ func Verify(key *hybrid.PublicKey, audience, text string, now time.Time) (*Line,
 	if line.Audience != audience {
 		return nil, ErrAudience
 	}
-	if now.Before(line.Created.Add(-skew)) || !now.Before(line.Expires) || line.Expires.Sub(line.Created) > Lifetime {
+	if now.Before(line.Created.Add(-skew)) || !now.Before(line.Expires) || line.Expires.Sub(line.Created) > MaxLifetime {
 		return nil, ErrExpired
 	}
 	if err := line.check(); err != nil {

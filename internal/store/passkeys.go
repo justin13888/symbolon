@@ -172,7 +172,7 @@ func (s *Store) CheckLine(ctx context.Context, account string, l Line) error {
 
 // useLine uses up a line, or returns ErrUsed as CheckLine does.
 func useLine(ctx context.Context, tx *sql.Tx, account string, l Line) error {
-	// A line lives 30 minutes; a day is well past that.
+	// A line lives at most 30 minutes; a day is well past that.
 	err := one(tx.ExecContext(ctx, "INSERT INTO lines (id, expires) VALUES (?, ?) ON CONFLICT DO NOTHING", l.ID, now()+(24*time.Hour).Milliseconds()))
 	if err == nil {
 		err = one(tx.ExecContext(ctx, `INSERT INTO cutoffs (account, line) VALUES (?1, ?2)

@@ -140,7 +140,7 @@ export async function linePage() {
     if (prompt) await leave("/");
     line.value = "";
   });
-  await showCard("Use a signed line", "", h("p", { className: "lead" }, "Paste the line an admin gave you. It works once, for 30 minutes."),
+  await showCard("Use a signed line", "", h("p", { className: "lead" }, "Paste the line an admin gave you. It works once, and only for a few minutes."),
     h("form", { onsubmit: (event) => event.preventDefault() },
       h("label", {}, "Signed line", line), h("label", {}, "Name, if it adds a passkey", name), use),
     h("a", { className: "quiet", href: "/" }, "Back"));

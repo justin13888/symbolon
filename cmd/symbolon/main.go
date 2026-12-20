@@ -30,7 +30,7 @@ type cli struct {
 	Check  check     `cmd:"" help:"Check a configuration and every file it names."`
 	Keygen keygen    `cmd:"" help:"Print a new private key."`
 	Public publicKey `cmd:"" help:"Print the public half of a hybrid key."`
-	Line   signLine  `cmd:"" help:"Print a signed line, which makes one change in the portal, once, within 30 minutes."`
+	Line   signLine  `cmd:"" help:"Print a signed line, which makes one change in the portal, once."`
 }
 
 // main runs the command named on the command line.
@@ -152,6 +152,8 @@ func (c *publicKey) Run() error {
 type signLine struct {
 	Key    []byte `required:"" type:"filecontent" placeholder:"FILE" help:"Line key file, or - for standard input."`
 	Portal string `required:"" placeholder:"URL" help:"The portal's URL."`
+	// Valid is the only setting of how long a line works. The server bounds it.
+	Valid time.Duration `placeholder:"DURATION" help:"How long it works, up to 30m. By default 5m for add-passkey and start-over, and 30m for the others."`
 
 	AddPasskey    about      `cmd:"" help:"Let a person add a passkey: their first, or after losing one."`
 	StartOver     about      `cmd:"" help:"Let a person replace all their passkeys with a new one, and lift a block."`
@@ -192,11 +194,14 @@ func (c *signLine) sign(l line.Line, who string) error {
 	}
 	now := time.Now()
 	l.Audience = c.Portal
-	text, err := line.Sign(key, l, now)
+	if c.Valid == 0 {
+		c.Valid = l.Purpose.Lifetime()
+	}
+	text, err := line.Sign(key, l, now, c.Valid)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "%s for %s at %s, until %s\n", l.Purpose, who, c.Portal, now.Add(line.Lifetime).Format(time.TimeOnly))
+	fmt.Fprintf(os.Stderr, "%s for %s at %s, until %s\n", l.Purpose, who, c.Portal, now.Add(c.Valid).Format(time.TimeOnly))
 	fmt.Println(text)
 	return nil
 }

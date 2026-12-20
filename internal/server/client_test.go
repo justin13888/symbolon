@@ -68,7 +68,7 @@ func (s *site) line(t *testing.T, purpose line.Purpose, who string) string {
 func (s *site) sign(t *testing.T, l line.Line) string {
 	t.Helper()
 	l.Audience = testkit.Portal
-	text, err := line.Sign(s.keys.Line, l, time.Now())
+	text, err := line.Sign(s.keys.Line, l, time.Now(), l.Purpose.Lifetime())
 	if err != nil {
 		t.Fatal(err)
 	}

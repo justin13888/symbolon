@@ -2,13 +2,17 @@ package main
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alecthomas/kong"
+
+	"github.com/justin13888/symbolon/internal/line"
 )
 
 // symbolon runs one command and returns what it prints.
@@ -51,6 +55,18 @@ func TestCommands(t *testing.T) {
 		payload, _ := base64.RawURLEncoding.DecodeString(strings.Split(got, ".")[1])
 		if !strings.HasPrefix(got, "symbolon-line-v1.") || strings.Count(got, "\n") != 1 || !strings.Contains(string(payload), `"purpose":"`+args[0]+`"`) {
 			t.Errorf("%s: %s", args[0], got)
+		}
+	}
+	for want, args := range map[time.Duration][]string{
+		5 * time.Minute:  {"add-passkey", "ada"},
+		30 * time.Minute: {"unblock", "ada"},
+		2 * time.Minute:  {"unblock", "ada", "--valid", "2m"},
+	} {
+		got := symbolon(t, append([]string{"line", "--key", key, "--portal", "https://account.example.com"}, args...)...)
+		raw, _ := base64.RawURLEncoding.DecodeString(strings.Split(got, ".")[1])
+		var l line.Line
+		if err := json.Unmarshal(raw, &l); err != nil || l.Expires.Sub(l.Created) != want {
+			t.Errorf("%q: works for %s, want %s", args, l.Expires.Sub(l.Created), want)
 		}
 	}
 	if got := symbolon(t, "keygen", "secret"); len(got) != 53 { // 52 letters of 5 bits, and a new line

@@ -44,7 +44,7 @@ func TestAccountsComeFromSignedLines(t *testing.T) {
 	b := newBrowser(t, s.Server)
 	eve := accounts.Account{ID: "4", Username: "eve", Name: "Eve", Email: "eve@example.com", Apps: map[string][]string{"notes": {}}}
 	other, _ := hybrid.GenerateKey()
-	forged, _ := line.Sign(other, line.Line{Audience: testkit.Portal, Purpose: line.SetAccount, Account: &eve}, time.Now())
+	forged, _ := line.Sign(other, line.Line{Audience: testkit.Portal, Purpose: line.SetAccount, Account: &eve}, time.Now(), time.Minute)
 	if status, _ := b.recover(forged); status != http.StatusForbidden {
 		t.Errorf("another key's line: got %d", status)
 	}
@@ -286,7 +286,7 @@ func TestOldLinesAreRefused(t *testing.T) {
 			later(t, s)
 			for kind, l := range lines {
 				l.Audience = testkit.Portal
-				text, err := line.Sign(s.keys.Line, l, old)
+				text, err := line.Sign(s.keys.Line, l, old, line.MaxLifetime)
 				if err != nil {
 					t.Fatal(err)
 				}

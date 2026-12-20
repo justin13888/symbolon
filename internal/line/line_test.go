@@ -18,14 +18,14 @@ func TestVerify(t *testing.T) {
 	other, _ := hybrid.GenerateKey()
 	now := time.Now()
 	ada := Line{Audience: portal, Purpose: AddPasskey, Who: "ada@example.com"}
-	line, err := Sign(key, ada, now)
+	line, err := Sign(key, ada, now, AddPasskey.Lifetime())
 	if err != nil {
 		t.Fatal(err)
 	}
 	parts := strings.Split(line, ".")
-	forged, _ := Sign(other, ada, now)
+	forged, _ := Sign(other, ada, now, AddPasskey.Lifetime())
 	altered := parts[0] + "." + encoding.EncodeToString([]byte(`{"who":"eve@example.com"}`)) + "." + parts[2]
-	long, _ := json.Marshal(Line{Audience: portal, Purpose: AddPasskey, Who: "ada@example.com", ID: "id", Created: now, Expires: now.Add(Lifetime + time.Hour)})
+	long, _ := json.Marshal(Line{Audience: portal, Purpose: AddPasskey, Who: "ada@example.com", ID: "id", Created: now, Expires: now.Add(MaxLifetime + time.Second)})
 	signature, _ := key.Sign(version, long)
 	endless := version + "." + encoding.EncodeToString(long) + "." + encoding.EncodeToString(signature)
 
@@ -36,8 +36,8 @@ func TestVerify(t *testing.T) {
 	}{
 		{"valid", portal, line, 0, nil},
 		{"wrapped by a chat app", portal, line[:80] + "\n " + line[80:] + "\n", 0, nil},
-		{"last second", portal, line, Lifetime - 2*time.Second, nil},
-		{"expired", portal, line, Lifetime, ErrExpired},
+		{"last second", portal, line, 5*time.Minute - 2*time.Second, nil},
+		{"expired", portal, line, 5 * time.Minute, ErrExpired},
 		{"from the future", portal, line, -7 * time.Second, ErrExpired},
 		{"from a clock slightly ahead", portal, line, -3 * time.Second, nil},
 		{"lives too long", portal, endless, 0, ErrExpired},
@@ -65,8 +65,13 @@ func TestVerify(t *testing.T) {
 func TestSignRefuses(t *testing.T) {
 	key, _ := hybrid.GenerateKey()
 	good := accounts.Account{ID: "1", Username: "ada", Name: "Ada", Email: "ada@example.com"}
-	if _, err := Sign(key, Line{Audience: portal, Purpose: SetAccount, Account: &good}, time.Now()); err != nil {
+	if _, err := Sign(key, Line{Audience: portal, Purpose: SetAccount, Account: &good}, time.Now(), time.Minute); err != nil {
 		t.Fatal(err)
+	}
+	for _, lifetime := range []time.Duration{0, -time.Hour, MaxLifetime + time.Second} {
+		if _, err := Sign(key, Line{Audience: portal, Purpose: Unblock, Who: "ada"}, time.Now(), lifetime); err == nil {
+			t.Errorf("signed a line for %s", lifetime)
+		}
 	}
 	for name, l := range map[string]Line{
 		"an unknown purpose":   {Audience: portal, Purpose: "admin", Who: "ada"},
@@ -76,7 +81,7 @@ func TestSignRefuses(t *testing.T) {
 		"two things at once":   {Audience: portal, Purpose: Unblock, Who: "ada", Account: &good},
 		"an incomplete person": {Audience: portal, Purpose: SetAccount, Account: &accounts.Account{ID: "1", Username: "ada", Name: "Ada"}},
 	} {
-		if _, err := Sign(key, l, time.Now()); err == nil {
+		if _, err := Sign(key, l, time.Now(), time.Minute); err == nil {
 			t.Errorf("signed %s", name)
 		}
 	}
