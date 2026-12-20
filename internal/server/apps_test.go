@@ -1,12 +1,15 @@
 package server
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -315,6 +318,53 @@ func TestFaultIsNotAnEndedSession(t *testing.T) {
 	w := httptest.NewRecorder()
 	if err := s.events.Write(w, nil); err != nil || !strings.Contains(w.Body.String(), `{event="internal_error"} 2`) {
 		t.Errorf("not counted: %v", w.Body)
+	}
+}
+
+// A copy of the database must let nobody in. IDs of sessions and requests are in it, but work only with the browser's
+// cookie, as TestRequestStaysInItsBrowser tries.
+func TestDatabaseHoldsNoSecret(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	issuer, _ := url.Parse(testkit.Issuer)
+	portal, _ := url.Parse(testkit.Portal)
+	secrets := map[string]string{"the app's and machine's secret": testkit.Secret}
+	cookies := func(when string) {
+		for _, at := range []*url.URL{issuer, portal} {
+			for _, c := range b.client.Jar.Cookies(at) {
+				secrets["cookie "+when+" at "+at.Host] = c.Value
+			}
+		}
+	}
+	b.visit(testkit.Issuer + "/")
+	cookies("before")
+	_, session := b.signIn(testkit.Issuer, key)
+	b.signIn(testkit.Portal, key)
+	cookies("after")
+	secrets["unused code"] = b.open(b.begin(), session)
+	secrets["used code"] = b.open(b.begin(), session)
+	first := s.token(t, testkit.Secret, "code", secrets["used code"])
+	second := s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", first.Refresh)
+	secrets["access token"], secrets["used refresh token"], secrets["ID token"] = first.Access, first.Refresh, first.ID
+	secrets["second access token"], secrets["refresh token"] = second.Access, second.Refresh
+	secrets["machine token"] = s.machine(t, "backup", testkit.Secret, "notes").Access
+
+	if len(secrets) != 13 {
+		t.Errorf("only %d secrets", len(secrets))
+	}
+	for _, file := range []string{s.config.Database, s.config.Database + "-wal"} {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, secret := range secrets {
+			if len(secret) < 20 || bytes.Contains(raw, []byte(secret)) {
+				t.Errorf("%s holds the %s", filepath.Base(file), name)
+			}
+		}
+		if file == s.config.Database+"-wal" && !bytes.Contains(raw, []byte(session)) {
+			t.Error("the search finds nothing")
+		}
 	}
 }
 

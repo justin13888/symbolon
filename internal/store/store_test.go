@@ -238,6 +238,24 @@ func TestCodeReplayEndsTheGrant(t *testing.T) {
 	check(t, err, ErrNotFound)
 }
 
+// The ID inside an access token is what a copy of the database would need.
+func TestTokenIDIsHashed(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	_, code := signIn(t, s, "1", "a")
+	_, _, grant, err := s.Redeem(ctx, code)
+	check(t, err, nil)
+	id := must[string](t)(s.CreateToken(ctx, grant.ID, time.Now().Add(hour)))
+	must[*Grant](t)(s.ByToken(ctx, id))
+	var stored string
+	check(t, s.read.QueryRowContext(ctx, "SELECT id FROM tokens").Scan(&stored), nil)
+	if stored == id {
+		t.Error("stored as it is")
+	}
+	_, err = s.ByToken(ctx, stored)
+	check(t, err, ErrNotFound)
+}
+
 // Only one of many uses at once gets a new token, whichever process it reaches.
 func TestRefreshUsedOnceByTwoProcesses(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "symbolon.db")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"time"
@@ -148,16 +149,16 @@ func (s *Store) EndReused(ctx context.Context, token string) (person, app string
 	return person, app, notFound(err)
 }
 
-// CreateToken records an access token.
+// CreateToken records an access token, and returns the ID inside it.
 func (s *Store) CreateToken(ctx context.Context, grant string, expires time.Time) (string, error) {
 	id := rand.Text()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO tokens (id, "grant", expires) VALUES (?, ?, ?)`, id, grant, expires.UnixMilli())
+	_, err := s.db.ExecContext(ctx, `INSERT INTO tokens (id, "grant", expires) VALUES (?, ?, ?)`, hex.EncodeToString(hash(id)), grant, expires.UnixMilli())
 	return id, err
 }
 
 // ByToken returns the grant a live access token belongs to.
 func (s *Store) ByToken(ctx context.Context, id string) (*Grant, error) {
-	return s.grant(ctx, `id = (SELECT "grant" FROM tokens WHERE id = ? AND expires > unixepoch('subsec') * 1000)`, id)
+	return s.grant(ctx, `id = (SELECT "grant" FROM tokens WHERE id = ? AND expires > unixepoch('subsec') * 1000)`, hex.EncodeToString(hash(id)))
 }
 
 // Ceremony is a passkey prompt waiting for its answer.
