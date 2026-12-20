@@ -26,6 +26,7 @@ type Provider struct {
 	storage *storage
 }
 
+// browserKey is where a context keeps the browser's ID.
 type browserKey struct{}
 
 // WithBrowser ties what a request does to the browser that sent it.
@@ -98,6 +99,7 @@ func asGet(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, r.URL.Path+"?"+r.Form.Encode(), http.StatusSeeOther) //nolint:gosec // the mux matched this exact path
 }
 
+// discovery describes this server to apps. It leaves out what the library could do but this server doesn't.
 func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 	d := op.CreateDiscoveryConfig(r.Context(), p.op, p.storage)
 	d.ResponseTypesSupported = []string{string(oidc.ResponseTypeCode)}
@@ -112,6 +114,7 @@ func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// token trades a code or refresh token for tokens, and refuses every other grant.
 func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	switch grant := oidc.GrantType(r.FormValue("grant_type")); grant {
 	case oidc.GrantTypeRefreshToken:

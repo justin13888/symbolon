@@ -21,13 +21,18 @@ import (
 )
 
 const (
-	purpose  = "symbolon-snapshot-v1"
+	// purpose separates these signatures from every other use of a key.
+	purpose = "symbolon-snapshot-v1"
+	// interval is how often to send when nothing changes, so that a lost snapshot is soon replaced.
 	interval = time.Minute
-	maxSize  = 4 << 20
+	// maxSize bounds a snapshot.
+	maxSize = 4 << 20
 	// The replica may be hostile, so its answer is small, and checked before it's kept.
-	maxAnswer   = 512 << 10
+	maxAnswer = 512 << 10
+	// maxSessions bounds how many of the replica's sessions are kept.
 	maxSessions = 500
-	maxField    = 200
+	// maxField bounds each text in a session.
+	maxField = 200
 	// skew is how far apart the two clocks may be.
 	skew = 2 * time.Minute
 )
@@ -141,6 +146,7 @@ type Receiver struct {
 	Events *telemetry.Recorder
 }
 
+// ServeHTTP applies a snapshot and answers with this server's sessions.
 func (h *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSize))
@@ -164,6 +170,7 @@ func (h *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// apply checks who signed the snapshot, for whom and when, then stores it.
 func (h *Receiver) apply(ctx context.Context, body []byte) error {
 	if len(body) < hybrid.SignatureSize {
 		return hybrid.ErrSignature

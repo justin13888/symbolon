@@ -18,6 +18,7 @@ import (
 	"github.com/justin13888/symbolon/internal/telemetry"
 )
 
+// errUnsupported answers for flows this server doesn't have. No request reaches them.
 var errUnsupported = errors.New("not supported")
 
 // storage is op.Storage.
@@ -27,8 +28,10 @@ type storage struct {
 	events *telemetry.Recorder
 }
 
+// Health reports whether the database answers.
 func (s *storage) Health(ctx context.Context) error { return s.store.Ping(ctx) }
 
+// GetClientByClientID looks an app up in the configuration.
 func (s *storage) GetClientByClientID(_ context.Context, id string) (op.Client, error) {
 	if app := s.config.App(id); app != nil {
 		return client{app}, nil
@@ -36,6 +39,7 @@ func (s *storage) GetClientByClientID(_ context.Context, id string) (op.Client, 
 	return nil, oidc.ErrInvalidClient().WithDescription("unknown client")
 }
 
+// AuthorizeClientIDSecret checks an app's secret in constant time.
 func (s *storage) AuthorizeClientIDSecret(_ context.Context, id, secret string) error {
 	sum := sha256.Sum256([]byte(secret))
 	app := s.config.App(id)
@@ -100,10 +104,12 @@ func (s *storage) fault(ctx context.Context, err error) {
 	}
 }
 
+// AuthRequestByID returns a request, if this browser brought it.
 func (s *storage) AuthRequestByID(ctx context.Context, id string) (op.AuthRequest, error) {
 	return s.request(ctx, id)
 }
 
+// request is AuthRequestByID with this server's own type.
 func (s *storage) request(ctx context.Context, id string) (*Request, error) {
 	raw, grant, err := s.store.Request(ctx, Browser(ctx), id)
 	if err != nil {
@@ -112,11 +118,13 @@ func (s *storage) request(ctx context.Context, id string) (*Request, error) {
 	return parse(id, raw, grant)
 }
 
+// parse rebuilds a request from what the store kept.
 func parse(id, raw string, grant *store.Grant) (*Request, error) {
 	r := &Request{ID: id, grant: grant}
 	return r, json.Unmarshal([]byte(raw), r)
 }
 
+// SaveAuthCode ties a code to its request, once.
 func (s *storage) SaveAuthCode(ctx context.Context, id, code string) error {
 	return s.store.SaveCode(ctx, id, code)
 }
@@ -140,6 +148,7 @@ func (s *storage) AuthRequestByCode(ctx context.Context, code string) (op.AuthRe
 // DeleteAuthRequest does nothing: a redeemed request is kept until it expires, to notice a replayed code.
 func (s *storage) DeleteAuthRequest(context.Context, string) error { return nil }
 
+// grantOf returns the grant behind a code or refresh token.
 func grantOf(r op.TokenRequest) (*store.Grant, error) {
 	switch r := r.(type) {
 	case *Request:
@@ -150,6 +159,7 @@ func grantOf(r op.TokenRequest) (*store.Grant, error) {
 	return nil, errUnsupported
 }
 
+// CreateAccessToken records a token that ends no later than its grant.
 func (s *storage) CreateAccessToken(ctx context.Context, r op.TokenRequest) (string, time.Time, error) {
 	g, err := grantOf(r)
 	if err != nil {
@@ -178,6 +188,7 @@ func (s *storage) CreateAccessAndRefreshTokens(ctx context.Context, r op.TokenRe
 	return id, token, expires, err
 }
 
+// TokenRequestByRefreshToken returns what a refresh token grants, if its person still has access.
 func (s *storage) TokenRequestByRefreshToken(ctx context.Context, token string) (op.RefreshTokenRequest, error) {
 	g, err := s.store.ByRefresh(ctx, token)
 	if err != nil {
@@ -194,6 +205,7 @@ func (s *storage) SetUserinfoFromScopes(context.Context, *oidc.UserInfo, string,
 	return nil
 }
 
+// SetUserinfoFromRequest fills in the ID token's claims.
 func (s *storage) SetUserinfoFromRequest(_ context.Context, info *oidc.UserInfo, r op.IDTokenRequest, scopes []string) error {
 	g, err := grantOf(r)
 	if err != nil {
@@ -202,6 +214,7 @@ func (s *storage) SetUserinfoFromRequest(_ context.Context, info *oidc.UserInfo,
 	return s.claims(info, g, scopes)
 }
 
+// SetUserinfoFromToken fills in the userinfo answer, if the token still holds.
 func (s *storage) SetUserinfoFromToken(ctx context.Context, info *oidc.UserInfo, id, _, _ string) error {
 	g, err := s.store.ByToken(ctx, id)
 	if err != nil {
@@ -211,6 +224,7 @@ func (s *storage) SetUserinfoFromToken(ctx context.Context, info *oidc.UserInfo,
 	return s.claims(info, g, g.Scopes)
 }
 
+// claims fills in what the scopes allow the app to know.
 func (s *storage) claims(info *oidc.UserInfo, g *store.Grant, scopes []string) error {
 	person, err := s.person(g)
 	if err != nil {
@@ -246,30 +260,48 @@ func (s *storage) TerminateSessionFromRequest(ctx context.Context, r *op.EndSess
 	return r.RedirectURI, err
 }
 
+// TerminateSession is replaced by TerminateSessionFromRequest.
 func (s *storage) TerminateSession(context.Context, string, string) error { return errUnsupported }
 
+// key is the private key that signs ID tokens.
 type key struct{ config *config.Config }
 
+// SignatureAlgorithm returns the key's algorithm.
 func (k key) SignatureAlgorithm() jose.SignatureAlgorithm { return jose.RS256 }
-func (k key) Key() any                                    { return k.config.SigningKeys[0] }
-func (k key) ID() string                                  { return config.KeyID(k.config.SigningKeys[0]) }
 
+// Key returns the private key.
+func (k key) Key() any { return k.config.SigningKeys[0] }
+
+// ID returns the name ID tokens give for the key.
+func (k key) ID() string { return config.KeyID(k.config.SigningKeys[0]) }
+
+// publicKey is a key apps check ID tokens with.
 type publicKey struct {
 	id  string
 	key any
 }
 
-func (k publicKey) ID() string                         { return k.id }
-func (k publicKey) Algorithm() jose.SignatureAlgorithm { return jose.RS256 }
-func (k publicKey) Use() string                        { return "sig" }
-func (k publicKey) Key() any                           { return k.key }
+// ID returns the name ID tokens give for the key.
+func (k publicKey) ID() string { return k.id }
 
+// Algorithm returns the key's algorithm.
+func (k publicKey) Algorithm() jose.SignatureAlgorithm { return jose.RS256 }
+
+// Use says the key is for signatures.
+func (k publicKey) Use() string { return "sig" }
+
+// Key returns the public half.
+func (k publicKey) Key() any { return k.key }
+
+// SigningKey returns the first configured key.
 func (s *storage) SigningKey(context.Context) (op.SigningKey, error) { return key{s.config}, nil }
 
+// SignatureAlgorithms returns the one algorithm every OpenID Connect app supports.
 func (s *storage) SignatureAlgorithms(context.Context) ([]jose.SignatureAlgorithm, error) {
 	return []jose.SignatureAlgorithm{jose.RS256}, nil
 }
 
+// KeySet returns every configured key, so that tokens outlive a rotation.
 func (s *storage) KeySet(context.Context) ([]op.Key, error) {
 	keys := make([]op.Key, len(s.config.SigningKeys))
 	for i, k := range s.config.SigningKeys {
@@ -280,26 +312,32 @@ func (s *storage) KeySet(context.Context) ([]op.Key, error) {
 
 // The rest belongs to flows this server doesn't have.
 
+// RevokeToken belongs to token revocation.
 func (s *storage) RevokeToken(context.Context, string, string, string) *oidc.Error {
 	return oidc.ErrServerError().WithParent(errUnsupported)
 }
 
+// GetRefreshTokenInfo belongs to token revocation.
 func (s *storage) GetRefreshTokenInfo(context.Context, string, string) (string, string, error) {
 	return "", "", op.ErrInvalidRefreshToken
 }
 
+// SetIntrospectionFromToken belongs to token introspection.
 func (s *storage) SetIntrospectionFromToken(context.Context, *oidc.IntrospectionResponse, string, string, string) error {
 	return errUnsupported
 }
 
+// GetPrivateClaimsFromScopes belongs to JWT access tokens.
 func (s *storage) GetPrivateClaimsFromScopes(context.Context, string, string, []string) (map[string]any, error) {
 	return nil, errUnsupported
 }
 
+// GetKeyByIDAndClientID belongs to JWT client authentication.
 func (s *storage) GetKeyByIDAndClientID(context.Context, string, string) (*jose.JSONWebKey, error) {
 	return nil, errUnsupported
 }
 
+// ValidateJWTProfileScopes belongs to the JWT bearer grant.
 func (s *storage) ValidateJWTProfileScopes(context.Context, string, []string) ([]string, error) {
 	return nil, errUnsupported
 }

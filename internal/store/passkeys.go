@@ -18,10 +18,12 @@ type Passkey struct {
 	Used       int64  `json:"-"`
 }
 
+// scanPasskey reads a row of selectPasskeys.
 func scanPasskey(rows *sql.Rows, p *Passkey) error {
 	return rows.Scan(&p.ID, &p.Person, &p.Name, &p.Credential, &p.Created, &p.Used)
 }
 
+// selectPasskeys selects what Passkey holds.
 const selectPasskeys = "SELECT id, person, name, credential, created, used FROM passkeys " //nolint:gosec // not a credential
 
 // Passkeys returns a person's passkeys, oldest first.
@@ -32,6 +34,7 @@ func (s *Store) Passkeys(ctx context.Context, person string) ([]Passkey, error) 
 // Permit is what allows a new passkey: a portal session, or a recovery line.
 type Permit struct{ Session, Line string }
 
+// String names the permit, to tie a prompt to it.
 func (p Permit) String() string { return "session=" + p.Session + " line=" + p.Line }
 
 // AddPasskey stores a new passkey if its permit still holds, and uses up a recovery line.
@@ -106,6 +109,7 @@ func (s *Store) Blocked(ctx context.Context) ([]string, error) {
 	return blocked(ctx, s.db)
 }
 
+// blocked reports whether a person is blocked.
 func blocked(ctx context.Context, db queryer) ([]string, error) {
 	return query(ctx, db, func(rows *sql.Rows, person *string) error { return rows.Scan(person) },
 		"SELECT person FROM blocks ORDER BY person")
@@ -117,6 +121,7 @@ func (s *Store) LineUsed(ctx context.Context, id string) (used bool, err error) 
 	return used, err
 }
 
+// useLine marks a recovery line as used, or returns ErrUsed.
 func useLine(ctx context.Context, tx *sql.Tx, id string) error {
 	// A line lives 30 minutes; a day is well past that.
 	err := one(tx.ExecContext(ctx, "INSERT INTO lines (id, expires) VALUES (?, ?) ON CONFLICT DO NOTHING", id, now()+(24*time.Hour).Milliseconds()))

@@ -156,6 +156,7 @@ func (s *Store) change(ctx context.Context, do func(*sql.Tx) error) error {
 	})
 }
 
+// set writes one of the store's own values.
 func set(ctx context.Context, tx *sql.Tx, key string, value any) error {
 	_, err := tx.ExecContext(ctx, "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2", key, value)
 	return err

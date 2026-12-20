@@ -47,9 +47,11 @@ func (s *Store) CreateSession(ctx context.Context, browser, person string, passk
 	return id, err
 }
 
+// selectSessions selects what Session holds.
 const selectSessions = `SELECT id, person, agent, portal, created, reusable, expires,
 	(SELECT coalesce(group_concat(DISTINCT app), '') FROM grants WHERE session = sessions.id) FROM sessions `
 
+// scanSession reads a row of selectSessions.
 func scanSession(rows *sql.Rows, s *Session) error {
 	var apps string
 	err := rows.Scan(&s.ID, &s.Person, &s.Agent, &s.Portal, &s.Created, &s.Reusable, &s.Expires, &apps)

@@ -30,6 +30,7 @@ type People struct {
 	list []*Person
 }
 
+// loadPeople reads and checks the people file.
 func loadPeople(path string) (*People, error) {
 	var file struct {
 		Person []*Person `toml:"person"`
@@ -46,6 +47,7 @@ func loadPeople(path string) (*People, error) {
 	return people, people.check()
 }
 
+// check refuses people an app could mix up: same ID, username or email.
 func (p *People) check() error {
 	var errs []error
 	if len(p.list) == 0 {
@@ -80,6 +82,7 @@ func (p *People) ByEmail(email string) *Person {
 	return p.find(func(person *Person) bool { return person.Email == email })
 }
 
+// find returns the first person that matches, or nil.
 func (p *People) find(match func(*Person) bool) *Person {
 	if i := slices.IndexFunc(p.list, match); i >= 0 {
 		return p.list[i]

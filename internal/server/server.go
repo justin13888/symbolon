@@ -47,6 +47,7 @@ func New(ctx context.Context, c *config.Config) (*Server, error) {
 	return s, nil
 }
 
+// prepare builds both handlers.
 func (s *Server) prepare() error {
 	var target *config.Target
 	if s.config.Portal != nil {
@@ -80,6 +81,7 @@ func (s *Server) prepare() error {
 	return nil
 }
 
+// metrics serves the event counts, and the times that show whether snapshots arrive.
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	state, err := s.store.State(ctx)
@@ -148,6 +150,7 @@ func (s *Server) Run(ctx context.Context) error {
 	return errors.Join(result, s.store.Close())
 }
 
+// purge deletes what has expired, every minute.
 func (s *Server) purge(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()

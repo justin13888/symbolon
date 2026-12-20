@@ -27,7 +27,8 @@ var (
 
 const (
 	// maxPending bounds what people who haven't signed in can make the server store.
-	maxPending     = 10_000
+	maxPending = 10_000
+	// maxPendingSize bounds each of them, in bytes.
 	maxPendingSize = 8 << 10
 	// MaxPasskeys bounds what one person adds to every snapshot.
 	MaxPasskeys = 20
@@ -38,6 +39,8 @@ const (
 // migrations are applied in order. Only ever append, and only ever add to the schema.
 var migrations = []string{schema}
 
+// schema is the first migration.
+//
 //go:embed schema.sql
 var schema string
 
@@ -66,6 +69,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return s, nil
 }
 
+// migrate brings the schema up to date, in one transaction.
 func (s *Store) migrate(ctx context.Context) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		var version int
@@ -117,6 +121,7 @@ func (s *Store) Purge(ctx context.Context) error {
 	})
 }
 
+// now returns the time as the database stores it.
 func now() int64 { return time.Now().UnixMilli() }
 
 // hash is how secrets are stored and looked up.
@@ -125,6 +130,7 @@ func hash(secret string) []byte {
 	return sum[:]
 }
 
+// queryer is a database or a transaction.
 type queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
@@ -158,6 +164,7 @@ func one(result sql.Result, err error) error {
 	return ErrNotFound
 }
 
+// notFound turns a query without a row into ErrNotFound.
 func notFound(err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound

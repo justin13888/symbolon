@@ -16,30 +16,57 @@ const tokenLifetime = 10 * time.Minute
 // client is an app as the library wants it: confidential, and limited to the code flow.
 type client struct{ *config.App }
 
-func (c client) GetID() string                       { return c.ID }
-func (c client) RedirectURIs() []string              { return c.App.RedirectURIs }
-func (c client) PostLogoutRedirectURIs() []string    { return c.App.PostLogoutRedirectURIs }
+// GetID returns the app's client_id.
+func (c client) GetID() string { return c.ID }
+
+// RedirectURIs returns the only addresses a code may be sent to.
+func (c client) RedirectURIs() []string { return c.App.RedirectURIs }
+
+// PostLogoutRedirectURIs returns the only addresses to go to after signing out.
+func (c client) PostLogoutRedirectURIs() []string { return c.App.PostLogoutRedirectURIs }
+
+// ApplicationType says the app runs on a server, which rules out custom schemes.
 func (c client) ApplicationType() op.ApplicationType { return op.ApplicationTypeWeb }
-func (c client) AuthMethod() oidc.AuthMethod         { return oidc.AuthMethodBasic }
+
+// AuthMethod says the app must prove itself with its secret.
+func (c client) AuthMethod() oidc.AuthMethod { return oidc.AuthMethodBasic }
+
+// ResponseTypes allows codes only, never tokens in an address.
 func (c client) ResponseTypes() []oidc.ResponseType {
 	return []oidc.ResponseType{oidc.ResponseTypeCode}
 }
 
+// GrantTypes allows trading a code or a refresh token for tokens, and nothing else.
 func (c client) GrantTypes() []oidc.GrantType {
 	return []oidc.GrantType{oidc.GrantTypeCode, oidc.GrantTypeRefreshToken}
 }
-func (c client) LoginURL(id string) string           { return "/login?request=" + id }
+
+// LoginURL returns the page where someone answers the request.
+func (c client) LoginURL(id string) string { return "/login?request=" + id }
+
+// AccessTokenType makes access tokens opaque, so that each use asks this server.
 func (c client) AccessTokenType() op.AccessTokenType { return op.AccessTokenTypeBearer }
-func (c client) IDTokenLifetime() time.Duration      { return tokenLifetime }
-func (c client) DevMode() bool                       { return false }
-func (c client) IsScopeAllowed(string) bool          { return false }
+
+// IDTokenLifetime returns how long an app may accept an ID token.
+func (c client) IDTokenLifetime() time.Duration { return tokenLifetime }
+
+// DevMode keeps the library's relaxed checks off.
+func (c client) DevMode() bool { return false }
+
+// IsScopeAllowed allows no scopes beyond the standard ones.
+func (c client) IsScopeAllowed(string) bool { return false }
 
 // IDTokenUserinfoClaimsAssertion puts the claims in the ID token too, since some apps read only that.
 func (c client) IDTokenUserinfoClaimsAssertion() bool { return true }
-func (c client) ClockSkew() time.Duration             { return 0 }
 
+// ClockSkew adds nothing to a token's times.
+func (c client) ClockSkew() time.Duration { return 0 }
+
+// RestrictAdditionalIdTokenScopes keeps every scope, since there are no additional ones.
 func (c client) RestrictAdditionalIdTokenScopes() func([]string) []string { return keep }
 
+// RestrictAdditionalAccessTokenScopes keeps every scope, since there are no additional ones.
 func (c client) RestrictAdditionalAccessTokenScopes() func([]string) []string { return keep }
 
+// keep returns the scopes as they are.
 func keep(scopes []string) []string { return scopes }

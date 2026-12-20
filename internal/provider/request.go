@@ -40,40 +40,40 @@ func (r *Request) accepts(app *config.App, s store.Session) bool {
 
 // The methods below are op.AuthRequest.
 
-// GetID implements op.AuthRequest.
+// GetID returns the request's ID.
 func (r *Request) GetID() string { return r.ID }
 
-// GetClientID implements op.AuthRequest.
+// GetClientID returns the app that asks.
 func (r *Request) GetClientID() string { return r.App }
 
-// GetRedirectURI implements op.AuthRequest.
+// GetRedirectURI returns where the code goes.
 func (r *Request) GetRedirectURI() string { return r.RedirectURI }
 
-// GetState implements op.AuthRequest.
+// GetState returns the app's own value, to send back.
 func (r *Request) GetState() string { return r.State }
 
-// GetNonce implements op.AuthRequest.
+// GetNonce returns the value the ID token must repeat.
 func (r *Request) GetNonce() string { return r.Nonce }
 
-// GetScopes implements op.AuthRequest.
+// GetScopes returns what the app asked for.
 func (r *Request) GetScopes() []string { return r.Scopes }
 
-// GetACR implements op.AuthRequest.
+// GetACR returns nothing: there is only one way to sign in.
 func (r *Request) GetACR() string { return "" }
 
-// GetAMR implements op.AuthRequest.
+// GetAMR returns how the person signed in.
 func (r *Request) GetAMR() []string { return methods }
 
-// GetAudience implements op.AuthRequest.
+// GetAudience returns the one app the tokens are for.
 func (r *Request) GetAudience() []string { return []string{r.App} }
 
-// GetResponseType implements op.AuthRequest.
+// GetResponseType is always a code.
 func (r *Request) GetResponseType() oidc.ResponseType { return oidc.ResponseTypeCode }
 
-// GetResponseMode implements op.AuthRequest.
+// GetResponseMode puts the code in the address's query.
 func (r *Request) GetResponseMode() oidc.ResponseMode { return oidc.ResponseModeQuery }
 
-// GetSubject implements op.AuthRequest.
+// GetSubject returns the person's ID, once someone has continued.
 func (r *Request) GetSubject() string {
 	if r.grant == nil {
 		return ""
@@ -81,7 +81,7 @@ func (r *Request) GetSubject() string {
 	return r.grant.Person
 }
 
-// GetAuthTime implements op.AuthRequest.
+// GetAuthTime returns when the passkey was used.
 func (r *Request) GetAuthTime() time.Time {
 	if r.grant == nil {
 		return time.Time{}
@@ -89,7 +89,7 @@ func (r *Request) GetAuthTime() time.Time {
 	return time.UnixMilli(r.grant.Created)
 }
 
-// GetCodeChallenge implements op.AuthRequest.
+// GetCodeChallenge returns the PKCE challenge, or nil.
 func (r *Request) GetCodeChallenge() *oidc.CodeChallenge {
 	if r.Challenge == "" {
 		return nil
@@ -97,7 +97,7 @@ func (r *Request) GetCodeChallenge() *oidc.CodeChallenge {
 	return &oidc.CodeChallenge{Challenge: r.Challenge, Method: oidc.CodeChallengeMethodS256}
 }
 
-// Done implements op.AuthRequest.
+// Done reports whether someone has continued.
 func (r *Request) Done() bool { return r.grant != nil }
 
 // methods says how people sign in (RFC 8176): a key, unlocked by a fingerprint, face or PIN.
@@ -109,10 +109,23 @@ type refresh struct {
 	scopes []string
 }
 
-func (r *refresh) GetAMR() []string            { return methods }
-func (r *refresh) GetAudience() []string       { return []string{r.App} }
-func (r *refresh) GetAuthTime() time.Time      { return time.UnixMilli(r.Created) }
-func (r *refresh) GetClientID() string         { return r.App }
-func (r *refresh) GetScopes() []string         { return slices.Clone(r.scopes) }
-func (r *refresh) GetSubject() string          { return r.Person }
+// GetAMR returns how the person signed in.
+func (r *refresh) GetAMR() []string { return methods }
+
+// GetAudience returns the one app the tokens are for.
+func (r *refresh) GetAudience() []string { return []string{r.App} }
+
+// GetAuthTime returns when the passkey was used, not when the token was refreshed.
+func (r *refresh) GetAuthTime() time.Time { return time.UnixMilli(r.Created) }
+
+// GetClientID returns the app's ID.
+func (r *refresh) GetClientID() string { return r.App }
+
+// GetScopes returns what the app asked for this time, at most what was granted.
+func (r *refresh) GetScopes() []string { return slices.Clone(r.scopes) }
+
+// GetSubject returns the person's ID.
+func (r *refresh) GetSubject() string { return r.Person }
+
+// SetCurrentScopes narrows the scopes for one refresh.
 func (r *refresh) SetCurrentScopes(s []string) { r.scopes = s }

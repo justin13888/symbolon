@@ -44,6 +44,7 @@ email = "ben@example.com"
 `
 )
 
+// signing is one RSA key for all tests, since making one is slow.
 var signing = sync.OnceValue(func() []byte {
 	key, err := rsa.GenerateKey(rand.Reader, 3072)
 	if err != nil {
@@ -151,10 +152,12 @@ func (p *Passkey) Answer(t *testing.T, origin string, options any) []byte {
 		virtualwebauthn.NewAuthenticatorWithOptions(p.Options), p.credential, *parsed))
 }
 
+// party returns the relying party a virtual passkey signs for.
 func party(origin, id string) virtualwebauthn.RelyingParty {
 	return virtualwebauthn.RelyingParty{ID: id, Origin: strings.TrimSuffix(origin, "/")}
 }
 
+// text returns a value as JSON text.
 func text(t *testing.T, options any) string {
 	t.Helper()
 	raw, err := json.Marshal(options)

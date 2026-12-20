@@ -10,8 +10,11 @@ import (
 )
 
 const (
-	requestLifetime  = 30 * time.Minute
-	codeLifetime     = time.Minute
+	// requestLifetime is how long someone has to sign in.
+	requestLifetime = 30 * time.Minute
+	// codeLifetime is how long an app has to redeem its code.
+	codeLifetime = time.Minute
+	// ceremonyLifetime is how long someone has to answer a passkey prompt.
 	ceremonyLifetime = 5 * time.Minute
 )
 
@@ -97,6 +100,7 @@ func (s *Store) Redeem(ctx context.Context, code string) (id, data string, grant
 	return id, data, grant, err
 }
 
+// grant returns the unexpired grant that a fixed condition finds.
 func (s *Store) grant(ctx context.Context, where string, arg any) (*Grant, error) {
 	var g Grant
 	var scopes string

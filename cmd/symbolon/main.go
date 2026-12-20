@@ -31,11 +31,13 @@ type cli struct {
 	Recover recoverLine `cmd:"" help:"Print a recovery line, which works once for 30 minutes."`
 }
 
+// main runs the command named on the command line.
 func main() {
 	command := kong.Parse(&cli{}, kong.Description("Passkey-only OpenID Connect provider."), kong.UsageOnError())
 	command.FatalIfErrorf(command.Run())
 }
 
+// serve is the command that runs the server.
 type serve struct {
 	Config string `required:"" type:"existingfile" placeholder:"FILE" help:"Configuration file."`
 }
@@ -56,6 +58,7 @@ func (c *serve) Run() error {
 	return s.Run(ctx)
 }
 
+// check is the command that checks a configuration.
 type check struct {
 	Config string `required:"" type:"existingfile" placeholder:"FILE" help:"Configuration file."`
 }
@@ -66,11 +69,13 @@ func (c *check) Run() error {
 	return err
 }
 
+// keygen groups the commands that make keys.
 type keygen struct {
 	Signing signingKey `cmd:"" help:"A key for signing_keys."`
 	Hybrid  hybridKey  `cmd:"" help:"A key for recovery lines, or for a replica."`
 }
 
+// signingKey is the command that makes a key for signing ID tokens.
 type signingKey struct{}
 
 // Run prints an RSA key as PEM.
@@ -86,6 +91,7 @@ func (signingKey) Run() error {
 	return pem.Encode(os.Stdout, &pem.Block{Type: "PRIVATE KEY", Bytes: der})
 }
 
+// hybridKey is the command that makes a key for recovery or replicas.
 type hybridKey struct{}
 
 // Run prints an Ed25519 and ML-DSA-65 key pair as one line.
@@ -98,6 +104,7 @@ func (hybridKey) Run() error {
 	return nil
 }
 
+// publicKey is the command that prints what a server may know of a key.
 type publicKey struct {
 	Key []byte `required:"" type:"filecontent" placeholder:"FILE" help:"Private key file, or - for standard input."`
 }
@@ -112,6 +119,7 @@ func (c *publicKey) Run() error {
 	return nil
 }
 
+// recoverLine is the command that signs a recovery line. It needs no server.
 type recoverLine struct {
 	Key     []byte           `required:"" type:"filecontent" placeholder:"FILE" help:"Recovery key file, or - for standard input."`
 	Portal  string           `required:"" placeholder:"URL" help:"The portal's URL."`

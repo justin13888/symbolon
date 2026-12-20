@@ -3,6 +3,7 @@ linters:
   enable:
     - bodyclose
     - errorlint
+    - godoclint
     - gosec
     - misspell
     - noctx
@@ -10,9 +11,17 @@ linters:
     - sqlclosecheck
     - unconvert
     - unparam
+  settings:
+    godoclint:
+      default: basic
+      enable: [require-doc]
+      options:
+        require-doc:
+          ignore-exported: false
+          ignore-unexported: false
   exclusions:
     rules:
       - path: _test\.go
-        linters: [bodyclose, gosec, noctx]
+        linters: [bodyclose, godoclint, gosec, noctx]
 formatters:
   enable: [gofumpt]

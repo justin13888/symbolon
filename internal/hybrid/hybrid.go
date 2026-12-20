@@ -12,13 +12,16 @@ import (
 )
 
 const (
+	// privatePrefix marks a private key's text, so that it's never mistaken for the public half.
 	privatePrefix = "symbolon-private-v1."
-	publicPrefix  = "symbolon-public-v1."
+	// publicPrefix marks a public key's text.
+	publicPrefix = "symbolon-public-v1."
 
 	// SignatureSize is an Ed25519 signature followed by an ML-DSA-65 one.
 	SignatureSize = ed25519.SignatureSize + mldsa.MLDSA65SignatureSize
 )
 
+// encoding is how keys are written as text.
 var encoding = base64.RawURLEncoding.Strict()
 
 // ErrSignature is returned when either signature is missing or wrong.
@@ -44,6 +47,7 @@ func GenerateKey() (*PrivateKey, error) {
 	return newPrivateKey(seeds)
 }
 
+// newPrivateKey derives both key pairs from their seeds.
 func newPrivateKey(seeds []byte) (*PrivateKey, error) {
 	if len(seeds) != ed25519.SeedSize+mldsa.PrivateKeySize {
 		return nil, errors.New("private key has the wrong length")
@@ -80,6 +84,7 @@ func ParsePublicKey(s string) (*PublicKey, error) {
 	return &PublicKey{ed25519.PublicKey(raw[:ed25519.PublicKeySize]), quantum}, nil
 }
 
+// decode removes the prefix and returns the bytes, if there are exactly as many as expected.
 func decode(s, prefix string) ([]byte, error) {
 	body, ok := strings.CutPrefix(strings.TrimSpace(s), prefix)
 	if !ok {
@@ -101,6 +106,7 @@ func (k *PrivateKey) Public() *PublicKey {
 	return &PublicKey{k.classic.Public().(ed25519.PublicKey), k.quantum.PublicKey()}
 }
 
+// String returns the key's text, as a configuration holds it.
 func (k *PublicKey) String() string {
 	return publicPrefix + encoding.EncodeToString(append([]byte(k.classic), k.quantum.Bytes()...))
 }

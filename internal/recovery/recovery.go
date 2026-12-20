@@ -14,7 +14,9 @@ import (
 )
 
 const (
+	// version starts every line. A new format gets a new one.
 	version = "symbolon-recovery-v1"
+	// maxSize bounds what is decoded before the signature is checked.
 	maxSize = 8 << 10
 
 	// Lifetime is how long a line works after it's signed.
@@ -49,6 +51,7 @@ var (
 	ErrExpired   = errors.New("recovery line has expired")
 )
 
+// encoding survives copying and pasting.
 var encoding = base64.RawURLEncoding.Strict()
 
 // Sign returns a line for the portal at audience.

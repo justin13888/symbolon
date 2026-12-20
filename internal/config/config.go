@@ -119,6 +119,7 @@ func Load(path string) (*Config, error) {
 	return c, nil
 }
 
+// decode reads a TOML file, and refuses settings it doesn't know.
 func decode(path string, into any) error {
 	meta, err := toml.DecodeFile(path, into)
 	if err != nil {
@@ -130,8 +131,10 @@ func decode(path string, into any) error {
 	return nil
 }
 
+// accent is how brand.accent must look.
 var accent = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
+// checkServer checks everything but keys and apps, and fills in defaults.
 func (c *Config) checkServer() error {
 	var errs []error
 	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
@@ -185,6 +188,7 @@ func (c *Config) checkOrigin(text string) error {
 	return nil
 }
 
+// isLocalhost reports whether a host is this machine, where http is safe.
 func isLocalhost(host string) bool {
 	return host == "localhost" || strings.HasSuffix(host, ".localhost")
 }
@@ -192,6 +196,7 @@ func isLocalhost(host string) bool {
 // Insecure reports whether the server runs without TLS, which only localhost may.
 func (c *Config) Insecure() bool { return strings.HasPrefix(c.Issuer, "http://") }
 
+// checkKeys loads every key file the configuration names.
 func (c *Config) checkKeys() error {
 	var errs []error
 	if len(c.SigningFiles) == 0 {
@@ -237,6 +242,7 @@ func (c *Config) checkKeys() error {
 	return errors.Join(errs...)
 }
 
+// loadRSA reads a signing key, and refuses a weak one.
 func loadRSA(path string) (*rsa.PrivateKey, error) {
 	text, err := os.ReadFile(path) //nolint:gosec // the path is the deploy's own setting
 	if err != nil {
@@ -263,8 +269,10 @@ func KeyID(key *rsa.PrivateKey) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// identifier is how an app's ID must look, so that it needs no escaping anywhere.
 var identifier = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
 
+// checkApps loads each app's secret, and refuses settings that would weaken its sign-in.
 func (c *Config) checkApps() error {
 	var errs []error
 	seen := map[string]bool{}
