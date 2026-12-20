@@ -91,8 +91,12 @@ func (s *Server) ask(r *http.Request, in struct {
 },
 ) (any, error) {
 	ctx := r.Context()
-	if in.Action == "" {
+	switch in.Action {
+	case "":
 		return s.Passkeys.Ask(ctx, browser(ctx), "", signIn)
+	case addPasskey, removePasskey, block, endAnySession:
+	default:
+		return nil, problem{http.StatusBadRequest, "Unknown action."}
 	}
 	me, err := s.me(ctx)
 	if err != nil {

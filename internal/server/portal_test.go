@@ -121,6 +121,15 @@ func TestHugeKeyIsRefused(t *testing.T) {
 	}
 }
 
+func TestPromptsAreForKnownActions(t *testing.T) {
+	s := start(t)
+	ada, key := s.member(t, "ada@example.com")
+	ada.signIn(testkit.Portal, key)
+	if status := ada.post(testkit.Portal+"/passkey/ask", fields{"action": "register", "target": "x"}, nil); status != http.StatusBadRequest {
+		t.Errorf("got %d", status)
+	}
+}
+
 func TestPendingPasskeyDiesWithItsSession(t *testing.T) {
 	s := start(t)
 	ada, stolen := s.member(t, "ada@example.com")
