@@ -39,7 +39,7 @@ func TestPasskeys(t *testing.T) {
 	add := func() *testkit.Passkey {
 		t.Helper()
 		var p prompt
-		if status := b.post(testkit.Portal+"/passkeys/begin", b.prove(testkit.Portal, "add-passkey", "", key), &p); status != http.StatusOK {
+		if status := b.post(testkit.Portal+"/passkeys/begin", named(b.prove(testkit.Portal, "add-passkey", "", key), "phone"), &p); status != http.StatusOK {
 			t.Fatalf("begin: %d", status)
 		}
 		added := testkit.NewPasskey()
@@ -75,13 +75,43 @@ func TestPasskeys(t *testing.T) {
 	}
 }
 
+func named(in fields, name string) fields {
+	in["name"] = name
+	return in
+}
+
+// The device keeps a passkey it created even if the server then refuses it, so refusals must come first.
+func TestRefusedBeforeTheDeviceCreatesAPasskey(t *testing.T) {
+	s := start(t)
+	ada, key := s.member(t, "ada@example.com")
+	ada.signIn(testkit.Portal, key)
+	for name, want := range map[string]int{
+		strings.Repeat("ж", 60): http.StatusOK, strings.Repeat("ж", 61): http.StatusBadRequest, "  ": http.StatusBadRequest,
+	} {
+		if status := ada.post(testkit.Portal+"/passkeys/begin", named(ada.prove(testkit.Portal, "add-passkey", "", key), name), nil); status != want {
+			t.Errorf("begin with %q: got %d, want %d", name, status, want)
+		}
+		line := s.line(t, recovery.AddPasskey, "ben@example.com")
+		if status := ada.post(testkit.Portal+"/recover", fields{"line": line, "name": name}, nil); status != want {
+			t.Errorf("recover with %q: got %d, want %d", name, status, want)
+		}
+	}
+	if err := s.store.Block(t.Context(), "2"); err != nil {
+		t.Fatal(err)
+	}
+	line := s.line(t, recovery.AddPasskey, "ben@example.com")
+	if status := ada.post(testkit.Portal+"/recover", fields{"line": line, "name": "phone"}, nil); status != http.StatusForbidden {
+		t.Errorf("blocked: got %d", status)
+	}
+}
+
 func TestPendingPasskeyDiesWithItsSession(t *testing.T) {
 	s := start(t)
 	ada, stolen := s.member(t, "ada@example.com")
 	ben, benKey := s.member(t, "ben@example.com")
 	_, session := ben.signIn(testkit.Portal, stolen)
 	var p prompt
-	if status := ben.post(testkit.Portal+"/passkeys/begin", ben.prove(testkit.Portal, "add-passkey", "", stolen), &p); status != http.StatusOK {
+	if status := ben.post(testkit.Portal+"/passkeys/begin", named(ben.prove(testkit.Portal, "add-passkey", "", stolen), "backdoor"), &p); status != http.StatusOK {
 		t.Fatalf("begin: %d", status)
 	}
 	ada.signIn(testkit.Portal, stolen)

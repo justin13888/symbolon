@@ -145,7 +145,7 @@ const actions = {
   async addPasskey() {
     const name = await ask({ title: "Add a passkey", text: "Confirm with a passkey you have, then create the new one.", button: "Continue", name: "" });
     if (name === null) return;
-    const prompt = await post("/passkeys/begin", await confirmWith("add-passkey"));
+    const prompt = await post("/passkeys/begin", { ...(await confirmWith("add-passkey")), name });
     await post("/passkeys/add", { ...(await createPasskey(prompt)), name });
     location.reload();
   },
@@ -179,11 +179,9 @@ const actions = {
 
   async useLine() {
     const line = $("textarea").value;
-    const { name, prompt } = await post("/recover", { line });
-    if (prompt) {
-      const passkey = $("input").value.trim() || "Recovery passkey";
-      await post("/recover/add", { line, ...(await createPasskey(prompt)), name: passkey });
-    }
+    const passkey = $("input").value.trim() || "Recovery passkey";
+    const { name, prompt } = await post("/recover", { line, name: passkey });
+    if (prompt) await post("/recover/add", { line, ...(await createPasskey(prompt)), name: passkey });
     await join();
     say(prompt ? `Passkey added for ${name}.` : `${name} is unblocked.`);
     if (prompt) location.replace("/");

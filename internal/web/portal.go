@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/recovery"
@@ -103,8 +104,11 @@ func (s *Server) ask(r *http.Request, in struct {
 	return s.Passkeys.Ask(ctx, browser(ctx), me.ID, in.Action+" "+in.Target)
 }
 
-func (s *Server) beginPasskey(ctx context.Context, me *account, in answered) (any, error) {
-	if err := s.confirm(ctx, me, addPasskey, "", in); err != nil {
+func (s *Server) beginPasskey(ctx context.Context, me *account, in newPasskey) (any, error) {
+	if _, err := cleanName(in.Name); err != nil {
+		return nil, err
+	}
+	if err := s.confirm(ctx, me, addPasskey, "", in.answered); err != nil {
 		return nil, err
 	}
 	return s.Passkeys.Register(ctx, browser(ctx), me.ID, store.Permit{Session: me.Session})
@@ -135,7 +139,7 @@ func (s *Server) storePasskey(ctx context.Context, by store.Permit, in newPasske
 
 func cleanName(name string) (string, error) {
 	name = strings.Join(strings.Fields(name), " ")
-	if name == "" || len(name) > 60 {
+	if name == "" || utf8.RuneCountInString(name) > 60 {
 		return "", problem{http.StatusBadRequest, "Give the passkey a name of up to 60 characters."}
 	}
 	return name, nil
@@ -257,7 +261,11 @@ type recoveryText struct {
 	Line string `json:"line"`
 }
 
-func (s *Server) recover(r *http.Request, in recoveryText) (any, error) {
+func (s *Server) recover(r *http.Request, in struct {
+	recoveryText
+	Name string `json:"name"`
+},
+) (any, error) {
 	ctx := r.Context()
 	line, person, err := s.line(ctx, in.Line)
 	if err != nil {
@@ -271,6 +279,9 @@ func (s *Server) recover(r *http.Request, in recoveryText) (any, error) {
 		s.Events.Record(ctx, telemetry.PersonUnblocked, "person", person.ID)
 		s.Sender.Changed()
 		return map[string]any{"name": person.Name}, nil
+	}
+	if _, err := cleanName(in.Name); err != nil {
+		return nil, err
 	}
 	prompt, err := s.Passkeys.Register(ctx, browser(ctx), person.ID, store.Permit{Line: line.ID})
 	return map[string]any{"name": person.Name, "prompt": prompt}, err

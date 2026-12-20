@@ -86,6 +86,16 @@ func (s *Service) Register(ctx context.Context, browser, person string, by store
 	if err != nil {
 		return nil, err
 	}
+	// The device keeps what it creates, so find out now what would be refused then.
+	blocked, err := s.store.Blocked(ctx)
+	switch {
+	case err != nil:
+		return nil, err
+	case slices.Contains(blocked, person):
+		return nil, store.ErrBlocked
+	case len(u.credentials) >= store.MaxPasskeys:
+		return nil, store.ErrTooMany
+	}
 	options, session, err := s.webauthn.BeginRegistration(u,
 		webauthn.WithExclusions(webauthn.Credentials(u.credentials).CredentialDescriptors()))
 	if err != nil {

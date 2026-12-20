@@ -151,7 +151,7 @@ func (b *browser) recover(line string) (int, *testkit.Passkey) {
 	b.t.Helper()
 	b.visit(testkit.Portal + "/recover")
 	var out struct{ Prompt prompt }
-	if status := b.post(testkit.Portal+"/recover", fields{"line": line}, &out); status != http.StatusOK {
+	if status := b.post(testkit.Portal+"/recover", fields{"line": line, "name": "phone"}, &out); status != http.StatusOK {
 		return status, nil
 	}
 	key := testkit.NewPasskey()
