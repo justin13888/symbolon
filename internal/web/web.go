@@ -59,6 +59,9 @@ func (s *Server) Handler() (http.Handler, error) {
 	s.brand = brandCSS(s.Config.Brand.Accent)
 
 	hosts := map[string]http.Handler{host(s.Config.Issuer): s.signInPages()}
+	if s.Config.Portal != nil {
+		hosts[host(s.Config.Portal.URL)] = s.portalPages()
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		pages, ok := hosts[r.Host]
 		if !ok {

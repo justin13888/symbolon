@@ -1,0 +1,11 @@
+{{define "portal-login.html"}}{{template "head" .}}
+<main class="card sign-in">
+  {{template "token"}}
+  <h1>Your account</h1>
+  <p class="lead">Passkeys, sessions and profile</p>
+  <button class="primary" data-passkey autofocus>Use your passkey</button>
+  <a class="quiet" href="/recover">Use a recovery line</a>
+  {{template "status"}}
+</main>
+<footer>{{.Brand}}</footer>
+{{template "foot"}}{{end}}
