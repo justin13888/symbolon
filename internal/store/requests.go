@@ -137,8 +137,9 @@ func (s *Store) ByToken(ctx context.Context, id string) (*Grant, error) {
 type Ceremony struct {
 	// Purpose is what the answer allows, so a prompt for one action can't confirm another.
 	Purpose string
-	Person  string
-	Data    string
+	// Person is who is signed in or registering, or empty.
+	Person string
+	Data   string
 }
 
 // CreateCeremony stores a prompt for one browser.

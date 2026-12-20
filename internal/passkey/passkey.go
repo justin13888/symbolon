@@ -17,7 +17,7 @@ import (
 // ErrRefused is returned for any answer that isn't a valid use of a known passkey.
 var ErrRefused = errors.New("passkey refused")
 
-const registering = "register"
+const registering = "register "
 
 // Service runs ceremonies for one RP ID.
 type Service struct {
@@ -51,13 +51,13 @@ type Prompt struct {
 	Options any    `json:"options"`
 }
 
-// Ask prompts for any passkey, to allow purpose.
-func (s *Service) Ask(ctx context.Context, browser, purpose string) (*Prompt, error) {
+// Ask prompts for any passkey, to allow purpose. person is who is signed in, or empty.
+func (s *Service) Ask(ctx context.Context, browser, person, purpose string) (*Prompt, error) {
 	options, session, err := s.webauthn.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {
 		return nil, err
 	}
-	return s.prompt(ctx, browser, store.Ceremony{Purpose: purpose}, options.Response, session)
+	return s.prompt(ctx, browser, store.Ceremony{Purpose: purpose, Person: person}, options.Response, session)
 }
 
 // Check verifies the answer to a prompt for purpose, and returns who gave it and with which passkey.
@@ -79,8 +79,8 @@ func (s *Service) Check(ctx context.Context, browser, purpose, id string, answer
 	return found.(*user).Person, credential.ID, nil
 }
 
-// Register prompts for a new passkey for person. line is the recovery line that allows it, if any.
-func (s *Service) Register(ctx context.Context, browser, person, line string) (*Prompt, error) {
+// Register prompts for a new passkey for person, allowed by a portal session or a recovery line.
+func (s *Service) Register(ctx context.Context, browser, person string, by store.Permit) (*Prompt, error) {
 	u, err := s.user(ctx, person)
 	if err != nil {
 		return nil, err
@@ -90,12 +90,12 @@ func (s *Service) Register(ctx context.Context, browser, person, line string) (*
 	if err != nil {
 		return nil, err
 	}
-	return s.prompt(ctx, browser, store.Ceremony{Purpose: registering + line, Person: person}, options.Response, session)
+	return s.prompt(ctx, browser, store.Ceremony{Purpose: registering + by.String(), Person: person}, options.Response, session)
 }
 
-// Add verifies the answer to Register and stores the passkey under name. line must be the one Register got.
-func (s *Service) Add(ctx context.Context, browser, line, id, name string, answer []byte) (person string, err error) {
-	ceremony, session, err := s.take(ctx, browser, registering+line, id)
+// Add verifies the answer to Register and stores the passkey under name. It needs the same permit, still valid.
+func (s *Service) Add(ctx context.Context, browser string, by store.Permit, id, name string, answer []byte) (person string, err error) {
+	ceremony, session, err := s.take(ctx, browser, registering+by.String(), id)
 	if err != nil {
 		return "", err
 	}
@@ -124,7 +124,7 @@ func (s *Service) Add(ctx context.Context, browser, line, id, name string, answe
 	}
 	return u.ID, s.store.AddPasskey(ctx, store.Passkey{
 		ID: credential.ID, Person: u.ID, Name: name, Credential: string(raw),
-	}, line)
+	}, by)
 }
 
 func (s *Service) prompt(ctx context.Context, browser string, c store.Ceremony, options any, session *webauthn.SessionData) (*Prompt, error) {

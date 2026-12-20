@@ -29,13 +29,20 @@ func (s *Store) Passkeys(ctx context.Context, person string) ([]Passkey, error) 
 	return query(ctx, s.db, scanPasskey, selectPasskeys+"WHERE person = ? ORDER BY created, id", person)
 }
 
-// AddPasskey stores a new passkey. With a line ID, it also uses up that recovery line, or returns ErrUsed.
-func (s *Store) AddPasskey(ctx context.Context, p Passkey, line string) error {
+// Permit is what allows a new passkey: a portal session, or a recovery line.
+type Permit struct{ Session, Line string }
+
+func (p Permit) String() string { return "session=" + p.Session + " line=" + p.Line }
+
+// AddPasskey stores a new passkey if its permit still holds, and uses up a recovery line.
+func (s *Store) AddPasskey(ctx context.Context, p Passkey, by Permit) error {
 	return s.change(ctx, func(tx *sql.Tx) error {
-		if line != "" {
-			if err := useLine(ctx, tx, line); err != nil {
+		if by.Line != "" {
+			if err := useLine(ctx, tx, by.Line); err != nil {
 				return err
 			}
+		} else if err := tx.QueryRowContext(ctx, "SELECT id FROM sessions WHERE id = ? AND person = ?", by.Session, p.Person).Scan(new(string)); err != nil {
+			return notFound(err)
 		}
 		err := one(tx.ExecContext(ctx, `INSERT INTO passkeys (id, person, name, credential, created)
 			SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE person = ?)`,

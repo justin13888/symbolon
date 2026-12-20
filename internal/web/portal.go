@@ -61,7 +61,7 @@ func signedIn[In any](s *Server, do func(context.Context, *account, In) (any, er
 			return nil, err
 		}
 		if me == nil {
-			return nil, problem{http.StatusUnauthorized, "You're signed out. Reload the page."}
+			return nil, errSignedOut
 		}
 		return do(r.Context(), me, in)
 	})
@@ -79,29 +79,35 @@ func (s *Server) confirm(ctx context.Context, me *account, action, target string
 	return nil
 }
 
-var errAdminsOnly = problem{http.StatusForbidden, "Only admins can do that."}
+var (
+	errAdminsOnly = problem{http.StatusForbidden, "Only admins can do that."}
+	errSignedOut  = problem{http.StatusUnauthorized, "You're signed out. Reload the page."}
+)
 
 func (s *Server) ask(r *http.Request, in struct {
 	Action string `json:"action"`
 	Target string `json:"target"`
 },
 ) (any, error) {
-	purpose := signIn
-	switch in.Action {
-	case "":
-	case addPasskey, removePasskey, block, endAnySession:
-		purpose = in.Action + " " + in.Target
-	default:
-		return nil, problem{http.StatusBadRequest, "Unknown action."}
+	ctx := r.Context()
+	if in.Action == "" {
+		return s.Passkeys.Ask(ctx, browser(ctx), "", signIn)
 	}
-	return s.Passkeys.Ask(r.Context(), browser(r.Context()), purpose)
+	me, err := s.me(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if me == nil {
+		return nil, errSignedOut
+	}
+	return s.Passkeys.Ask(ctx, browser(ctx), me.ID, in.Action+" "+in.Target)
 }
 
 func (s *Server) beginPasskey(ctx context.Context, me *account, in answered) (any, error) {
 	if err := s.confirm(ctx, me, addPasskey, "", in); err != nil {
 		return nil, err
 	}
-	return s.Passkeys.Register(ctx, browser(ctx), me.ID, "")
+	return s.Passkeys.Register(ctx, browser(ctx), me.ID, store.Permit{Session: me.Session})
 }
 
 type newPasskey struct {
@@ -109,20 +115,20 @@ type newPasskey struct {
 	Name string `json:"name"`
 }
 
-func (s *Server) finishPasskey(ctx context.Context, _ *account, in newPasskey) (any, error) {
-	return s.storePasskey(ctx, "", in)
+func (s *Server) finishPasskey(ctx context.Context, me *account, in newPasskey) (any, error) {
+	return s.storePasskey(ctx, store.Permit{Session: me.Session}, in)
 }
 
-func (s *Server) storePasskey(ctx context.Context, line string, in newPasskey) (any, error) {
+func (s *Server) storePasskey(ctx context.Context, by store.Permit, in newPasskey) (any, error) {
 	name, err := cleanName(in.Name)
 	if err != nil {
 		return nil, err
 	}
-	person, err := s.Passkeys.Add(ctx, browser(ctx), line, in.ID, name, in.Answer)
+	person, err := s.Passkeys.Add(ctx, browser(ctx), by, in.ID, name, in.Answer)
 	if err != nil {
 		return nil, err
 	}
-	s.Events.Record(ctx, telemetry.PasskeyAdded, "person", person, "recovery", line != "")
+	s.Events.Record(ctx, telemetry.PasskeyAdded, "person", person, "recovery", by.Line != "")
 	s.Sender.Changed()
 	return struct{}{}, nil
 }
@@ -266,7 +272,7 @@ func (s *Server) recover(r *http.Request, in recoveryText) (any, error) {
 		s.Sender.Changed()
 		return map[string]any{"name": person.Name}, nil
 	}
-	prompt, err := s.Passkeys.Register(ctx, browser(ctx), person.ID, line.ID)
+	prompt, err := s.Passkeys.Register(ctx, browser(ctx), person.ID, store.Permit{Line: line.ID})
 	return map[string]any{"name": person.Name, "prompt": prompt}, err
 }
 
@@ -283,7 +289,7 @@ func (s *Server) recoverPasskey(r *http.Request, in struct {
 	if line.Purpose != recovery.AddPasskey {
 		return nil, problem{http.StatusBadRequest, "That line is for something else."}
 	}
-	out, err := s.storePasskey(ctx, line.ID, in.newPasskey)
+	out, err := s.storePasskey(ctx, store.Permit{Line: line.ID}, in.newPasskey)
 	if err == nil {
 		s.Events.Record(ctx, telemetry.RecoveryUsed, "person", person.ID, "purpose", line.Purpose)
 	}

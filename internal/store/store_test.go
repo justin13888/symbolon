@@ -46,7 +46,7 @@ func check(t *testing.T, got, want error) {
 func addPasskeys(t *testing.T, s *Store, person string, ids ...string) {
 	t.Helper()
 	for _, id := range ids {
-		check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte(id), Person: person, Credential: "{}"}, ""), nil)
+		check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte(id), Person: person, Credential: "{}"}, Permit{Line: "line for " + id}), nil)
 	}
 }
 
@@ -73,11 +73,25 @@ func TestLastTwoPasskeysStay(t *testing.T) {
 
 func TestRecoveryLineWorksOnce(t *testing.T) {
 	s := open(t)
-	check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte("a"), Person: "1"}, "line"), nil)
-	check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte("b"), Person: "1"}, "line"), ErrUsed)
+	check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte("a"), Person: "1"}, Permit{Line: "line"}), nil)
+	check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte("b"), Person: "1"}, Permit{Line: "line"}), ErrUsed)
 	if got := must[[]Passkey](t)(s.Passkeys(t.Context(), "1")); len(got) != 1 {
 		t.Errorf("got %d passkeys, want 1", len(got))
 	}
+}
+
+func TestNewPasskeyNeedsItsSession(t *testing.T) {
+	s, ctx := open(t), t.Context()
+	addPasskeys(t, s, "1", "a", "b", "stolen")
+	addPasskeys(t, s, "2", "c")
+	session := must[string](t)(s.CreateSession(ctx, browser, "1", []byte("stolen"), "", true, hour))
+	add := func(id, person string) error {
+		return s.AddPasskey(ctx, Passkey{ID: []byte(id), Person: person}, Permit{Session: session})
+	}
+	check(t, add("d", "2"), ErrNotFound)
+	check(t, add("e", "1"), nil)
+	check(t, s.RemovePasskey(ctx, "1", []byte("stolen")), nil)
+	check(t, add("f", "1"), ErrNotFound)
 }
 
 func TestWhatEndsAccess(t *testing.T) {
@@ -117,7 +131,7 @@ func TestBlockedPersonCantReturn(t *testing.T) {
 	check(t, s.Block(ctx, "1"), nil)
 	_, err := s.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour)
 	check(t, err, ErrBlocked)
-	check(t, s.AddPasskey(ctx, Passkey{ID: []byte("b"), Person: "1"}, "line"), ErrBlocked)
+	check(t, s.AddPasskey(ctx, Passkey{ID: []byte("b"), Person: "1"}, Permit{Line: "line"}), ErrBlocked)
 	check(t, s.Unblock(ctx, "1", "line"), nil)
 	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
 	check(t, s.Unblock(ctx, "1", "line"), ErrUsed)

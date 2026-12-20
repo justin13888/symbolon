@@ -75,6 +75,27 @@ func TestPasskeys(t *testing.T) {
 	}
 }
 
+func TestPendingPasskeyDiesWithItsSession(t *testing.T) {
+	s := start(t)
+	ada, stolen := s.member(t, "ada@example.com")
+	ben, benKey := s.member(t, "ben@example.com")
+	_, session := ben.signIn(testkit.Portal, stolen)
+	var p prompt
+	if status := ben.post(testkit.Portal+"/passkeys/begin", ben.prove(testkit.Portal, "add-passkey", "", stolen), &p); status != http.StatusOK {
+		t.Fatalf("begin: %d", status)
+	}
+	ada.signIn(testkit.Portal, stolen)
+	if status := ada.post(testkit.Portal+"/sessions/end", fields{"session": session}, nil); status != http.StatusOK {
+		t.Fatalf("end: %d", status)
+	}
+	ben.signIn(testkit.Portal, benKey)
+	key := testkit.NewPasskey()
+	in := fields{"id": p.ID, "name": "backdoor", "answer": json.RawMessage(key.Register(t, testkit.Portal, p.Options))}
+	if status := ben.post(testkit.Portal+"/passkeys/add", in, nil); status != http.StatusForbidden {
+		t.Errorf("got %d", status)
+	}
+}
+
 func TestBlock(t *testing.T) {
 	s := start(t)
 	ada, adaKey := s.member(t, "ada@example.com")

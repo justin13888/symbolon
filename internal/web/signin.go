@@ -20,7 +20,7 @@ func (s *Server) signInPages() http.Handler {
 	mux.HandleFunc("GET /{$}", s.accountsPage)
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /passkey/ask", call(s, func(r *http.Request, _ struct{}) (any, error) {
-		return s.Passkeys.Ask(r.Context(), browser(r.Context()), signIn)
+		return s.Passkeys.Ask(r.Context(), browser(r.Context()), "", signIn)
 	}))
 	mux.HandleFunc("POST /passkey/sign-in", call(s, s.startSession))
 	mux.HandleFunc("POST /continue", call(s, s.continueTo))

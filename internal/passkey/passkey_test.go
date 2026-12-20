@@ -28,11 +28,11 @@ func setup(t *testing.T) *Service {
 func register(t *testing.T, s *Service, person string) *testkit.Passkey {
 	t.Helper()
 	p := testkit.NewPasskey()
-	prompt, err := s.Register(t.Context(), browser, person, "")
+	prompt, err := s.Register(t.Context(), browser, person, store.Permit{Line: person})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.Add(t.Context(), browser, "", prompt.ID, "key", p.Register(t, testkit.Portal, prompt.Options))
+	got, err := s.Add(t.Context(), browser, store.Permit{Line: person}, prompt.ID, "key", p.Register(t, testkit.Portal, prompt.Options))
 	if err != nil || got != person {
 		t.Fatalf("registered for %q: %v", got, err)
 	}
@@ -68,7 +68,7 @@ func TestCheck(t *testing.T) {
 			if tt.change != nil {
 				tt.change(p)
 			}
-			prompt, err := s.Ask(t.Context(), browser, "a")
+			prompt, err := s.Ask(t.Context(), browser, "", "a")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -89,15 +89,15 @@ func TestCheck(t *testing.T) {
 	}
 }
 
-func TestAddNeedsItsLine(t *testing.T) {
+func TestAddNeedsItsPermit(t *testing.T) {
 	s := setup(t)
 	p := testkit.NewPasskey()
-	prompt, err := s.Register(t.Context(), browser, "1", "line")
+	prompt, err := s.Register(t.Context(), browser, "1", store.Permit{Line: "line"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	answer := p.Register(t, testkit.Portal, prompt.Options)
-	if _, err := s.Add(t.Context(), browser, "", prompt.ID, "key", answer); !errors.Is(err, ErrRefused) {
+	if _, err := s.Add(t.Context(), browser, store.Permit{Line: "other"}, prompt.ID, "key", answer); !errors.Is(err, ErrRefused) {
 		t.Errorf("got %v, want %v", err, ErrRefused)
 	}
 }

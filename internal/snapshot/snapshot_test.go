@@ -49,7 +49,7 @@ func TestSend(t *testing.T) {
 	portal.Portal.Target.URL = server.URL
 	sender := NewSender(portal.Portal.Target, home, &telemetry.Recorder{})
 
-	if err := home.AddPasskey(t.Context(), store.Passkey{ID: []byte("a"), Person: "1", Credential: "{}"}, ""); err != nil {
+	if err := home.AddPasskey(t.Context(), store.Passkey{ID: []byte("a"), Person: "1", Credential: "{}"}, store.Permit{Line: "line"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := sender.Send(t.Context()); err != nil {
