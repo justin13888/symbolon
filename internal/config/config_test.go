@@ -89,6 +89,7 @@ redirect_uris = ["https://notes.example.com/callback"]
 		{"its own key for the replica", replica.Public().String(), sync.Public().String(), "this server's own"},
 		{"a key instead of its file", "DIR/sync.key", sync.Encode(), "must be a file"},
 		{"a replica without its key", portalTable, "[replica]\nportal_key = \"" + sync.Public().String() + "\"\n", "replica.key"},
+		{"a replica that gives up at once", portalTable, "[replica]\nmax_staleness = \"1m\"\n", "max_staleness must be at least 5m"},
 		{"a replica with its own key", portalTable, "[replica]\nkey = \"DIR/sync.key\"\nportal_key = \"" + sync.Public().String() + "\"\n", "this server's own"},
 	}
 	for _, tt := range tests {

@@ -87,6 +87,9 @@ type Opened = OfSession
 
 // startSession checks a sign-in answer and starts a session with it.
 func (s *Server) startSession(ctx context.Context, in Answered, agent string, portal bool) (*Opened, error) {
+	if err := s.Provider.Fresh(ctx); err != nil {
+		return nil, err
+	}
 	person, key, err := s.Passkeys.Check(ctx, browser(ctx), signIn, in.ID, in.Answer)
 	if err != nil {
 		return nil, err
@@ -138,6 +141,8 @@ func (s *Server) explain(ctx context.Context, err error) problem {
 		return problem{http.StatusForbidden, "This account has no access to that app. Ask an admin."}
 	case errors.Is(err, provider.ErrTooOld):
 		return problem{http.StatusConflict, "This app wants a fresh sign-in. Reload the page."}
+	case errors.Is(err, provider.ErrStale):
+		return problem{http.StatusServiceUnavailable, "This server can't reach the main one, so nobody can sign in here. Ask an admin."}
 	case errors.Is(err, store.ErrTooFew):
 		return problem{http.StatusConflict, "You need at least two passkeys. Add another first."}
 	case errors.Is(err, store.ErrTooMany):

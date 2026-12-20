@@ -81,6 +81,8 @@ type Replica struct {
 	Listen        string `toml:"listen"`
 	KeyFile       string `toml:"key"`
 	PortalKeyText string `toml:"portal_key"`
+	// MaxStaleness is how old the copy may be for anyone to sign in by it. Zero means any age.
+	MaxStaleness Duration `toml:"max_staleness"`
 
 	Key       *hybrid.PrivateKey `toml:"-"`
 	PortalKey *hybrid.PublicKey  `toml:"-"`
@@ -122,6 +124,9 @@ func (d *Duration) UnmarshalText(text []byte) error {
 
 // longSession is the longest session that needs no explicit word.
 const longSession = Duration(24 * time.Hour)
+
+// minStaleness leaves room for a few lost copies.
+const minStaleness = Duration(5 * time.Minute)
 
 // tooLong refuses a long session nobody allowed.
 func tooLong(session Duration, allowed bool) error {
@@ -221,6 +226,9 @@ func (c *Config) checkServer() error {
 	}
 	if (c.Portal == nil) == (c.Replica == nil) {
 		fail("set exactly one of [portal] and [replica]")
+	}
+	if c.Replica != nil && c.Replica.MaxStaleness != 0 && c.Replica.MaxStaleness < minStaleness {
+		fail("replica.max_staleness must be at least %s: a copy comes once a minute, and the clocks may differ", time.Duration(minStaleness))
 	}
 	if c.Portal != nil {
 		if err := c.checkOrigin(c.Portal.URL); err != nil {

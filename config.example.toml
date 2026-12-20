@@ -45,6 +45,9 @@ replica_key = "symbolon-public-v1.…"
 # Its own key from `symbolon keygen hybrid`, whose public half is the portal's `replica_key`.
 # key = "/etc/symbolon/replica.key"
 # portal_key = "symbolon-public-v1.…"
+# Optional. Once the last copy is older than this, nobody can sign in and no app can renew: someone blocked since would
+# still get in. Without it, the replica works from its last copy for as long as the portal is gone.
+# max_staleness = "72h"
 
 [[app]]
 id = "notes"

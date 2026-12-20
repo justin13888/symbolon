@@ -34,13 +34,14 @@ const (
 	LineRefused     Event = "line_refused"
 	SnapshotRefused Event = "snapshot_refused"
 	SnapshotFailed  Event = "snapshot_failed"
+	StaleReplica    Event = "stale_replica"
 	InternalError   Event = "internal_error"
 )
 
 // events are listed at zero from the start, so an alert sees the first one as an increase.
 var events = []Event{
 	SignedIn, SignInFailed, AppOpened, AppRefused, CodeReplayed, RefreshReused, PasskeyAdded, PasskeyRemoved, SessionEnded,
-	PersonBlocked, PersonUnblocked, AccountSaved, AccountRemoved, MachineRefused, LineUsed, LineRefused, SnapshotRefused, SnapshotFailed, InternalError,
+	PersonBlocked, PersonUnblocked, AccountSaved, AccountRemoved, MachineRefused, LineUsed, LineRefused, SnapshotRefused, SnapshotFailed, StaleReplica, InternalError,
 }
 
 // Recorder counts events. The zero value is ready to use.

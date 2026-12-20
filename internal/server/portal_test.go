@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/line"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
@@ -338,6 +339,51 @@ func TestReplica(t *testing.T) {
 	}
 	if status, _, _ := ben.get(testkit.Portal + "/api/portal"); status != http.StatusMisdirectedRequest {
 		t.Errorf("the replica serves the portal: %d", status)
+	}
+}
+
+// TestStaleReplica cuts a replica off from its portal.
+func TestStaleReplica(t *testing.T) {
+	portal, c, keys := testkit.Configs(t)
+	c.Replica.MaxStaleness = config.Duration(time.Hour)
+	home, away := &site{run(t, portal), portal, keys}, run(t, c)
+	home.seed(t)
+	_, key := home.member(t, "ada@example.com")
+	state, err := home.store.State(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := away.store.Apply(t.Context(), state, time.Now().Add(-59*time.Minute).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	b := newBrowser(t, away)
+	status, session := b.signIn(testkit.Replica, key)
+	if status != http.StatusOK {
+		t.Fatalf("with a copy that's fresh enough: %d", status)
+	}
+	_, next, _ := b.get(strings.Replace(authorize(), testkit.Issuer, testkit.Replica, 1))
+	request := next.Query().Get("request")
+	c.Replica.MaxStaleness = config.Duration(58 * time.Minute) // rather than wait
+	if status := b.post(testkit.Replica+"/api/requests/"+request+"/continue", fields{"session": session}, nil); status != http.StatusServiceUnavailable {
+		t.Errorf("opening an app: %d", status)
+	}
+	if status, _ := b.signIn(testkit.Replica, key); status != http.StatusServiceUnavailable {
+		t.Errorf("signing in: %d", status)
+	}
+	for _, grant := range []string{"refresh_token", "client_credentials"} {
+		form := url.Values{"grant_type": {grant}, "refresh_token": {"x"}, "audience": {"notes"}, "client_id": {"backup"}, "client_secret": {testkit.Secret}}
+		response, err := b.client.PostForm(testkit.Replica+"/oauth/token", form)
+		if err != nil || response.StatusCode != http.StatusServiceUnavailable {
+			t.Errorf("%s: %v %v", grant, response.StatusCode, err)
+		}
+	}
+	w := httptest.NewRecorder()
+	if err := away.events.Write(w, nil); err != nil || !strings.Contains(w.Body.String(), `{event="stale_replica"} 4`) || !strings.Contains(w.Body.String(), `{event="internal_error"} 0`) {
+		t.Errorf("got %v", w.Body)
+	}
+	c.Replica.MaxStaleness = 0
+	if status, _ := b.signIn(testkit.Replica, key); status != http.StatusOK {
+		t.Errorf("without a limit: %d", status)
 	}
 }
 
