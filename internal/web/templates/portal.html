@@ -63,7 +63,7 @@
             <strong>{{.Name}}{{if .Blocked}} <em class="tag danger">Blocked</em>{{end}}</strong>
             <small>{{.Email}} · {{.Passkeys}} {{if eq .Passkeys 1}}passkey{{else}}passkeys{{end}}</small>
           </span>
-          {{if not .Blocked}}<button class="quiet danger" data-block="{{.ID}}" data-name="{{.Name}}">Block</button>{{end}}
+          {{if not (or .Blocked (eq .ID $.Data.Me.ID))}}<button class="quiet danger" data-block="{{.ID}}" data-name="{{.Name}}">Block</button>{{end}}
         </div>
         {{if .Sessions}}
         <details>
