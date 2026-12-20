@@ -220,6 +220,17 @@ func TestAgeIsCheckedWhenAnswered(t *testing.T) {
 	ada.open(request, fresh)
 }
 
+func TestFinishedRequest(t *testing.T) {
+	s := start(t)
+	ada, key := s.member(t, "ada@example.com")
+	_, session := ada.signIn(testkit.Issuer, key)
+	request := ada.begin()
+	ada.open(request, session)
+	if status, next, _ := ada.get(testkit.Issuer + "/login?request=" + request); status != http.StatusConflict || next != nil {
+		t.Errorf("going back: %d %v", status, next)
+	}
+}
+
 func TestOversizedRequestIsRefused(t *testing.T) {
 	b := newBrowser(t, start(t).Server)
 	_, next, _ := b.get(authorize("state", strings.Repeat("<", 8<<10)))

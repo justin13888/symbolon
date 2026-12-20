@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/justin13888/symbolon/internal/config"
+	"github.com/justin13888/symbolon/internal/provider"
 	"github.com/justin13888/symbolon/internal/store"
 )
 
@@ -52,15 +53,23 @@ func (s *Server) accountsPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "accounts.html", "Signed in", s.accounts(sessions))
 }
 
-func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	request, app, err := s.Provider.Request(ctx, r.FormValue("request"))
+// request returns an app's request that still waits for someone to continue.
+func (s *Server) request(ctx context.Context, id string) (*provider.Request, *config.App, error) {
+	request, app, err := s.Provider.Request(ctx, id)
 	if err != nil {
-		s.renderError(w, r, problem{http.StatusBadRequest, "This sign-in has expired, or began in another browser. Open the app and try again."})
-		return
+		return nil, nil, problem{http.StatusBadRequest, "This sign-in has expired, or began in another browser. Open the app and try again."}
 	}
 	if request.Done() {
-		http.Redirect(w, r, "/authorize/callback?id="+request.ID, http.StatusFound) //nolint:gosec // an ID this server made
+		return nil, nil, problem{http.StatusConflict, "This sign-in is already finished. Open the app."}
+	}
+	return request, app, nil
+}
+
+func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	request, app, err := s.request(ctx, r.FormValue("request"))
+	if err != nil {
+		s.renderError(w, r, err)
 		return
 	}
 	sessions, err := s.Store.BrowserSessions(ctx, browser(ctx), false)
@@ -92,9 +101,9 @@ func (s *Server) continueTo(r *http.Request, in struct {
 },
 ) (any, error) {
 	ctx := r.Context()
-	request, app, err := s.Provider.Request(ctx, in.Request)
+	request, app, err := s.request(ctx, in.Request)
 	if err != nil {
-		return nil, problem{http.StatusBadRequest, "This sign-in has expired. Open the app and try again."}
+		return nil, err
 	}
 	session, err := s.ownSession(ctx, in.Session, false)
 	if err != nil {
