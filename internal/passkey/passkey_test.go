@@ -2,7 +2,10 @@ package passkey
 
 import (
 	"errors"
+	"slices"
 	"testing"
+
+	"github.com/go-webauthn/webauthn/protocol"
 
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
@@ -86,6 +89,13 @@ func TestCheck(t *testing.T) {
 				t.Errorf("got %v, want %v", err, ErrRefused)
 			}
 		})
+	}
+}
+
+func TestOnlyKnownTransportsAreKept(t *testing.T) {
+	got := knownTransports([]protocol.AuthenticatorTransport{"usb", "made-up", "internal", "usb"})
+	if want := []protocol.AuthenticatorTransport{"internal", "usb"}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 

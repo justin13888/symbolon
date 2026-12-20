@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -115,7 +116,7 @@ func (s *Service) Add(ctx context.Context, browser string, by store.Permit, id, 
 	raw, err := json.Marshal(webauthn.Credential{
 		ID:            credential.ID,
 		PublicKey:     credential.PublicKey,
-		Transport:     credential.Transport,
+		Transport:     knownTransports(credential.Transport),
 		Flags:         credential.Flags,
 		Authenticator: webauthn.Authenticator{AAGUID: credential.Authenticator.AAGUID},
 	})
@@ -125,6 +126,17 @@ func (s *Service) Add(ctx context.Context, browser string, by store.Permit, id, 
 	return u.ID, s.store.AddPasskey(ctx, store.Passkey{
 		ID: credential.ID, Person: u.ID, Name: name, Credential: string(raw),
 	}, by)
+}
+
+// knownTransports drops what the browser made up, since it goes into every snapshot.
+func knownTransports(sent []protocol.AuthenticatorTransport) []protocol.AuthenticatorTransport {
+	var known []protocol.AuthenticatorTransport
+	for _, t := range []protocol.AuthenticatorTransport{protocol.Internal, protocol.Hybrid, protocol.USB, protocol.NFC, protocol.BLE, protocol.SmartCard} {
+		if slices.Contains(sent, t) {
+			known = append(known, t)
+		}
+	}
+	return known
 }
 
 func (s *Service) prompt(ctx context.Context, browser string, c store.Ceremony, options any, session *webauthn.SessionData) (*Prompt, error) {

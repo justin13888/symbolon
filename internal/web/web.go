@@ -164,6 +164,8 @@ func (s *Server) explain(ctx context.Context, err error) problem {
 		return problem{http.StatusConflict, "This app wants a fresh sign-in. Reload the page."}
 	case errors.Is(err, store.ErrTooFew):
 		return problem{http.StatusConflict, "You need at least two passkeys. Add another first."}
+	case errors.Is(err, store.ErrTooMany):
+		return problem{http.StatusConflict, "You have as many passkeys as allowed. Remove one first."}
 	case errors.Is(err, store.ErrUsed):
 		return problem{http.StatusConflict, "This was already used."}
 	case errors.Is(err, store.ErrNotFound):

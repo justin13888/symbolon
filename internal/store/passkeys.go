@@ -44,6 +44,13 @@ func (s *Store) AddPasskey(ctx context.Context, p Passkey, by Permit) error {
 		} else if err := tx.QueryRowContext(ctx, "SELECT id FROM sessions WHERE id = ? AND person = ?", by.Session, p.Person).Scan(new(string)); err != nil {
 			return notFound(err)
 		}
+		var count int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM passkeys WHERE person = ?", p.Person).Scan(&count); err != nil {
+			return err
+		}
+		if count >= MaxPasskeys {
+			return ErrTooMany
+		}
 		err := one(tx.ExecContext(ctx, `INSERT INTO passkeys (id, person, name, credential, created)
 			SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE person = ?)`,
 			p.ID, p.Person, p.Name, p.Credential, now(), p.Person))

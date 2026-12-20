@@ -94,6 +94,24 @@ func TestNewPasskeyNeedsItsSession(t *testing.T) {
 	check(t, add("f", "1"), ErrNotFound)
 }
 
+func TestPasskeysAreLimited(t *testing.T) {
+	s := open(t)
+	for i := range MaxPasskeys {
+		addPasskeys(t, s, "1", string(rune('a'+i)))
+	}
+	check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte("z"), Person: "1"}, Permit{Line: "line"}), ErrTooMany)
+}
+
+func TestBlockedPersonLeavesTheState(t *testing.T) {
+	s, ctx := open(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	addPasskeys(t, s, "2", "b")
+	check(t, s.Block(ctx, "2"), nil)
+	if got := must[State](t)(s.State(ctx)); len(got.Passkeys) != 1 || got.Passkeys[0].Person != "1" {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestWhatEndsAccess(t *testing.T) {
 	ends := map[string]func(ctx context.Context, s *Store, session string) error{
 		"ending the session":      func(ctx context.Context, s *Store, id string) error { return s.EndSession(ctx, "1", id) },

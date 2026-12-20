@@ -19,13 +19,18 @@ var (
 	ErrNotFound = errors.New("not found")
 	ErrBlocked  = errors.New("person is blocked")
 	ErrUsed     = errors.New("already used")
+	ErrTooMany  = errors.New("too many passkeys")
 	ErrTooFew   = errors.New("the last two passkeys can't be removed")
 	ErrBusy     = errors.New("too many sign-ins are waiting")
 	ErrStale    = errors.New("older than what's stored")
 )
 
-// maxPending bounds what people who haven't signed in can make the server store.
-const maxPending = 10_000
+const (
+	// maxPending bounds what people who haven't signed in can make the server store.
+	maxPending = 10_000
+	// MaxPasskeys bounds what one person adds to every snapshot.
+	MaxPasskeys = 20
+)
 
 // migrations are applied in order. Only ever append, and only ever add to the schema.
 var migrations = []string{schema}

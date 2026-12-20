@@ -26,10 +26,11 @@ func (s State) Hash() string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// State returns the current state.
+// State returns the current state. It leaves out a blocked person's passkeys, so nothing they added can hold up
+// the block.
 func (s *Store) State(ctx context.Context) (state State, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
-		if state.Passkeys, err = query(ctx, tx, scanPasskey, selectPasskeys+"ORDER BY id"); err != nil {
+		if state.Passkeys, err = query(ctx, tx, scanPasskey, selectPasskeys+"WHERE person NOT IN (SELECT person FROM blocks) ORDER BY id"); err != nil {
 			return err
 		}
 		if state.Blocked, err = blocked(ctx, tx); err != nil {
