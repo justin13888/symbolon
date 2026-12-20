@@ -128,8 +128,12 @@ func (w *watched) WriteHeader(status int) {
 	w.ResponseWriter.WriteHeader(status)
 }
 
-// The __Host- prefix stops other subdomains from setting this cookie.
-const cookie = "__Host-browser"
+const (
+	// The __Host- prefix stops other subdomains from setting this cookie.
+	cookie = "__Host-browser"
+	// It's set again on every visit. Browsers allow no longer, and it must outlast every session.
+	cookieLifetime = 400 * 24 * time.Hour
+)
 
 // withBrowser gives each browser a random ID, which everything it starts is tied to.
 func withBrowser(next http.Handler) http.Handler {
@@ -140,12 +144,12 @@ func withBrowser(next http.Handler) http.Handler {
 		}
 		if len(id) != len(rand.Text()) {
 			id = rand.Text()
-			if r.Method == http.MethodGet && r.Header.Get("Authorization") == "" && !strings.HasPrefix(r.URL.Path, "/assets/") {
-				http.SetCookie(w, &http.Cookie{
-					Name: cookie, Value: id, Path: "/", MaxAge: int((30 * 24 * time.Hour).Seconds()),
-					Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
-				})
-			}
+		}
+		if r.Method == http.MethodGet && r.Header.Get("Authorization") == "" && !strings.HasPrefix(r.URL.Path, "/assets/") {
+			http.SetCookie(w, &http.Cookie{
+				Name: cookie, Value: id, Path: "/", MaxAge: int(cookieLifetime.Seconds()),
+				Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+			})
 		}
 		next.ServeHTTP(w, r.WithContext(provider.WithBrowser(r.Context(), id)))
 	})

@@ -228,6 +228,24 @@ func TestOversizedRequestIsRefused(t *testing.T) {
 	}
 }
 
+func TestBrowserCookieIsRenewed(t *testing.T) {
+	s := start(t)
+	b := newBrowser(t, s.Server)
+	var ids []string
+	for range 2 {
+		response, err := b.client.Get(testkit.Issuer + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range response.Cookies() {
+			ids = append(ids, c.Value)
+		}
+	}
+	if len(ids) != 2 || ids[0] != ids[1] {
+		t.Errorf("got %v", ids)
+	}
+}
+
 // An app drops its session on invalid_grant, so a fault here must not look like one.
 func TestFaultIsNotAnEndedSession(t *testing.T) {
 	s := start(t)
