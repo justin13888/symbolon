@@ -134,7 +134,8 @@ func (s *Sender) Send(ctx context.Context) error {
 // plausible drops sessions the replica can't really have.
 func (s *Sender) plausible(sessions []store.Session) []store.Session {
 	return slices.DeleteFunc(sessions[:min(len(sessions), maxSessions)], func(one store.Session) bool {
-		return s.people.ByID(one.Person) == nil || one.ID == "" || len(one.ID)+len(one.Agent) > maxField
+		return s.people.ByID(one.Person) == nil || one.ID == "" || len(one.ID)+len(one.Agent) > maxField ||
+			one.Created <= 0 || one.Created > time.Now().Add(time.Hour).UnixMilli()
 	})
 }
 
