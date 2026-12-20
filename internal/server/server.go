@@ -72,6 +72,7 @@ func (s *Server) prepare() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.store.Ping(r.Context()); err != nil {
+			slog.ErrorContext(r.Context(), "health", "error", err)
 			http.Error(w, "database doesn't answer", http.StatusServiceUnavailable)
 		}
 	})

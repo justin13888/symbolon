@@ -354,6 +354,24 @@ func TestSwap(t *testing.T) {
 	}
 }
 
+// The operator sees why, in the log: nobody else can reach this port.
+func TestHealthSaysWhatFails(t *testing.T) {
+	s := start(t)
+	health := func() int {
+		w := httptest.NewRecorder()
+		s.Internal.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil))
+		return w.Code
+	}
+	if got := health(); got != http.StatusOK {
+		t.Errorf("got %d", got)
+	}
+	out := logged(t)
+	_ = s.store.Close()
+	if got := health(); got != http.StatusServiceUnavailable || !strings.Contains(out.String(), "database is closed") {
+		t.Errorf("got %d and %s", got, out)
+	}
+}
+
 func TestMetrics(t *testing.T) {
 	s := start(t)
 	s.member(t, "ada@example.com")

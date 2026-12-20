@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -49,6 +50,15 @@ func run(t *testing.T, c *config.Config) *Server {
 	}
 	t.Cleanup(func() { _ = s.store.Close() })
 	return s
+}
+
+// logged returns what's logged from now on.
+func logged(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	out, before := &bytes.Buffer{}, slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(out, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	return out
 }
 
 // seed saves testkit's accounts.
