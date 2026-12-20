@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,7 +48,7 @@ func TestSend(t *testing.T) {
 	}))
 	defer server.Close()
 	portal.Portal.Target.URL = server.URL
-	sender := NewSender(portal.Portal.Target, home, &telemetry.Recorder{})
+	sender := NewSender(portal.Portal.Target, portal.People, home, &telemetry.Recorder{})
 
 	if err := home.AddPasskey(t.Context(), store.Passkey{ID: []byte("a"), Person: "1", Credential: "{}"}, store.Permit{Line: "line"}); err != nil {
 		t.Fatal(err)
@@ -94,5 +95,45 @@ func TestSend(t *testing.T) {
 				t.Errorf("accepted with %d", w.Code)
 			}
 		})
+	}
+}
+
+func TestReplicaIsNotTrusted(t *testing.T) {
+	portal, _, _ := testkit.Configs(t)
+	home := open(t, portal.Database)
+	answer := func(w http.ResponseWriter, _ *http.Request) {}
+	touched := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("/snapshot", func(w http.ResponseWriter, r *http.Request) { answer(w, r) })
+	mux.HandleFunc("/inside", func(http.ResponseWriter, *http.Request) { touched = true })
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	portal.Portal.Target.URL = server.URL + "/snapshot"
+	sender := NewSender(portal.Portal.Target, portal.People, home, &telemetry.Recorder{})
+
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
+		answer = func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/inside", status) }
+		if err := sender.Send(t.Context()); err == nil || touched {
+			t.Errorf("followed a %d", status)
+		}
+	}
+	answer = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(bytes.Repeat([]byte(" "), maxAnswer+1)) }
+	if err := sender.Send(t.Context()); err == nil {
+		t.Error("accepted an oversized answer")
+	}
+	later := time.Now().Add(time.Hour).UnixMilli()
+	answer = func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode([]store.Session{
+			{ID: "good", Person: "1", Expires: later},
+			{ID: "stranger", Person: "3", Expires: later},
+			{ID: "long", Person: "1", Agent: strings.Repeat("x", maxField), Expires: later},
+			{Person: "1", Expires: later},
+		})
+	}
+	if err := sender.Send(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := home.ReplicaSessions(t.Context()); len(got) != 1 || got[0].ID != "good" {
+		t.Errorf("kept %+v", got)
 	}
 }

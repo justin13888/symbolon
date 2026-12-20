@@ -11,6 +11,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/justin13888/symbolon/internal/config"
@@ -23,6 +25,10 @@ const (
 	purpose  = "symbolon-snapshot-v1"
 	interval = time.Minute
 	maxSize  = 4 << 20
+	// The replica may be hostile, so its answer is small, and checked before it's kept.
+	maxAnswer   = 256 << 10
+	maxSessions = 500
+	maxField    = 200
 	// skew is how far apart the two clocks may be.
 	skew = 2 * time.Minute
 )
@@ -37,6 +43,7 @@ type message struct {
 // Sender pushes snapshots to the replica.
 type Sender struct {
 	target  *config.Target
+	people  *config.People
 	store   *store.Store
 	events  *telemetry.Recorder
 	client  *http.Client
@@ -44,8 +51,13 @@ type Sender struct {
 }
 
 // NewSender returns a sender for target, which may be nil if there's no replica.
-func NewSender(target *config.Target, s *store.Store, events *telemetry.Recorder) *Sender {
-	return &Sender{target, s, events, &http.Client{Timeout: 20 * time.Second}, make(chan struct{}, 1)}
+func NewSender(target *config.Target, people *config.People, s *store.Store, events *telemetry.Recorder) *Sender {
+	client := &http.Client{
+		Timeout: 20 * time.Second,
+		// Following a redirect would let the replica aim requests at this server's own network.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return &Sender{target, people, s, events, client, make(chan struct{}, 1)}
 }
 
 // Changed sends a snapshot soon.
@@ -101,18 +113,26 @@ func (s *Sender) Send(ctx context.Context) error {
 		return err
 	}
 	defer response.Body.Close() //nolint:errcheck // nothing is written
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxSize))
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxAnswer))
 	if err != nil {
 		return err
 	}
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("replica answered %s", response.Status)
+		return fmt.Errorf("replica answered %d", response.StatusCode)
 	}
 	var sessions []store.Session
 	if err := json.Unmarshal(body, &sessions); err != nil {
 		return fmt.Errorf("replica's sessions: %w", err)
 	}
-	return s.store.Delivered(ctx, issued, sessions)
+	return s.store.Delivered(ctx, issued, s.plausible(sessions))
+}
+
+// plausible drops sessions the replica can't really have.
+func (s *Sender) plausible(sessions []store.Session) []store.Session {
+	return slices.DeleteFunc(sessions[:min(len(sessions), maxSessions)], func(one store.Session) bool {
+		return s.people.ByID(one.Person) == nil || one.ID == "" || len(one.ID)+len(one.Agent) > maxField ||
+			len(strings.Join(one.Apps, "")) > maxField || len(one.Apps) > maxField
+	})
 }
 
 // Receiver is the replica's side: an HTTP handler for what Send posts.
@@ -141,7 +161,7 @@ func (h *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(sessions); err != nil {
+	if err := json.NewEncoder(w).Encode(sessions[:min(len(sessions), maxSessions)]); err != nil {
 		slog.WarnContext(ctx, "answering a snapshot", "error", err)
 	}
 }

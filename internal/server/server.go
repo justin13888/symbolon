@@ -52,7 +52,7 @@ func (s *Server) prepare() error {
 	if s.config.Portal != nil {
 		target = s.config.Portal.Target
 	}
-	s.sender = snapshot.NewSender(target, s.store, s.events)
+	s.sender = snapshot.NewSender(target, s.config.People, s.store, s.events)
 	passkeys, err := passkey.New(s.config, s.store)
 	if err != nil {
 		return err
