@@ -31,8 +31,8 @@ run = ["pnpm install --frozen-lockfile", "pnpm build"]
 
 [tasks.api]
 description = "Rewrite ui/openapi.json from the server's types"
-depends = ["ui"]
-run = "go test ./internal/web -run TestDescriptionIsCurrent -count 1"
+# Go embeds ui/dist, which can't be built while the pages disagree with the API.
+run = ["mkdir -p ui/dist && touch ui/dist/.api", "go test ./internal/web -run TestDescriptionIsCurrent -count 1"]
 env = { UPDATE_API = "1" }
 
 [tasks.build]
