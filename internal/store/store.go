@@ -56,8 +56,9 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	// More would only queue for SQLite's single write lock, where waiting ends in an error.
-	db.SetMaxOpenConns(4)
+	// SQLite lets a waiting writer starve, so requests queue here instead, in order. With four connections, four people
+	// signing in at once made some wait five seconds and fail.
+	db.SetMaxOpenConns(1)
 	s := &Store{db}
 	if err := s.migrate(ctx); err != nil {
 		return nil, errors.Join(fmt.Errorf("database %s: %w", path, err), db.Close())
