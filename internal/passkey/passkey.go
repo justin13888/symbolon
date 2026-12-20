@@ -19,6 +19,7 @@ import (
 var ErrRefused = errors.New("passkey refused")
 
 const (
+	// registering starts the purpose of every prompt for a new passkey.
 	registering = "register "
 	// maxKey fits every algorithm in use, ML-DSA-65 included. A huge RSA key would make each check cost seconds.
 	maxKey = 2500
@@ -50,19 +51,26 @@ func New(c *config.Config, s *store.Store) (*Service, error) {
 	return &Service{w, s, c.People}, err
 }
 
-// Prompt is what the browser needs to ask for a passkey.
-type Prompt struct {
-	ID      string `json:"id"`
-	Options any    `json:"options"`
+// Question is what the browser needs to ask for a passkey.
+type Question struct {
+	ID      string                                     `json:"id"`
+	Options protocol.PublicKeyCredentialRequestOptions `json:"options"`
+}
+
+// Creation is what the browser needs to make a passkey.
+type Creation struct {
+	ID      string                                      `json:"id"`
+	Options protocol.PublicKeyCredentialCreationOptions `json:"options"`
 }
 
 // Ask prompts for any passkey, to allow purpose. person is who is signed in, or empty.
-func (s *Service) Ask(ctx context.Context, browser, person, purpose string) (*Prompt, error) {
+func (s *Service) Ask(ctx context.Context, browser, person, purpose string) (*Question, error) {
 	options, session, err := s.webauthn.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {
 		return nil, err
 	}
-	return s.prompt(ctx, browser, store.Ceremony{Purpose: purpose, Person: person}, options.Response, session)
+	id, err := s.remember(ctx, browser, store.Ceremony{Purpose: purpose, Person: person}, session)
+	return &Question{id, options.Response}, err
 }
 
 // Check verifies the answer to a prompt for purpose, and returns who gave it and with which passkey.
@@ -85,7 +93,7 @@ func (s *Service) Check(ctx context.Context, browser, purpose, id string, answer
 }
 
 // Register prompts for a new passkey for person, allowed by a portal session or a recovery line.
-func (s *Service) Register(ctx context.Context, browser, person string, by store.Permit) (*Prompt, error) {
+func (s *Service) Register(ctx context.Context, browser, person string, by store.Permit) (*Creation, error) {
 	u, err := s.user(ctx, person)
 	if err != nil {
 		return nil, err
@@ -105,7 +113,8 @@ func (s *Service) Register(ctx context.Context, browser, person string, by store
 	if err != nil {
 		return nil, err
 	}
-	return s.prompt(ctx, browser, store.Ceremony{Purpose: registering + by.String(), Person: person}, options.Response, session)
+	id, err := s.remember(ctx, browser, store.Ceremony{Purpose: registering + by.String(), Person: person}, session)
+	return &Creation{id, options.Response}, err
 }
 
 // Add verifies the answer to Register and stores the passkey under name. It needs the same permit, still valid.
@@ -156,16 +165,17 @@ func knownTransports(sent []protocol.AuthenticatorTransport) []protocol.Authenti
 	return known
 }
 
-func (s *Service) prompt(ctx context.Context, browser string, c store.Ceremony, options any, session *webauthn.SessionData) (*Prompt, error) {
+// remember stores what's needed to check the answer, and returns the prompt's ID.
+func (s *Service) remember(ctx context.Context, browser string, c store.Ceremony, session *webauthn.SessionData) (string, error) {
 	raw, err := json.Marshal(session)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	c.Data = string(raw)
-	id, err := s.store.CreateCeremony(ctx, browser, c)
-	return &Prompt{id, options}, err
+	return s.store.CreateCeremony(ctx, browser, c)
 }
 
+// take returns what remember stored, once, and only for the same purpose.
 func (s *Service) take(ctx context.Context, browser, purpose, id string) (store.Ceremony, *webauthn.SessionData, error) {
 	c, err := s.store.TakeCeremony(ctx, browser, id)
 	if err != nil {
@@ -178,6 +188,7 @@ func (s *Service) take(ctx context.Context, browser, purpose, id string) (store.
 	return c, &session, json.Unmarshal([]byte(c.Data), &session)
 }
 
+// refused wraps an error as ErrRefused, with the library's details for the log.
 func refused(err error) error {
 	var detail *protocol.Error
 	if errors.As(err, &detail) && detail.DevInfo != "" {
@@ -192,11 +203,19 @@ type user struct {
 	credentials []webauthn.Credential
 }
 
-func (u *user) WebAuthnID() []byte                         { return []byte(u.ID) }
-func (u *user) WebAuthnName() string                       { return u.Email }
-func (u *user) WebAuthnDisplayName() string                { return u.Name }
+// WebAuthnID returns the ID that a passkey stores and later names its owner by.
+func (u *user) WebAuthnID() []byte { return []byte(u.ID) }
+
+// WebAuthnName returns what the device lists the passkey under.
+func (u *user) WebAuthnName() string { return u.Email }
+
+// WebAuthnDisplayName returns the name a device may show beside it.
+func (u *user) WebAuthnDisplayName() string { return u.Name }
+
+// WebAuthnCredentials returns the passkeys a signature is checked against.
 func (u *user) WebAuthnCredentials() []webauthn.Credential { return u.credentials }
 
+// user returns a person with their passkeys, if they're still in the people file.
 func (s *Service) user(ctx context.Context, id string) (*user, error) {
 	person := s.people.ByID(id)
 	if person == nil {

@@ -1,0 +1,20 @@
+{
+  "name": "symbolon-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "types": "openapi-typescript openapi.json --output src/schema.d.ts",
+    "build": "pnpm types && tsc && vite build",
+    "browser": "node browser.ts"
+  },
+  "dependencies": {
+    "openapi-fetch": "0.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "openapi-typescript": "7.13.0",
+    "playwright": "1.66.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.4"
+  }
+}

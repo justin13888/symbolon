@@ -144,7 +144,7 @@ textarea { font-family: ui-monospace, monospace; resize: vertical; overflow-wrap
 button:hover .arrow { transform: translateX(4px); }
 .chosen { justify-content: center; }
 .chosen .who { flex: none; max-width: 80%; }
-.tag { font-style: normal; font-weight: 600; font-size: .72rem; padding: .1rem .5rem; border-radius: 1rem; border: 1px solid currentColor; color: var(--link); }
+.tag { display: inline-block; margin-left: .5rem; font-style: normal; font-weight: 600; font-size: .72rem; padding: .1rem .5rem; border-radius: 1rem; border: 1px solid currentColor; color: var(--link); }
 .tag.danger { color: var(--danger); }
 
 /* Portal */
@@ -198,8 +198,16 @@ menu { display: flex; flex-direction: row-reverse; gap: .5rem; padding: 0; }
   .portal .row { flex-wrap: wrap; justify-content: flex-end; }
   .portal .row .who { flex-basis: 12rem; }
   details { margin-left: 0; }
+  .accounts .row { gap: .6rem; }
+  .accounts .row .quiet { padding-inline: .5rem; }
 }
 
+/* Moving between views and pages. The token keeps its identity, so it travels to its new place. */
+@view-transition { navigation: auto; }
+.token { view-transition-name: token; }
+::view-transition-group(*) { animation-duration: .35s; }
+
 @media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

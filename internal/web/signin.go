@@ -2,7 +2,10 @@ package web
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/provider"
@@ -15,18 +18,34 @@ type account struct {
 	Session string
 }
 
+// Account is what the pages show of someone signed in on this browser.
+type Account struct {
+	Session  string `json:"session"`
+	Name     string `json:"name"`
+	Username string `json:"username"`
+	Email    string `json:"email"`
+}
+
+// view leaves out what the page doesn't need, such as who is an admin.
+func (a account) view() Account { return Account{a.Session, a.Name, a.Username, a.Email} }
+
+// signInPages serves the issuer's host: the protocol, and the pages people sign in on.
 func (s *Server) signInPages() http.Handler {
 	mux := http.NewServeMux()
 	s.Provider.Handle(mux)
-	mux.HandleFunc("GET /{$}", s.accountsPage)
+	mux.HandleFunc("GET /{$}", s.page("accounts"))
 	mux.HandleFunc("GET /login", s.loginPage)
-	mux.HandleFunc("POST /passkey/ask", call(s, func(r *http.Request, _ struct{}) (any, error) {
-		return s.Passkeys.Ask(r.Context(), browser(r.Context()), "", signIn)
-	}))
-	mux.HandleFunc("POST /passkey/sign-in", call(s, s.startSession))
-	mux.HandleFunc("POST /continue", call(s, s.continueTo))
-	mux.HandleFunc("POST /sign-out", call(s, s.signOut))
+	api := newAPI(mux)
+	s.sharedAPI(api, false)
+	s.signInAPI(api)
 	return s.common(mux)
+}
+
+// signInAPI is what only the sign-in pages need.
+func (s *Server) signInAPI(api huma.API) {
+	handle(s, api, http.MethodGet, "/api/accounts", "accounts", s.signedInHere)
+	handle(s, api, http.MethodGet, "/api/requests/{id}", "request", s.describeRequest)
+	handle(s, api, http.MethodPost, "/api/requests/{id}/continue", "continue", s.continueTo)
 }
 
 // accounts lists each signed-in person once, by their newest session.
@@ -44,13 +63,24 @@ func (s *Server) accounts(sessions []store.Session) []account {
 	return list
 }
 
-func (s *Server) accountsPage(w http.ResponseWriter, r *http.Request) {
-	sessions, err := s.Store.BrowserSessions(r.Context(), browser(r.Context()), false)
-	if err != nil {
-		s.renderError(w, r, err)
-		return
+// views turns accounts into what the pages show.
+func views(list []account) []Account {
+	shown := make([]Account, len(list))
+	for i, a := range list {
+		shown[i] = a.view()
 	}
-	s.render(w, r, "accounts.html", "Signed in", s.accounts(sessions))
+	return shown
+}
+
+// Accounts is who is signed in on this browser.
+type Accounts struct {
+	Accounts []Account `json:"accounts"`
+}
+
+// signedInHere lists everyone signed in on this browser.
+func (s *Server) signedInHere(ctx context.Context, _ *struct{}) (*Accounts, error) {
+	sessions, err := s.Store.BrowserSessions(ctx, browser(ctx), false)
+	return &Accounts{views(s.accounts(sessions))}, err
 }
 
 // request returns an app's request that still waits for someone to continue.
@@ -65,52 +95,61 @@ func (s *Server) request(ctx context.Context, id string) (*provider.Request, *co
 	return request, app, nil
 }
 
+// loginPage answers a silent request at once, and shows the page for every other.
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	request, app, err := s.request(ctx, r.FormValue("request"))
-	if err != nil {
-		s.renderError(w, r, err)
-		return
-	}
-	sessions, err := s.Store.BrowserSessions(ctx, browser(ctx), false)
-	if err != nil {
-		s.renderError(w, r, err)
-		return
-	}
-	if request.Silent {
-		s.Provider.Silent(w, r, request, app, sessions)
-		return
-	}
-	data := struct {
-		Request, App string
-		Accounts     []account
-		// Chosen is set right after a passkey was used.
-		Chosen *account
-	}{Request: request.ID, App: app.Name, Accounts: s.accounts(s.Provider.Usable(request, app, sessions))}
-	for i, a := range data.Accounts {
-		if a.Session == r.FormValue("as") {
-			data.Chosen = &data.Accounts[i]
+	if request, app, err := s.request(ctx, r.FormValue("request")); err == nil && request.Silent {
+		sessions, err := s.Store.BrowserSessions(ctx, browser(ctx), false)
+		if err != nil {
+			slog.ErrorContext(ctx, "silent sign-in", "error", err)
 		}
+		s.Provider.Silent(w, r, request, app, sessions) // without sessions, the app is told to show a page
+		return
 	}
-	s.render(w, r, "login.html", "Sign in to "+app.Name, data)
+	s.page("login")(w, r)
 }
 
-func (s *Server) continueTo(r *http.Request, in struct {
-	Request string `json:"request"`
-	Session string `json:"session"`
+// SignInRequest is an app waiting for someone to sign in.
+type SignInRequest struct {
+	App string `json:"app"`
+	// Accounts can continue without another passkey prompt.
+	Accounts []Account `json:"accounts"`
+}
+
+// describeRequest returns the app that waits, and who may continue to it.
+func (s *Server) describeRequest(ctx context.Context, in *struct {
+	ID string `path:"id"`
 },
-) (any, error) {
-	ctx := r.Context()
-	request, app, err := s.request(ctx, in.Request)
+) (*SignInRequest, error) {
+	request, app, err := s.request(ctx, in.ID)
 	if err != nil {
 		return nil, err
 	}
-	session, err := s.ownSession(ctx, in.Session, false)
+	sessions, err := s.Store.BrowserSessions(ctx, browser(ctx), false)
+	return &SignInRequest{app.Name, views(s.accounts(s.Provider.Usable(request, app, sessions)))}, err
+}
+
+// Next is where the browser goes now.
+type Next struct {
+	Next string `json:"next"`
+}
+
+// continueTo signs one of this browser's sessions in to the app that waits.
+func (s *Server) continueTo(ctx context.Context, in *struct {
+	ID   string `path:"id"`
+	Body OfSession
+},
+) (*Next, error) {
+	request, app, err := s.request(ctx, in.ID)
+	if err != nil {
+		return nil, err
+	}
+	session, err := s.ownSession(ctx, in.Body.Session, false)
 	if err != nil {
 		return nil, err
 	}
 	next, err := s.Provider.Continue(ctx, request, app, *session)
-	return map[string]string{"next": next}, err
+	return &Next{next}, err
 }
 
 // ownSession returns a session of this browser that it can still use.

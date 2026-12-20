@@ -26,7 +26,7 @@ func TestRecoveryLine(t *testing.T) {
 		t.Errorf("an unknown email: got %d", status)
 	}
 	// A line that unblocks can't register a passkey, also by skipping the first step.
-	status := b.post(testkit.Portal+"/recover/add", fields{"line": s.line(t, recovery.Unblock, "ada@example.com"), "name": "x", "id": "x", "answer": fields{}}, nil)
+	status := b.post(testkit.Portal+"/api/recover/add", fields{"line": s.line(t, recovery.Unblock, "ada@example.com"), "name": "x", "id": "x", "answer": fields{}}, nil)
 	if status != http.StatusBadRequest {
 		t.Errorf("an unblocking line: got %d", status)
 	}
@@ -39,18 +39,18 @@ func TestPasskeys(t *testing.T) {
 	add := func() *testkit.Passkey {
 		t.Helper()
 		var p prompt
-		if status := b.post(testkit.Portal+"/passkeys/begin", named(b.prove(testkit.Portal, "add-passkey", "", key), "phone"), &p); status != http.StatusOK {
+		if status := b.post(testkit.Portal+"/api/passkeys/begin", named(b.prove(testkit.Portal, "add-passkey", "", key), "phone"), &p); status != http.StatusOK {
 			t.Fatalf("begin: %d", status)
 		}
 		added := testkit.NewPasskey()
-		if status := b.post(testkit.Portal+"/passkeys/add", fields{"id": p.ID, "name": "new", "answer": json.RawMessage(added.Register(t, testkit.Portal, p.Options))}, nil); status != http.StatusOK {
+		if status := b.post(testkit.Portal+"/api/passkeys/add", fields{"id": p.ID, "name": "new", "answer": json.RawMessage(added.Register(t, testkit.Portal, p.Options))}, nil); status != http.StatusOK {
 			t.Fatalf("add: %d", status)
 		}
 		return added
 	}
 	remove := func(id string, proof fields) int {
 		proof["passkey"] = id
-		return b.post(testkit.Portal+"/passkeys/remove", proof, nil)
+		return b.post(testkit.Portal+"/api/passkeys/remove", proof, nil)
 	}
 	second := add()
 	first := b.keysOn()[0]
@@ -70,7 +70,7 @@ func TestPasskeys(t *testing.T) {
 	if status, _ := b.signIn(testkit.Portal, key); status != http.StatusForbidden {
 		t.Errorf("the removed passkey signs in: %d", status)
 	}
-	if status := b.post(testkit.Portal+"/passkeys/rename", fields{"passkey": first, "name": "x"}, nil); status != http.StatusUnauthorized {
+	if status := b.post(testkit.Portal+"/api/passkeys/rename", fields{"passkey": first, "name": "x"}, nil); status != http.StatusUnauthorized {
 		t.Errorf("its session goes on: %d", status)
 	}
 }
@@ -88,11 +88,11 @@ func TestRefusedBeforeTheDeviceCreatesAPasskey(t *testing.T) {
 	for name, want := range map[string]int{
 		strings.Repeat("ж", 60): http.StatusOK, strings.Repeat("ж", 61): http.StatusBadRequest, "  ": http.StatusBadRequest,
 	} {
-		if status := ada.post(testkit.Portal+"/passkeys/begin", named(ada.prove(testkit.Portal, "add-passkey", "", key), name), nil); status != want {
+		if status := ada.post(testkit.Portal+"/api/passkeys/begin", named(ada.prove(testkit.Portal, "add-passkey", "", key), name), nil); status != want {
 			t.Errorf("begin with %q: got %d, want %d", name, status, want)
 		}
 		line := s.line(t, recovery.AddPasskey, "ben@example.com")
-		if status := ada.post(testkit.Portal+"/recover", fields{"line": line, "name": name}, nil); status != want {
+		if status := ada.post(testkit.Portal+"/api/recover/begin", fields{"line": line, "name": name}, nil); status != want {
 			t.Errorf("recover with %q: got %d, want %d", name, status, want)
 		}
 	}
@@ -100,7 +100,7 @@ func TestRefusedBeforeTheDeviceCreatesAPasskey(t *testing.T) {
 		t.Fatal(err)
 	}
 	line := s.line(t, recovery.AddPasskey, "ben@example.com")
-	if status := ada.post(testkit.Portal+"/recover", fields{"line": line, "name": "phone"}, nil); status != http.StatusForbidden {
+	if status := ada.post(testkit.Portal+"/api/recover/begin", fields{"line": line, "name": "phone"}, nil); status != http.StatusForbidden {
 		t.Errorf("blocked: got %d", status)
 	}
 }
@@ -112,10 +112,10 @@ func TestHugeKeyIsRefused(t *testing.T) {
 	for size, want := range map[int]int{512: http.StatusOK, 8 << 10: http.StatusForbidden} {
 		line := s.line(t, recovery.AddPasskey, "ada@example.com")
 		var out struct{ Prompt prompt }
-		b.post(testkit.Portal+"/recover", fields{"line": line, "name": "key"}, &out)
+		b.post(testkit.Portal+"/api/recover/begin", fields{"line": line, "name": "key"}, &out)
 		answer := testkit.RegisterRSA(t, testkit.Portal, out.Prompt.Options, size)
 		in := fields{"line": line, "name": "key", "id": out.Prompt.ID, "answer": json.RawMessage(answer)}
-		if status := b.post(testkit.Portal+"/recover/add", in, nil); status != want {
+		if status := b.post(testkit.Portal+"/api/recover/add", in, nil); status != want {
 			t.Errorf("%d-byte modulus: got %d, want %d", size, status, want)
 		}
 	}
@@ -125,7 +125,7 @@ func TestPromptsAreForKnownActions(t *testing.T) {
 	s := start(t)
 	ada, key := s.member(t, "ada@example.com")
 	ada.signIn(testkit.Portal, key)
-	if status := ada.post(testkit.Portal+"/passkey/ask", fields{"action": "register", "target": "x"}, nil); status != http.StatusBadRequest {
+	if status := ada.post(testkit.Portal+"/api/confirm/ask", fields{"action": "register", "target": "x"}, nil); status != http.StatusUnprocessableEntity {
 		t.Errorf("got %d", status)
 	}
 }
@@ -136,17 +136,17 @@ func TestPendingPasskeyDiesWithItsSession(t *testing.T) {
 	ben, benKey := s.member(t, "ben@example.com")
 	_, session := ben.signIn(testkit.Portal, stolen)
 	var p prompt
-	if status := ben.post(testkit.Portal+"/passkeys/begin", named(ben.prove(testkit.Portal, "add-passkey", "", stolen), "backdoor"), &p); status != http.StatusOK {
+	if status := ben.post(testkit.Portal+"/api/passkeys/begin", named(ben.prove(testkit.Portal, "add-passkey", "", stolen), "backdoor"), &p); status != http.StatusOK {
 		t.Fatalf("begin: %d", status)
 	}
 	ada.signIn(testkit.Portal, stolen)
-	if status := ada.post(testkit.Portal+"/sessions/end", fields{"session": session}, nil); status != http.StatusOK {
+	if status := ada.post(testkit.Portal+"/api/sessions/end", fields{"session": session}, nil); status != http.StatusOK {
 		t.Fatalf("end: %d", status)
 	}
 	ben.signIn(testkit.Portal, benKey)
 	key := testkit.NewPasskey()
 	in := fields{"id": p.ID, "name": "backdoor", "answer": json.RawMessage(key.Register(t, testkit.Portal, p.Options))}
-	if status := ben.post(testkit.Portal+"/passkeys/add", in, nil); status != http.StatusForbidden {
+	if status := ben.post(testkit.Portal+"/api/passkeys/add", in, nil); status != http.StatusForbidden {
 		t.Errorf("got %d", status)
 	}
 }
@@ -160,7 +160,7 @@ func TestBlock(t *testing.T) {
 	block := func(b *browser, key *testkit.Passkey, person string) int {
 		in := b.prove(testkit.Portal, "block", person, key)
 		in["person"] = person
-		return b.post(testkit.Portal+"/people/block", in, nil)
+		return b.post(testkit.Portal+"/api/people/block", in, nil)
 	}
 	if status := block(ben, benKey, "1"); status != http.StatusForbidden {
 		t.Errorf("a member blocked an admin: %d", status)
@@ -168,13 +168,13 @@ func TestBlock(t *testing.T) {
 	if status := block(ada, benKey, "2"); status != http.StatusForbidden {
 		t.Errorf("another person's passkey confirmed it: %d", status)
 	}
-	if _, _, body := ben.get(testkit.Portal + "/"); strings.Contains(body, "ada@example.com") {
+	if _, _, body := ben.get(testkit.Portal + "/api/portal"); strings.Contains(body, "ada@example.com") {
 		t.Error("a member sees other people")
 	}
 	if status := block(ada, adaKey, "2"); status != http.StatusOK {
 		t.Fatalf("block: %d", status)
 	}
-	if _, _, body := ben.get(testkit.Portal + "/"); strings.Contains(body, "ben@example.com") {
+	if _, _, body := ben.get(testkit.Portal + "/api/portal"); strings.Contains(body, "ben@example.com") {
 		t.Error("the blocked person is still signed in")
 	}
 	if status, _ := ben.signIn(testkit.Issuer, benKey); status != http.StatusForbidden {
@@ -183,7 +183,7 @@ func TestBlock(t *testing.T) {
 	if status, _ := ben.recover(s.line(t, recovery.AddPasskey, "ben@example.com")); status != http.StatusForbidden {
 		t.Errorf("the blocked person adds a passkey: %d", status)
 	}
-	if status := ben.post(testkit.Portal+"/recover", fields{"line": s.line(t, recovery.Unblock, "ben@example.com")}, nil); status != http.StatusOK {
+	if status := ben.post(testkit.Portal+"/api/recover/begin", fields{"line": s.line(t, recovery.Unblock, "ben@example.com"), "name": ""}, nil); status != http.StatusOK {
 		t.Errorf("unblock: %d", status)
 	}
 	if status, _ := ben.signIn(testkit.Issuer, benKey); status != http.StatusOK {
@@ -199,7 +199,7 @@ func TestEndSession(t *testing.T) {
 	_, benSession := ben.signIn(testkit.Portal, benKey)
 	end := func(b *browser, session string, proof fields) int {
 		proof["session"] = session
-		return b.post(testkit.Portal+"/sessions/end", proof, nil)
+		return b.post(testkit.Portal+"/api/sessions/end", proof, nil)
 	}
 	if status := end(ben, adaSession, ben.prove(testkit.Portal, "end-session", adaSession, benKey)); status != http.StatusForbidden {
 		t.Errorf("a member ended another's session: %d", status)
@@ -220,7 +220,7 @@ func TestOtherSitesCantPost(t *testing.T) {
 	b, key := s.member(t, "ada@example.com")
 	_, session := b.signIn(testkit.Portal, key)
 	body, _ := json.Marshal(fields{"session": session})
-	r, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, testkit.Portal+"/sign-out", strings.NewReader(string(body)))
+	r, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, testkit.Portal+"/api/sign-out", strings.NewReader(string(body)))
 	r.Header.Set("Sec-Fetch-Site", "same-site")
 	r.Header.Set("Origin", "https://evil.example.com")
 	response, err := b.client.Do(r)
@@ -259,26 +259,26 @@ func TestReplica(t *testing.T) {
 		t.Fatalf("signing in on the replica: %d", status)
 	}
 	send()
-	if _, _, body := ada.get(testkit.Portal + "/"); !strings.Contains(body, session) || !strings.Contains(body, "auth2.example.com") {
+	if _, _, body := ada.get(testkit.Portal + "/api/portal"); !strings.Contains(body, session) || !strings.Contains(body, "auth2.example.com") {
 		t.Error("the portal doesn't show the replica's session")
 	}
 	in := ada.prove(testkit.Portal, "end-session", session, adaKey)
 	in["session"] = session
-	if status := ada.post(testkit.Portal+"/sessions/end", in, nil); status != http.StatusOK {
+	if status := ada.post(testkit.Portal+"/api/sessions/end", in, nil); status != http.StatusOK {
 		t.Fatalf("ending it: %d", status)
 	}
 	send()
-	if _, _, body := ben.get(testkit.Replica + "/"); strings.Contains(body, "ben@example.com") {
+	if _, _, body := ben.get(testkit.Replica + "/api/accounts"); strings.Contains(body, "ben@example.com") {
 		t.Error("the replica's session goes on")
 	}
 	in = ada.prove(testkit.Portal, "block", "2", adaKey)
 	in["person"] = "2"
-	ada.post(testkit.Portal+"/people/block", in, nil)
+	ada.post(testkit.Portal+"/api/people/block", in, nil)
 	send()
 	if status, _ := ben.signIn(testkit.Replica, benKey); status != http.StatusForbidden {
 		t.Errorf("the blocked person signs in on the replica: %d", status)
 	}
-	if status, _, _ := ben.get(testkit.Portal + "/"); status != http.StatusMisdirectedRequest {
+	if status, _, _ := ben.get(testkit.Portal + "/api/portal"); status != http.StatusMisdirectedRequest {
 		t.Errorf("the replica serves the portal: %d", status)
 	}
 }

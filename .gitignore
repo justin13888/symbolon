@@ -1,5 +1,8 @@
 /bin/
 /dev/
+node_modules/
+/ui/dist/
+/ui/src/schema.d.ts
 *.db
 *.db-shm
 *.db-wal

@@ -5,6 +5,8 @@ lockfile = true
 
 [tools]
 go = "1.27.5"
+node = "24.24.0"
+pnpm = "12.30.1"
 hk = "2.16.0"
 pkl = "0.33.1"
 typos = "1.53.0"
@@ -20,26 +22,56 @@ HK_MISE = "1"
 [hooks]
 postinstall = "hk install --mise"
 
+[tasks.ui]
+description = "Build the pages into ui/dist"
+dir = "ui"
+sources = ["openapi.json", "index.html", "public/**", "src/*", "*.json", "*.ts", "pnpm-lock.yaml"]
+outputs = ["dist/index.html"]
+run = ["pnpm install --frozen-lockfile", "pnpm build"]
+
+[tasks.api]
+description = "Rewrite ui/openapi.json from the server's types"
+depends = ["ui"]
+run = "go test ./internal/web -run TestDescriptionIsCurrent -count 1"
+env = { UPDATE_API = "1" }
+
 [tasks.build]
 description = "Build the binary into bin/"
+depends = ["ui"]
 run = "go build -trimpath -o bin/symbolon ./cmd/symbolon"
 
 [tasks.test]
 description = "Run the tests"
+depends = ["ui"]
 run = "go test ./..."
+
+[tasks.browser]
+description = "Run the pages in Chromium"
+depends = ["build"]
+dir = "ui"
+run = ["pnpm exec playwright install chromium --only-shell", "node browser.ts"]
+
+[tasks.screenshot]
+description = "Retake the picture in the README"
+depends = ["build"]
+dir = "ui"
+run = ["pnpm exec playwright install chromium --only-shell", "node browser.ts ../docs/screenshot.jpg"]
 
 [tasks.lint]
 description = "Run every linter over the whole tree"
+depends = ["ui"]
 run = "hk check --all"
 
 [tasks.fix]
 description = "Run every linter in fix mode"
+depends = ["ui"]
 run = "hk fix --all"
 
 [tasks.vuln]
 description = "Fail on a known vulnerability the code reaches"
-run = "govulncheck ./..."
+depends = ["ui"]
+run = ["govulncheck ./...", "pnpm --dir ui audit --prod"]
 
 [tasks.ci]
 description = "What CI runs"
-run = ["mise run lint", "mise run test", "mise run vuln"]
+run = ["mise run lint", "mise run test", "mise run vuln", "mise run browser"]

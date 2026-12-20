@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex">
+  <title>{{.Brand}}</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/src/style.css">
+  <link rel="stylesheet" href="/brand.css" vite-ignore>
+  <script type="module" src="/src/main.ts"></script>
+</head>
+<body data-page="{{.Page}}">
+  <div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+  <header class="bar" hidden></header>
+  <main class="card sign-in">
+    <svg class="token" viewBox="-60 -60 120 120" aria-hidden="true">
+      <circle class="halo" r="50"/>
+      <g class="half left">
+        <path d="M4 -44 A44 44 0 1 0 4 44 L-5 27 L7 13 L-7 -3 L6 -19 L-4 -31 Z"/>
+        <path class="engraving" d="M-6 -30 A30 30 0 0 0 -6 30 M-9 -16 A18 18 0 0 0 -11 14"/>
+      </g>
+      <g class="half right">
+        <path d="M4 -44 A44 44 0 0 1 4 44 L-5 27 L7 13 L-7 -3 L6 -19 L-4 -31 Z"/>
+        <path class="engraving" d="M10 -29 A30 30 0 0 1 8 29 M13 -13 A18 18 0 0 1 13 13"/>
+      </g>
+    </svg>
+    <noscript>This page needs JavaScript to use your passkey.</noscript>
+  </main>
+  <footer>{{.Brand}}</footer>
+</body>
+</html>

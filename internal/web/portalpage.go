@@ -4,73 +4,69 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
-	"net/http"
 	"slices"
 
-	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/store"
 )
 
-type passkeyRow struct {
-	store.Passkey
-	Key string
+// Passkey is one of one's own passkeys.
+type Passkey struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Created int64  `json:"created" doc:"Unix milliseconds."`
+	Used    int64  `json:"used" doc:"Unix milliseconds, or 0 if never used on this server."`
 }
 
-type sessionRow struct {
-	store.Session
-	Where   string
-	Current bool
+// Session is one sign-in, on either server.
+type Session struct {
+	ID      string   `json:"id"`
+	Agent   string   `json:"agent"`
+	Where   string   `json:"where"`
+	Created int64    `json:"created" doc:"Unix milliseconds."`
+	Current bool     `json:"current"`
+	Apps    []string `json:"apps"`
 }
 
-type personRow struct {
-	*config.Person
-	Passkeys int
-	Blocked  bool
-	Sessions []sessionRow
+// Person is someone an admin looks after.
+type Person struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	Email    string    `json:"email"`
+	Passkeys int       `json:"passkeys"`
+	Blocked  bool      `json:"blocked"`
+	Self     bool      `json:"self"`
+	Sessions []Session `json:"sessions"`
 }
 
-type portalData struct {
-	Me       *account
-	Passkeys []passkeyRow
-	Sessions []sessionRow
-	// People is for admins only.
-	People []personRow
+// Portal is everything the portal shows.
+type Portal struct {
+	Me       Account   `json:"me"`
+	Passkeys []Passkey `json:"passkeys"`
+	Sessions []Session `json:"sessions"`
+	People   []Person  `json:"people,omitempty" doc:"For admins only."`
 }
 
-func (s *Server) portalPage(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	me, err := s.me(ctx)
-	if err != nil {
-		s.renderError(w, r, err)
-		return
-	}
-	if me == nil {
-		s.render(w, r, "portal-login.html", "Your account", nil)
-		return
-	}
-	data, err := s.portalData(ctx, me)
-	if err != nil {
-		s.renderError(w, r, err)
-		return
-	}
-	s.render(w, r, "portal.html", "Your account", data)
+// SignedIn is the portal of whoever is signed in.
+type SignedIn struct {
+	Portal *Portal `json:"portal,omitempty" doc:"Absent if nobody is."`
 }
 
-func (s *Server) portalData(ctx context.Context, me *account) (*portalData, error) {
+// portal collects what someone may see.
+func (s *Server) portal(ctx context.Context, me *account) (*Portal, error) {
 	sessions, err := s.allSessions(ctx, me)
 	if err != nil {
 		return nil, err
 	}
-	data := &portalData{Me: me, Sessions: sessions[me.ID]}
 	passkeys, err := s.Store.Passkeys(ctx, me.ID)
 	if err != nil {
 		return nil, err
 	}
+	out := &Portal{Me: me.view(), Passkeys: []Passkey{}, Sessions: orEmpty(sessions[me.ID])}
 	for _, p := range passkeys {
-		data.Passkeys = append(data.Passkeys, passkeyRow{p, base64.RawURLEncoding.EncodeToString(p.ID)})
+		out.Passkeys = append(out.Passkeys, Passkey{base64.RawURLEncoding.EncodeToString(p.ID), p.Name, p.Created, p.Used})
 	}
 	if !me.Admin {
-		return data, nil
+		return out, nil
 	}
 	blocked, err := s.Store.Blocked(ctx)
 	if err != nil {
@@ -81,17 +77,17 @@ func (s *Server) portalData(ctx context.Context, me *account) (*portalData, erro
 		if err != nil {
 			return nil, err
 		}
-		row := personRow{person, len(passkeys), slices.Contains(blocked, person.ID), nil}
-		if person.ID != me.ID {
-			row.Sessions = sessions[person.ID]
+		row := Person{person.ID, person.Name, person.Email, len(passkeys), slices.Contains(blocked, person.ID), person.ID == me.ID, []Session{}}
+		if !row.Self {
+			row.Sessions = orEmpty(sessions[person.ID])
 		}
-		data.People = append(data.People, row)
+		out.People = append(out.People, row)
 	}
-	return data, nil
+	return out, nil
 }
 
 // allSessions returns both servers' sessions by person, newest first.
-func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]sessionRow, error) {
+func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]Session, error) {
 	local, err := s.Store.Sessions(ctx)
 	if err != nil {
 		return nil, err
@@ -102,7 +98,7 @@ func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]ses
 			return nil, err
 		}
 	}
-	byPerson := map[string][]sessionRow{}
+	byPerson := map[string][]Session{}
 	for i, session := range append(local, remote...) {
 		where := host(s.Config.Issuer)
 		switch {
@@ -111,10 +107,31 @@ func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]ses
 		case session.Portal:
 			where = host(s.Config.Portal.URL)
 		}
-		byPerson[session.Person] = append(byPerson[session.Person], sessionRow{session, where, session.ID == me.Session})
+		apps := make([]string, len(session.Apps))
+		for i, app := range session.Apps {
+			apps[i] = s.appName(app)
+		}
+		byPerson[session.Person] = append(byPerson[session.Person],
+			Session{session.ID, session.Agent, where, session.Created, session.ID == me.Session, apps})
 	}
-	for _, rows := range byPerson {
-		slices.SortStableFunc(rows, func(a, b sessionRow) int { return cmp.Compare(b.Created, a.Created) })
+	for _, list := range byPerson {
+		slices.SortStableFunc(list, func(a, b Session) int { return cmp.Compare(b.Created, a.Created) })
 	}
 	return byPerson, nil
+}
+
+// appName returns an app's name, or its ID if this server doesn't have it.
+func (s *Server) appName(id string) string {
+	if app := s.Config.App(id); app != nil {
+		return app.Name
+	}
+	return id
+}
+
+// orEmpty makes a missing list an empty one, since JSON would call it null.
+func orEmpty(list []Session) []Session {
+	if list == nil {
+		return []Session{}
+	}
+	return list
 }

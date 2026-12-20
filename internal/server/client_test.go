@@ -10,7 +10,6 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -126,12 +125,12 @@ func (b *browser) visit(address string) { b.get(address) }
 
 func (b *browser) prove(origin, action, target string, key *testkit.Passkey) fields {
 	b.t.Helper()
-	ask := fields{}
-	if origin == testkit.Portal {
-		ask = fields{"action": action, "target": target}
+	path, ask := "/api/sign-in/ask", any(nil)
+	if action != "" {
+		path, ask = "/api/confirm/ask", fields{"action": action, "target": target}
 	}
 	var p prompt
-	if status := b.post(origin+"/passkey/ask", ask, &p); status != http.StatusOK {
+	if status := b.post(origin+path, ask, &p); status != http.StatusOK {
 		b.t.Fatalf("asking for a passkey: %d", status)
 	}
 	return fields{"id": p.ID, "answer": json.RawMessage(key.Answer(b.t, origin, p.Options))}
@@ -142,7 +141,7 @@ func (b *browser) signIn(origin string, key *testkit.Passkey) (int, string) {
 	b.t.Helper()
 	b.visit(origin + "/")
 	var out struct{ Session string }
-	status := b.post(origin+"/passkey/sign-in", b.prove(origin, "", "", key), &out)
+	status := b.post(origin+"/api/sign-in", b.prove(origin, "", "", key), &out)
 	return status, out.Session
 }
 
@@ -151,11 +150,11 @@ func (b *browser) recover(line string) (int, *testkit.Passkey) {
 	b.t.Helper()
 	b.visit(testkit.Portal + "/recover")
 	var out struct{ Prompt prompt }
-	if status := b.post(testkit.Portal+"/recover", fields{"line": line, "name": "phone"}, &out); status != http.StatusOK {
+	if status := b.post(testkit.Portal+"/api/recover/begin", fields{"line": line, "name": "phone"}, &out); status != http.StatusOK {
 		return status, nil
 	}
 	key := testkit.NewPasskey()
-	status := b.post(testkit.Portal+"/recover/add", fields{
+	status := b.post(testkit.Portal+"/api/recover/add", fields{
 		"line": line, "name": "key", "id": out.Prompt.ID, "answer": json.RawMessage(key.Register(b.t, testkit.Portal, out.Prompt.Options)),
 	}, nil)
 	return status, key
@@ -203,7 +202,7 @@ func (b *browser) begin(pairs ...string) string {
 func (b *browser) open(request, session string) string {
 	b.t.Helper()
 	var out struct{ Next string }
-	if status := b.post(testkit.Issuer+"/continue", fields{"request": request, "session": session}, &out); status != http.StatusOK {
+	if status := b.post(testkit.Issuer+"/api/requests/"+request+"/continue", fields{"session": session}, &out); status != http.StatusOK {
 		b.t.Fatalf("continue: %d", status)
 	}
 	_, next, body := b.get(testkit.Issuer + out.Next)
@@ -259,10 +258,14 @@ func (s *Server) userinfo(t *testing.T, token string) (int, fields) {
 
 // keysOn lists the passkeys the portal shows.
 func (b *browser) keysOn() []string {
-	_, _, body := b.get(testkit.Portal + "/")
+	var answer struct {
+		Portal struct{ Passkeys []struct{ ID string } }
+	}
+	_, _, body := b.get(testkit.Portal + "/api/portal")
+	_ = json.Unmarshal([]byte(body), &answer) // someone signed out has no keys
 	var keys []string
-	for _, match := range regexp.MustCompile(`data-rename="([^"]+)"`).FindAllStringSubmatch(body, -1) {
-		keys = append(keys, match[1])
+	for _, key := range answer.Portal.Passkeys {
+		keys = append(keys, key.ID)
 	}
 	return keys
 }

@@ -48,7 +48,7 @@ func TestSignInToAnApp(t *testing.T) {
 
 	// A second app visit needs no passkey, but still a choice of account.
 	request = b.begin()
-	if _, _, body := b.get(testkit.Issuer + "/login?request=" + request); !strings.Contains(body, "Choose an account") {
+	if _, _, body := b.get(testkit.Issuer + "/api/requests/" + request); !strings.Contains(body, "ada@example.com") {
 		t.Error("the signed-in account isn't offered")
 	}
 	b.open(request, session)
@@ -153,17 +153,17 @@ func TestRequestStaysInItsBrowser(t *testing.T) {
 	attacker := newBrowser(t, s.Server)
 	request := attacker.begin()
 
-	if status, _, _ := victim.get(testkit.Issuer + "/login?request=" + request); status != http.StatusBadRequest {
+	if status, _, _ := victim.get(testkit.Issuer + "/api/requests/" + request); status != http.StatusBadRequest {
 		t.Errorf("the victim's browser opened the attacker's request: %d", status)
 	}
-	if status := victim.post(testkit.Issuer+"/continue", fields{"request": request, "session": session}, nil); status == http.StatusOK {
+	if status := victim.post(testkit.Issuer+"/api/requests/"+request+"/continue", fields{"session": session}, nil); status == http.StatusOK {
 		t.Error("the victim could finish the attacker's request")
 	}
 	mine := victim.begin()
-	if status := attacker.post(testkit.Issuer+"/continue", fields{"request": mine, "session": session}, nil); status == http.StatusOK {
+	if status := attacker.post(testkit.Issuer+"/api/requests/"+mine+"/continue", fields{"session": session}, nil); status == http.StatusOK {
 		t.Error("the attacker could use the victim's session")
 	}
-	victim.post(testkit.Issuer+"/continue", fields{"request": mine, "session": session}, nil)
+	victim.post(testkit.Issuer+"/api/requests/"+mine+"/continue", fields{"session": session}, nil)
 	if status, next, _ := attacker.get(testkit.Issuer + "/authorize/callback?id=" + mine); status != http.StatusBadRequest || next != nil {
 		t.Errorf("the attacker collected the victim's code: %d %v", status, next)
 	}
@@ -178,7 +178,7 @@ func TestAccessAndAge(t *testing.T) {
 
 	refused := func(t *testing.T, b *browser, session string, want int, pairs ...string) {
 		t.Helper()
-		status := b.post(testkit.Issuer+"/continue", fields{"request": b.begin(pairs...), "session": session}, nil)
+		status := b.post(testkit.Issuer+"/api/requests/"+b.begin(pairs...)+"/continue", fields{"session": session}, nil)
 		if status != want {
 			t.Errorf("got %d, want %d", status, want)
 		}
@@ -212,7 +212,7 @@ func TestAgeIsCheckedWhenAnswered(t *testing.T) {
 	_, old := ada.signIn(testkit.Issuer, key)
 	request := ada.begin("max_age", "1")
 	time.Sleep(1100 * time.Millisecond)
-	if status := ada.post(testkit.Issuer+"/continue", fields{"request": request, "session": old}, nil); status != http.StatusConflict {
+	if status := ada.post(testkit.Issuer+"/api/requests/"+request+"/continue", fields{"session": old}, nil); status != http.StatusConflict {
 		t.Errorf("a sign-in that got too old: %d", status)
 	}
 	_, fresh := ada.signIn(testkit.Issuer, key)
@@ -226,7 +226,7 @@ func TestFinishedRequest(t *testing.T) {
 	_, session := ada.signIn(testkit.Issuer, key)
 	request := ada.begin()
 	ada.open(request, session)
-	if status, next, _ := ada.get(testkit.Issuer + "/login?request=" + request); status != http.StatusConflict || next != nil {
+	if status, next, _ := ada.get(testkit.Issuer + "/api/requests/" + request); status != http.StatusConflict || next != nil {
 		t.Errorf("going back: %d %v", status, next)
 	}
 }

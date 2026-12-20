@@ -1,0 +1,128 @@
+import { Refused } from "./api";
+
+type Child = Node | string | false | undefined;
+
+/** Finds an element that index.html has. */
+function find<E extends Element>(selector: string): E {
+  const found = document.querySelector<E>(selector);
+  if (!found) throw new Error(`index.html has no ${selector}`);
+  return found;
+}
+
+const main = find<HTMLElement>("main");
+const bar = find<HTMLElement>("header");
+const token = find<SVGElement>(".token");
+const brand = document.title;
+const status = h("p", { className: "status", role: "status" });
+
+/** Makes an element. Text is only ever text, never HTML. */
+export function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  properties: Partial<HTMLElementTagNameMap[K]> = {},
+  ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const element = Object.assign(document.createElement(tag), properties);
+  element.append(...children.filter((child) => child !== undefined && child !== false));
+  return element;
+}
+
+/** Makes a button that runs one task at a time. */
+export const button = (label: string, className: string, task: () => Promise<unknown>, ...children: Child[]) =>
+  h("button", { className, onclick: () => void run(task) }, ...(children.length ? children : [label]));
+
+/** Puts new content on the page, moving smoothly where the browser can. */
+async function change(update: () => void) {
+  if (!document.startViewTransition) return update();
+  const transition = document.startViewTransition(update);
+  transition.ready.catch(() => {}); // it may skip the motion, but not the update
+  await transition.updateCallbackDone;
+}
+
+/** Shows a card in the middle of the page. Its first focusable element with autofocus gets the focus. */
+export const showCard = (title: string, look: "" | "joined" | "broken", ...content: Child[]) =>
+  change(() => {
+    document.title = `${title} · ${brand}`;
+    main.className = `card sign-in ${look}`;
+    bar.hidden = true;
+    main.replaceChildren(token, h("h1", {}, title), ...content.filter((child) => child !== undefined && child !== false), status);
+    main.querySelector<HTMLElement>("[autofocus]")?.focus();
+  });
+
+/** Shows sections under a bar. */
+export const showSections = (title: string, corner: Child, ...sections: Node[]) =>
+  change(() => {
+    document.title = `${title} · ${brand}`;
+    main.className = "portal";
+    bar.hidden = false;
+    bar.replaceChildren(token, h("strong", {}, brand), ...(corner ? [corner] : []));
+    main.replaceChildren(...sections, status);
+  });
+
+/** Says what happened. */
+export function say(text: string, failed = false) {
+  status.textContent = text;
+  status.classList.toggle("failed", failed);
+}
+
+/** Puts an error in words for the person. */
+export function explain(error: unknown): string {
+  if (error instanceof DOMException && error.name === "NotAllowedError") return "No passkey was used. Try again.";
+  if (error instanceof DOMException && error.name === "InvalidStateError") return "This device already has a passkey for this account.";
+  if (error instanceof Refused) return error.message;
+  console.error(error);
+  return "Something went wrong. Try again.";
+}
+
+/** Runs one task at a time, with the token showing that it waits. */
+async function run(task: () => Promise<unknown>) {
+  const focused = document.activeElement;
+  const buttons = [...document.querySelectorAll("button")].filter((button) => !button.disabled);
+  for (const button of buttons) button.disabled = true;
+  document.body.classList.remove("broken");
+  document.body.classList.add("waiting");
+  say("");
+  try {
+    await task();
+  } catch (error) {
+    document.body.classList.add("broken");
+    say(explain(error), true);
+  } finally {
+    document.body.classList.remove("waiting");
+    for (const button of buttons) button.disabled = false;
+    if (focused instanceof HTMLElement && focused.isConnected) focused.focus();
+  }
+}
+
+/** Joins the token's halves, then lets the person see it. */
+export async function join() {
+  document.body.classList.remove("waiting");
+  main.classList.add("joined");
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!calm) await new Promise((done) => setTimeout(done, 750));
+}
+
+/** Leaves for another page. It never finishes, so nothing can be pressed while that one loads. */
+export function leave(to: string): Promise<never> {
+  location.replace(to);
+  return new Promise(() => {});
+}
+
+/** Opens a dialog. Returns whether it was accepted and, if a name was asked for, what was typed. */
+export function ask(question: { title: string; text?: string; accept: string; name?: string }) {
+  const input = h("input", { maxLength: 60, autocomplete: "off", required: true, value: question.name ?? "" });
+  const dialog = h("dialog", {}, h("form", { method: "dialog" },
+    h("h2", {}, question.title),
+    question.text !== undefined && h("p", {}, question.text),
+    question.name !== undefined && h("label", {}, "Name ", input),
+    h("menu", {},
+      h("button", { className: "primary", value: "ok" }, question.accept),
+      h("button", { className: "quiet", value: "", formNoValidate: true }, "Cancel"))));
+  document.body.append(dialog);
+  dialog.showModal();
+  return new Promise<string | null>((done) => {
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      done(dialog.returnValue === "ok" ? input.value : null);
+    });
+  });
+}

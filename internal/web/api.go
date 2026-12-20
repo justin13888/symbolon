@@ -1,0 +1,150 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
+
+	"github.com/justin13888/symbolon/internal/passkey"
+	"github.com/justin13888/symbolon/internal/provider"
+	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/telemetry"
+)
+
+// body is a JSON request or answer.
+type body[T any] struct{ Body T }
+
+// Empty is the answer of an action that has nothing to say.
+type Empty struct{}
+
+// newAPI returns an API on mux. Its description is committed as ui/openapi.json, and isn't served.
+func newAPI(mux *http.ServeMux) huma.API {
+	huma.DefaultArrayNullable = false // no answer has a null list
+	c := huma.DefaultConfig("symbolon", "1")
+	c.CreateHooks, c.OpenAPIPath, c.DocsPath, c.SchemasPath = nil, "", "", ""
+	return humago.New(mux, c)
+}
+
+// Describe returns the OpenAPI description of both hosts' endpoints.
+func Describe() ([]byte, error) {
+	s, api := &Server{}, newAPI(http.NewServeMux())
+	s.sharedAPI(api, false)
+	s.signInAPI(api)
+	s.portalAPI(api)
+	raw, err := json.MarshalIndent(api.OpenAPI(), "", "  ")
+	return append(raw, '\n'), err
+}
+
+// handle registers one operation. Its types are the contract: they check requests, and the pages' types come from them.
+func handle[In, Out any](s *Server, api huma.API, method, path, id string, do func(context.Context, *In) (*Out, error)) {
+	huma.Register(api, huma.Operation{OperationID: id, Method: method, Path: path, MaxBodyBytes: maxBody},
+		func(ctx context.Context, in *In) (*body[Out], error) {
+			out, err := do(ctx, in)
+			if err != nil {
+				p := s.explain(ctx, err)
+				return nil, huma.NewError(p.status, p.text)
+			}
+			return &body[Out]{*out}, nil
+		})
+}
+
+// sharedAPI is what both hosts' pages need: signing in and out.
+func (s *Server) sharedAPI(api huma.API, portal bool) {
+	handle(s, api, http.MethodPost, "/api/sign-in/ask", "askSignIn", func(ctx context.Context, _ *struct{}) (*passkey.Question, error) {
+		return s.Passkeys.Ask(ctx, browser(ctx), "", signIn)
+	})
+	handle(s, api, http.MethodPost, "/api/sign-in", "signIn", func(ctx context.Context, in *struct {
+		Agent string `header:"User-Agent" hidden:"true"`
+		Body  Answered
+	},
+	) (*Opened, error) {
+		return s.startSession(ctx, in.Body, in.Agent, portal)
+	})
+	handle(s, api, http.MethodPost, "/api/sign-out", "signOut", func(ctx context.Context, in *body[OfSession]) (*Empty, error) {
+		return s.signOut(ctx, in.Body.Session, portal)
+	})
+}
+
+// Answered is a passkey's answer to a prompt.
+type Answered struct {
+	ID     string          `json:"id"`
+	Answer json.RawMessage `json:"answer" doc:"What the browser's passkey API returned, as JSON."`
+}
+
+// OfSession names a session.
+type OfSession struct {
+	Session string `json:"session"`
+}
+
+// Opened is a new session.
+type Opened = OfSession
+
+// startSession checks a sign-in answer and starts a session with it.
+func (s *Server) startSession(ctx context.Context, in Answered, agent string, portal bool) (*Opened, error) {
+	person, key, err := s.Passkeys.Check(ctx, browser(ctx), signIn, in.ID, in.Answer)
+	if err != nil {
+		return nil, err
+	}
+	id, err := s.Store.CreateSession(ctx, browser(ctx), person.ID, key, agentName(agent), portal, time.Duration(s.Config.Session))
+	if err != nil {
+		return nil, err
+	}
+	s.Events.Record(ctx, telemetry.SignedIn, "person", person.ID, "portal", portal)
+	return &Opened{id}, nil
+}
+
+// signOut ends every session of one person in this browser.
+func (s *Server) signOut(ctx context.Context, id string, portal bool) (*Empty, error) {
+	session, err := s.ownSession(ctx, id, portal)
+	if err != nil {
+		return nil, err
+	}
+	s.Events.Record(ctx, telemetry.SessionEnded, "person", session.Person, "by", session.Person)
+	return &Empty{}, s.Store.EndBrowserSessions(ctx, browser(ctx), session.Person)
+}
+
+// problem is an error meant for the person at the page.
+type problem struct {
+	status int
+	text   string
+}
+
+// Error is the text the person sees.
+func (p problem) Error() string { return p.text }
+
+// explain turns an error into what the page shows, and logs the ones that are the server's fault.
+func (s *Server) explain(ctx context.Context, err error) problem {
+	var known problem
+	switch {
+	case errors.As(err, &known):
+		return known
+	case errors.Is(err, passkey.ErrRefused):
+		s.Events.Record(ctx, telemetry.SignInFailed, "error", err)
+		return problem{http.StatusForbidden, "That passkey wasn't accepted. Try again."}
+	case errors.Is(err, store.ErrBlocked):
+		s.Events.Record(ctx, telemetry.SignInFailed, "error", err)
+		return problem{http.StatusForbidden, "This account is blocked. Ask an admin."}
+	case errors.Is(err, provider.ErrNoAccess):
+		return problem{http.StatusForbidden, "This account has no access to that app. Ask an admin."}
+	case errors.Is(err, provider.ErrTooOld):
+		return problem{http.StatusConflict, "This app wants a fresh sign-in. Reload the page."}
+	case errors.Is(err, store.ErrTooFew):
+		return problem{http.StatusConflict, "You need at least two passkeys. Add another first."}
+	case errors.Is(err, store.ErrTooMany):
+		return problem{http.StatusConflict, "You have as many passkeys as allowed. Remove one first."}
+	case errors.Is(err, store.ErrUsed):
+		return problem{http.StatusConflict, "This was already used."}
+	case errors.Is(err, store.ErrNotFound):
+		return problem{http.StatusNotFound, "That no longer exists. Reload the page."}
+	case errors.Is(err, store.ErrTooLong):
+		return problem{http.StatusBadRequest, "The request is too long."}
+	}
+	slog.ErrorContext(ctx, "request failed", "error", err)
+	return problem{http.StatusInternalServerError, "Something went wrong. Try again."}
+}
