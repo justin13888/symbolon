@@ -41,7 +41,7 @@ line_key = "${symbolon("public", "--key", lineKey).trim()}"
 [[app]]
 id = "notes"
 name = "Notes"
-secret = "${file("notes", "a secret of at least 32 characters")}"
+secret_sha256 = "${"a1".repeat(32)}"
 redirect_uris = ["${app}"]
 without_pkce = true
 `);

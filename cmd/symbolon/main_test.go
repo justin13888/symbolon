@@ -53,7 +53,7 @@ func TestCommands(t *testing.T) {
 			t.Errorf("%s: %s", args[0], got)
 		}
 	}
-	if got := symbolon(t, "keygen", "secret"); len(got) != 53 {
+	if got := symbolon(t, "keygen", "secret"); len(got) != 53 { // 52 letters of 5 bits, and a new line
 		t.Errorf("secret: %d characters", len(got))
 	}
 }

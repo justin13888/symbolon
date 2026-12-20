@@ -44,8 +44,9 @@ replica_key = "symbolon-public-v1.…"
 [[app]]
 id = "notes"
 name = "Notes"
-# A file with at least 32 characters.
-secret = "/etc/symbolon/apps/notes"
+# The SHA-256 of the app's secret. `symbolon keygen secret` prints both. Never choose a secret yourself: this hash is fast
+# to try guesses against, so only a random one of 32 bytes or more is safe behind it.
+secret_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 redirect_uris = ["https://notes.example.com/callback"]
 post_logout_redirect_uris = ["https://notes.example.com/"]
 session = "720h"

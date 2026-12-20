@@ -97,7 +97,8 @@ func Configs(t *testing.T) (portal, replica *config.Config, keys Keys) {
 	if keys.Replica, err = hybrid.GenerateKey(); err != nil {
 		t.Fatal(err)
 	}
-	secret := write("secret", Secret)
+	sum := sha256.Sum256([]byte(Secret))
+	secret := hex.EncodeToString(sum[:])
 	common := fmt.Sprintf(`
 rp_id = "example.com"
 session = "12h"
@@ -109,13 +110,13 @@ name = "Example"
 [[app]]
 id = "notes"
 name = "Notes"
-secret = %q
+secret_sha256 = %q
 redirect_uris = ["https://notes.example.com/callback"]
 post_logout_redirect_uris = ["https://notes.example.com/"]
 [[app]]
 id = "short"
 name = "Short"
-secret = %q
+secret_sha256 = %q
 session = "1ms"
 without_pkce = true
 redirect_uris = ["https://short.example.com/callback"]

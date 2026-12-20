@@ -50,7 +50,7 @@ replica_key = "` + replica.Public().String() + `"
 [[app]]
 id = "notes"
 name = "Notes"
-secret = "DIR/secret"
+secret_sha256 = "` + strings.Repeat("a1", 32) + `"
 redirect_uris = ["https://notes.example.com/callback"]
 `
 	portalTable := valid[strings.Index(valid, "[portal]"):strings.Index(valid, "[[app]]")]
@@ -67,7 +67,11 @@ redirect_uris = ["https://notes.example.com/callback"]
 		{"portal and replica", "[[app]]", "[replica]\nkey = \"\"\n[[app]]", "exactly one"},
 		{"bad accent", `name = "Example"`, "name = \"Example\"\naccent = \"red;\"", "brand.accent"},
 		{"http redirect", "https://notes", "http://notes", "must be an https URL"},
-		{"missing secret", "DIR/secret", "DIR/none", "secret:"},
+		{"no secret", "secret_sha256", "# secret_sha256", "secret_sha256 must be"},
+		{"a secret instead of its hash", strings.Repeat("a1", 32), "a secret of at least 32 characters", "secret_sha256 must be"},
+		{"a short hash", strings.Repeat("a1", 32), strings.Repeat("a1", 31), "secret_sha256 must be"},
+		{"a secret's file", "secret_sha256", "secret", "unknown setting app.secret"},
+		{"two apps with one ID", "[[app]]", "[[app]]\nid = \"notes\"\n[[app]]", "id must be unique"},
 		{"replica without a port", "10.0.0.2:9443", "10.0.0.2", "portal.replica.address"},
 		{"replica's issuer with a slash", "auth2.example.com", "auth2.example.com/", "portal.replica.issuer"},
 		{"replica is itself", "auth2.example.com", "auth.example.com", "must be the other server's"},
@@ -84,7 +88,6 @@ redirect_uris = ["https://notes.example.com/callback"]
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			write(t, dir, "signing.pem", signing)
-			write(t, dir, "secret", strings.Repeat("s", 32)+"\n")
 			write(t, dir, "sync.key", sync.Encode())
 			write(t, dir, "line.key", recovery.Encode())
 			write(t, dir, "config.toml", strings.ReplaceAll(strings.Replace(valid, tt.old, tt.new, 1), "DIR", dir))
@@ -93,8 +96,8 @@ redirect_uris = ["https://notes.example.com/callback"]
 				if err == nil || !strings.Contains(err.Error(), tt.want) {
 					t.Fatalf("got %v, want an error with %q", err, tt.want)
 				}
-				if strings.Contains(err.Error(), sync.Encode()) {
-					t.Error("the error holds a private key")
+				if strings.Contains(err.Error(), sync.Encode()) || strings.Contains(err.Error(), "a secret of") {
+					t.Error("the error holds a secret")
 				}
 				return
 			}

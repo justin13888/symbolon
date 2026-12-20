@@ -75,7 +75,7 @@ func (c *check) Run() error {
 type keygen struct {
 	Signing signingKey `cmd:"" help:"A key for signing_keys."`
 	Hybrid  hybridKey  `cmd:"" help:"A key for signed lines, or for a replica."`
-	Secret  newSecret  `cmd:"" help:"A secret for a machine account, and the entry its account needs."`
+	Secret  newSecret  `cmd:"" help:"A secret for an app or a machine, and the hash of it to configure."`
 }
 
 // signingKey is the command that makes a key for signing ID tokens.
@@ -107,18 +107,18 @@ func (hybridKey) Run() error {
 	return nil
 }
 
-// newSecret is the command that makes a machine's secret.
+// newSecret is the command that makes an app's or a machine's secret.
 type newSecret struct {
-	Days int `default:"365" help:"How many days it works."`
+	Days int `default:"365" help:"How many days a machine's works. An app's works until it's replaced."`
 }
 
-// Run prints the secret alone on standard output, and what the account keeps of it on standard error.
+// Run prints the secret alone on standard output, and what this server keeps of it on standard error.
 func (c *newSecret) Run() error {
 	if c.Days < 1 {
 		return errors.New("a secret must work for at least a day")
 	}
 	text, kept := accounts.NewSecret(time.Now().AddDate(0, 0, c.Days))
-	fmt.Fprintf(os.Stderr, "[[secrets]]\nhash = %q\nexpires = %s\n", kept.Hash, kept.Expires.Format(time.RFC3339))
+	fmt.Fprintf(os.Stderr, "# For an app, in the configuration:\nsecret_sha256 = %q\n\n# For a machine, in its account:\n[[secrets]]\nhash = %q\nexpires = %s\n", kept.Hash, kept.Hash, kept.Expires.Format(time.RFC3339))
 	fmt.Println(text)
 	return nil
 }

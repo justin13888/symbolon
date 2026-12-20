@@ -81,9 +81,10 @@ type Replica struct {
 
 // App is one application that signs people in here.
 type App struct {
-	ID                     string   `toml:"id"`
-	Name                   string   `toml:"name"`
-	SecretFile             string   `toml:"secret"`
+	ID   string `toml:"id"`
+	Name string `toml:"name"`
+	// SecretText is the SHA-256 of the app's secret in hex. A hash this fast protects only a secret that's random.
+	SecretText             string   `toml:"secret_sha256"`
 	RedirectURIs           []string `toml:"redirect_uris"`
 	PostLogoutRedirectURIs []string `toml:"post_logout_redirect_uris"`
 	// Session overrides the server's default.
@@ -294,7 +295,7 @@ func KeyID(key *rsa.PrivateKey) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// checkApps loads each app's secret, and refuses settings that would weaken its sign-in.
+// checkApps reads each app's secret hash, and refuses settings that would weaken its sign-in.
 func (c *Config) checkApps() error {
 	var errs []error
 	seen := map[string]bool{}
@@ -312,13 +313,11 @@ func (c *Config) checkApps() error {
 		if app.Session == 0 {
 			app.Session = c.Session
 		}
-		secret, err := os.ReadFile(app.SecretFile)
-		if err != nil {
-			fail("secret: %w", err)
-		} else if len(strings.TrimSpace(string(secret))) < 32 {
-			fail("secret must be at least 32 characters")
+		if sum, err := hex.DecodeString(app.SecretText); err != nil || len(sum) != sha256.Size {
+			fail("secret_sha256 must be the hash that `symbolon keygen secret` prints") // not repeated: it may be the secret
+		} else {
+			app.SecretHash = [sha256.Size]byte(sum)
 		}
-		app.SecretHash = sha256.Sum256([]byte(strings.TrimSpace(string(secret))))
 		if len(app.RedirectURIs) == 0 {
 			fail("redirect_uris is required")
 		}
