@@ -84,7 +84,7 @@ passkeys and accounts that were removed. Before anyone can reach it:
    stolen.
 3. Wait until the lines signed since the backup have expired, at most 30 minutes: the server has forgotten which were used.
 
-The replica takes the restored accounts with the next copy. If it's the replica that was restored, do step 1 and wait for a
+A restored portal sends its accounts to the replica as soon as it starts, so stop the replica until step 2 is done. If it's the replica that was restored, do step 1 and wait for a
 copy, which brings the rest up to date.
 
 ## Swapping versions
