@@ -1,4 +1,4 @@
-# Every setting. `symbolon check -config FILE` finds what's wrong with a file.
+# Every setting. `symbolon check --config FILE` finds what's wrong with a file.
 
 issuer = "https://auth.example.com"
 # The domain passkeys belong to. Servers that share passkeys share this.

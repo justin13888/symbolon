@@ -7,15 +7,14 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
-	"errors"
-	"flag"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
+
+	"github.com/alecthomas/kong"
 
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/hybrid"
@@ -23,115 +22,115 @@ import (
 	"github.com/justin13888/symbolon/internal/server"
 )
 
-var errUsage = errors.New(strings.TrimSpace(`usage:
-  symbolon serve -config FILE
-  symbolon check -config FILE              check a configuration and everything it names
-  symbolon keygen signing                  print a key for signing_keys
-  symbolon keygen hybrid                   print a private key for recovery or a replica
-  symbolon public -key FILE                print the public half of a hybrid key
-  symbolon recover -key FILE -portal URL -email EMAIL [-purpose add-passkey|unblock]
-                                           print a recovery line
-`))
+// cli is every command and its flags.
+type cli struct {
+	Serve   serve       `cmd:"" help:"Run the server."`
+	Check   check       `cmd:"" help:"Check a configuration and every file it names."`
+	Keygen  keygen      `cmd:"" help:"Print a new private key."`
+	Public  publicKey   `cmd:"" help:"Print the public half of a hybrid key."`
+	Recover recoverLine `cmd:"" help:"Print a recovery line, which works once for 30 minutes."`
+}
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "symbolon:", err)
-		os.Exit(1)
-	}
+	command := kong.Parse(&cli{}, kong.Description("Passkey-only OpenID Connect provider."), kong.UsageOnError())
+	command.FatalIfErrorf(command.Run())
 }
 
-func run(args []string) error {
-	if len(args) == 0 {
-		return errUsage
-	}
-	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
-	configPath := flags.String("config", "", "configuration file")
-	keyPath := flags.String("key", "", "private key file")
-	portal := flags.String("portal", "", "the portal's URL")
-	email := flags.String("email", "", "the person's exact email")
-	purpose := flags.String("purpose", string(recovery.AddPasskey), "add-passkey or unblock")
-
-	if args[0] == "keygen" && len(args) == 2 {
-		return keygen(args[1])
-	}
-	if err := flags.Parse(args[1:]); err != nil {
-		return err
-	}
-	if flags.NArg() > 0 {
-		return errUsage
-	}
-	switch args[0] {
-	case "serve":
-		return serve(*configPath)
-	case "check":
-		_, err := config.Load(*configPath)
-		return err
-	case "public":
-		key, err := readKey(*keyPath)
-		if err != nil {
-			return err
-		}
-		fmt.Println(key.Public())
-		return nil
-	case "recover":
-		key, err := readKey(*keyPath)
-		if err != nil {
-			return err
-		}
-		now := time.Now()
-		line, err := recovery.Sign(key, *portal, recovery.Purpose(*purpose), *email, now)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(os.Stderr, "%s for %s at %s, until %s\n", *purpose, *email, *portal, now.Add(recovery.Lifetime).Format(time.TimeOnly))
-		fmt.Println(line)
-		return nil
-	}
-	return errUsage
+type serve struct {
+	Config string `required:"" type:"existingfile" placeholder:"FILE" help:"Configuration file."`
 }
 
-func serve(path string) error {
+// Run serves until the process is told to stop.
+func (c *serve) Run() error {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
-	c, err := config.Load(path)
+	loaded, err := config.Load(c.Config)
 	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	s, err := server.New(ctx, c)
+	s, err := server.New(ctx, loaded)
 	if err != nil {
 		return err
 	}
 	return s.Run(ctx)
 }
 
-func readKey(path string) (*hybrid.PrivateKey, error) {
-	text, err := os.ReadFile(path) //nolint:gosec // the caller's own file
-	if err != nil {
-		return nil, err
-	}
-	return hybrid.ParsePrivateKey(string(text))
+type check struct {
+	Config string `required:"" type:"existingfile" placeholder:"FILE" help:"Configuration file."`
 }
 
-func keygen(kind string) error {
-	switch kind {
-	case "signing":
-		key, err := rsa.GenerateKey(rand.Reader, 3072)
-		if err != nil {
-			return err
-		}
-		der, err := x509.MarshalPKCS8PrivateKey(key)
-		if err != nil {
-			return err
-		}
-		return pem.Encode(os.Stdout, &pem.Block{Type: "PRIVATE KEY", Bytes: der})
-	case "hybrid":
-		key, err := hybrid.GenerateKey()
-		if err != nil {
-			return err
-		}
-		fmt.Println(key.Encode())
-		return nil
+// Run loads the configuration and reports every problem.
+func (c *check) Run() error {
+	_, err := config.Load(c.Config)
+	return err
+}
+
+type keygen struct {
+	Signing signingKey `cmd:"" help:"A key for signing_keys."`
+	Hybrid  hybridKey  `cmd:"" help:"A key for recovery lines, or for a replica."`
+}
+
+type signingKey struct{}
+
+// Run prints an RSA key as PEM.
+func (signingKey) Run() error {
+	key, err := rsa.GenerateKey(rand.Reader, 3072)
+	if err != nil {
+		return err
 	}
-	return errUsage
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return err
+	}
+	return pem.Encode(os.Stdout, &pem.Block{Type: "PRIVATE KEY", Bytes: der})
+}
+
+type hybridKey struct{}
+
+// Run prints an Ed25519 and ML-DSA-65 key pair as one line.
+func (hybridKey) Run() error {
+	key, err := hybrid.GenerateKey()
+	if err != nil {
+		return err
+	}
+	fmt.Println(key.Encode())
+	return nil
+}
+
+type publicKey struct {
+	Key []byte `required:"" type:"filecontent" placeholder:"FILE" help:"Private key file, or - for standard input."`
+}
+
+// Run prints the half of the key that goes in a configuration.
+func (c *publicKey) Run() error {
+	key, err := hybrid.ParsePrivateKey(string(c.Key))
+	if err != nil {
+		return err
+	}
+	fmt.Println(key.Public())
+	return nil
+}
+
+type recoverLine struct {
+	Key     []byte           `required:"" type:"filecontent" placeholder:"FILE" help:"Recovery key file, or - for standard input."`
+	Portal  string           `required:"" placeholder:"URL" help:"The portal's URL."`
+	Email   string           `required:"" placeholder:"EMAIL" help:"The person's exact email."`
+	Purpose recovery.Purpose `enum:"add-passkey,unblock" default:"add-passkey" help:"One of: ${enum}."`
+}
+
+// Run prints the line alone on standard output, and what it allows on standard error.
+func (c *recoverLine) Run() error {
+	key, err := hybrid.ParsePrivateKey(string(c.Key))
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	line, err := recovery.Sign(key, c.Portal, c.Purpose, c.Email, now)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "%s for %s at %s, until %s\n", c.Purpose, c.Email, c.Portal, now.Add(recovery.Lifetime).Format(time.TimeOnly))
+	fmt.Println(line)
+	return nil
 }

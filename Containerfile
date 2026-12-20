@@ -11,4 +11,4 @@ FROM scratch
 COPY --from=build /symbolon /symbolon
 USER 65532:65532
 ENTRYPOINT ["/symbolon"]
-CMD ["serve", "-config", "/etc/symbolon/config.toml"]
+CMD ["serve", "--config", "/etc/symbolon/config.toml"]
