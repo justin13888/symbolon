@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strings"
@@ -224,6 +225,23 @@ func TestOversizedRequestIsRefused(t *testing.T) {
 	_, next, _ := b.get(authorize("state", strings.Repeat("<", 8<<10)))
 	if next == nil || next.Query().Get("error") != "invalid_request" {
 		t.Errorf("got %.200v", next)
+	}
+}
+
+// An app drops its session on invalid_grant, so a fault here must not look like one.
+func TestFaultIsNotAnEndedSession(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	_, session := b.signIn(testkit.Issuer, key)
+	got := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+	_ = s.store.Close()
+	if again := s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", got.Refresh); again.Error != "server_error" {
+		t.Errorf("got %+v", again)
+	}
+	s.userinfo(t, got.Access)
+	w := httptest.NewRecorder()
+	if err := s.events.Write(w, nil); err != nil || !strings.Contains(w.Body.String(), `{event="internal_error"} 2`) {
+		t.Errorf("not counted: %v", w.Body)
 	}
 }
 

@@ -109,8 +109,23 @@ func (s *Server) headers(next http.Handler) http.Handler {
 			h.Set("Strict-Transport-Security", "max-age=63072000")
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-		next.ServeHTTP(w, r)
+		answer := &watched{ResponseWriter: w}
+		next.ServeHTTP(answer, r)
+		if answer.status >= http.StatusInternalServerError {
+			s.Events.Record(r.Context(), telemetry.InternalError, "path", r.URL.Path)
+		}
 	})
+}
+
+// watched remembers the status.
+type watched struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *watched) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
 }
 
 // The __Host- prefix stops other subdomains from setting this cookie.

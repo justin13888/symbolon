@@ -30,12 +30,13 @@ const (
 	RecoveryRefused Event = "recovery_refused"
 	SnapshotRefused Event = "snapshot_refused"
 	SnapshotFailed  Event = "snapshot_failed"
+	InternalError   Event = "internal_error"
 )
 
 // events are listed at zero from the start, so an alert sees the first one as an increase.
 var events = []Event{
 	SignedIn, SignInFailed, AppOpened, AppRefused, CodeReplayed, PasskeyAdded, PasskeyRemoved, SessionEnded,
-	PersonBlocked, PersonUnblocked, RecoveryUsed, RecoveryRefused, SnapshotRefused, SnapshotFailed,
+	PersonBlocked, PersonUnblocked, RecoveryUsed, RecoveryRefused, SnapshotRefused, SnapshotFailed, InternalError,
 }
 
 // Recorder counts events. The zero value is ready to use.

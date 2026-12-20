@@ -112,7 +112,14 @@ func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 
 func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	switch grant := oidc.GrantType(r.FormValue("grant_type")); grant {
-	case oidc.GrantTypeCode, oidc.GrantTypeRefreshToken:
+	case oidc.GrantTypeRefreshToken:
+		// The library would call a fault here invalid_grant, and the app would drop a good session.
+		if _, err := p.storage.store.ByRefresh(r.Context(), r.FormValue("refresh_token")); err != nil && !errors.Is(err, store.ErrNotFound) {
+			op.RequestError(w, r, oidc.ErrServerError().WithParent(err), nil)
+			return
+		}
+		op.Exchange(w, r, p.op)
+	case oidc.GrantTypeCode:
 		op.Exchange(w, r, p.op)
 	default:
 		op.RequestError(w, r, oidc.ErrUnsupportedGrantType().WithDescription("%s not supported", grant), nil)

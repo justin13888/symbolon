@@ -89,7 +89,15 @@ func (s *storage) CreateAuthRequest(ctx context.Context, r *oidc.AuthRequest, hi
 	if errors.Is(err, store.ErrTooLong) {
 		return nil, oidc.ErrInvalidRequest().WithDescription("the request is too long")
 	}
+	s.fault(ctx, err)
 	return request, err
+}
+
+// fault counts an error that's this server's, where the library answers as if it were the app's.
+func (s *storage) fault(ctx context.Context, err error) {
+	if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrUsed) {
+		s.events.Record(ctx, telemetry.InternalError, "error", err)
+	}
 }
 
 func (s *storage) AuthRequestByID(ctx context.Context, id string) (op.AuthRequest, error) {
@@ -119,6 +127,7 @@ func (s *storage) AuthRequestByCode(ctx context.Context, code string) (op.AuthRe
 	if errors.Is(err, store.ErrUsed) {
 		s.events.Record(ctx, telemetry.CodeReplayed)
 	}
+	s.fault(ctx, err)
 	if err != nil {
 		return nil, err
 	}
@@ -196,6 +205,7 @@ func (s *storage) SetUserinfoFromRequest(_ context.Context, info *oidc.UserInfo,
 func (s *storage) SetUserinfoFromToken(ctx context.Context, info *oidc.UserInfo, id, _, _ string) error {
 	g, err := s.store.ByToken(ctx, id)
 	if err != nil {
+		s.fault(ctx, err)
 		return oidc.ErrAccessDenied().WithDescription("access token has ended")
 	}
 	return s.claims(info, g, g.Scopes)
