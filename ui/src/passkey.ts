@@ -79,7 +79,6 @@ export async function createPasskey({ id, options }: Schemas["Creation"]): Promi
       challenge: toBytes(options.challenge),
       user: { ...options.user, id: toBytes(options.user.id as string) },
       pubKeyCredParams: (options.pubKeyCredParams ?? []).map(({ alg }) => ({ type: "public-key", alg })),
-      excludeCredentials: descriptors(options.excludeCredentials),
       authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "required" },
       attestation: "none",
       ...(options.timeout && { timeout: options.timeout }),

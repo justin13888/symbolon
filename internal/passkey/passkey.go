@@ -108,11 +108,9 @@ func (s *Service) Register(ctx context.Context, browser, person string, by store
 	case len(u.credentials) >= store.MaxPasskeys && !by.StartOver:
 		return nil, store.ErrTooMany
 	}
-	exclude := webauthn.Credentials(u.credentials).CredentialDescriptors()
-	if by.StartOver {
-		exclude = nil // the device may hold one of those that are about to go
-	}
-	options, session, err := s.webauthn.BeginRegistration(u, webauthn.WithExclusions(exclude))
+	// No exclusions: macOS hides Apple Passwords when the list holds another manager's passkey. The store refuses a
+	// passkey it already has instead, after the device has made it.
+	options, session, err := s.webauthn.BeginRegistration(u)
 	if err != nil {
 		return nil, err
 	}
