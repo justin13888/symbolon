@@ -25,6 +25,7 @@ var (
 	ErrBusy     = errors.New("too many at once")
 	ErrTaken    = errors.New("another account has this username or email, or this one is of the other kind")
 	ErrStale    = errors.New("older than what's stored")
+	ErrKnown    = errors.New("this passkey is already stored")
 )
 
 const (

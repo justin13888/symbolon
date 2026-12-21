@@ -147,6 +147,8 @@ func (s *Server) explain(ctx context.Context, err error) problem {
 		return problem{http.StatusConflict, "You need at least two passkeys. Add another first."}
 	case errors.Is(err, store.ErrTooMany):
 		return problem{http.StatusConflict, "You have as many passkeys as allowed. Remove one first."}
+	case errors.Is(err, store.ErrKnown):
+		return problem{http.StatusConflict, "That passkey is already saved. Make a new one in another password manager or on another device."}
 	case errors.Is(err, store.ErrUsed):
 		return problem{http.StatusConflict, "This was already used."}
 	case errors.Is(err, store.ErrNotFound):

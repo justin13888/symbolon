@@ -127,6 +127,18 @@ func TestPasskeysAreLimited(t *testing.T) {
 	check(t, s.AddPasskey(t.Context(), Passkey{ID: []byte("z"), Person: "1"}, Permit{Line: signed("line")}), ErrTooMany)
 }
 
+func TestKnownPasskeyIsRefused(t *testing.T) {
+	s := openSeeded(t)
+	addPasskeys(t, s, "1", "a")
+	again := func(person string, by Permit) error {
+		return s.AddPasskey(t.Context(), Passkey{ID: []byte("a"), Person: person, Credential: "{}"}, by)
+	}
+	check(t, again("1", Permit{Line: signed("again")}), ErrKnown)
+	check(t, again("2", Permit{Line: signed("someone else's")}), ErrKnown)
+	// Starting over removes it first, so the same device may offer it.
+	check(t, again("1", Permit{Line: signed("start over"), StartOver: true}), nil)
+}
+
 func TestBlockedPersonLeavesTheState(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")

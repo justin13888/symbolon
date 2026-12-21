@@ -76,6 +76,12 @@ func (s *Store) AddPasskey(ctx context.Context, p Passkey, by Permit) error {
 		if count >= MaxPasskeys {
 			return ErrTooMany
 		}
+		// The browser isn't told which passkeys exist, so a device may offer one again.
+		if err := tx.QueryRowContext(ctx, "SELECT 1 FROM passkeys WHERE id = ?", p.ID).Scan(new(int)); err == nil {
+			return ErrKnown
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		err := one(tx.ExecContext(ctx, `INSERT INTO passkeys (id, person, name, credential, created)
 			SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE person = ?)`,
 			p.ID, p.Person, p.Name, p.Credential, now(), p.Person))
