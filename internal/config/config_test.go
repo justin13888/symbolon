@@ -38,7 +38,7 @@ issuer = "https://auth.example.com"
 rp_id = "example.com"
 session = "12h"
 database = "symbolon.db"
-signing_keys = ["DIR/signing.pem"]
+signing_keys = ["{dir}/signing.pem"]
 [brand]
 name = "Example"
 [portal]
@@ -47,7 +47,7 @@ line_key = "` + recovery.Public().String() + `"
 [portal.replica]
 issuer = "https://auth2.example.com"
 address = "10.0.0.2:9443"
-key = "DIR/sync.key"
+key = "{dir}/sync.key"
 replica_key = "` + replica.Public().String() + `"
 [[app]]
 id = "notes"
@@ -90,15 +90,15 @@ redirect_uris = ["https://notes.example.com/callback"]
 		{"replica without a port", "10.0.0.2:9443", "10.0.0.2", "portal.replica.address"},
 		{"replica's issuer with a slash", "auth2.example.com", "auth2.example.com/", "portal.replica.issuer"},
 		{"replica is itself", "auth2.example.com", "auth.example.com", "must be the other server's"},
-		{"one key for both uses", "DIR/sync.key", "DIR/line.key", "may be the line key"},
+		{"one key for both uses", "{dir}/sync.key", "{dir}/line.key", "may be the line key"},
 		{"the line key as the replica's", replica.Public().String(), recovery.Public().String(), "may be the line key"},
 		{"no key for the replica", "replica_key", "# replica_key", "public key: doesn't start"},
 		{"a private key for the replica", replica.Public().String(), replica.Encode(), "public key: doesn't start"},
 		{"its own key for the replica", replica.Public().String(), sync.Public().String(), "this server's own"},
-		{"a key instead of its file", "DIR/sync.key", sync.Encode(), "must be a file"},
+		{"a key instead of its file", "{dir}/sync.key", sync.Encode(), "must be a file"},
 		{"a replica without its key", portalTable, "[replica]\nportal_key = \"" + sync.Public().String() + "\"\n", "replica.key"},
 		{"a replica that gives up at once", portalTable, "[replica]\nmax_staleness = \"1m\"\n", "max_staleness must be at least 5m"},
-		{"a replica with its own key", portalTable, "[replica]\nkey = \"DIR/sync.key\"\nportal_key = \"" + sync.Public().String() + "\"\n", "this server's own"},
+		{"a replica with its own key", portalTable, "[replica]\nkey = \"{dir}/sync.key\"\nportal_key = \"" + sync.Public().String() + "\"\n", "this server's own"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -106,7 +106,7 @@ redirect_uris = ["https://notes.example.com/callback"]
 			write(t, dir, "signing.pem", signing)
 			write(t, dir, "sync.key", sync.Encode())
 			write(t, dir, "line.key", recovery.Encode())
-			write(t, dir, "config.toml", strings.ReplaceAll(strings.Replace(valid, tt.old, tt.new, 1), "DIR", dir))
+			write(t, dir, "config.toml", strings.ReplaceAll(strings.Replace(valid, tt.old, tt.new, 1), "{dir}", dir))
 			c, err := Load(filepath.Join(dir, "config.toml"))
 			if tt.want != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.want) {
