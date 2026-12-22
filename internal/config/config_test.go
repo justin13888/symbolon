@@ -56,6 +56,7 @@ secret_sha256 = "` + strings.Repeat("a1", 32) + `"
 redirect_uris = ["https://notes.example.com/callback"]
 `
 	portalTable := valid[strings.Index(valid, "[portal]"):strings.Index(valid, "[[app]]")]
+	proof := valid[strings.Index(valid, "secret_sha256"):]
 	tests := []struct {
 		name, old, new, want string
 	}{
@@ -74,6 +75,12 @@ redirect_uris = ["https://notes.example.com/callback"]
 		{"portal and replica", "[[app]]", "[replica]\nkey = \"\"\n[[app]]", "exactly one"},
 		{"bad accent", `name = "Example"`, "name = \"Example\"\naccent = \"red;\"", "brand.accent"},
 		{"http redirect", "https://notes", "http://notes", "must be an https URL"},
+		{"a public app", proof, "public = true\nredirect_uris = [\"http://[::1]/\", \"com.example.notes:/x\"]", ""},
+		{"a public app with a secret", "secret_sha256", "public = true\nsecret_sha256", "has no secret_sha256"},
+		{"a public app without PKCE", "secret_sha256", "public = true\nlegacy_without_pkce = true\n#", "always needs PKCE"},
+		{"a public app elsewhere over http", proof, "public = true\nredirect_uris = [\"http://192.0.2.1/\"]", "must be an https URL"},
+		{"a scheme anyone could pick", proof, "public = true\nredirect_uris = [\"notes:/x\"]", "must be an https URL"},
+		{"a device's address with a secret", "https://notes.example.com/callback", "http://127.0.0.1/", "must be an https URL"},
 		{"no secret", "secret_sha256", "# secret_sha256", "secret_sha256 must be"},
 		{"a secret instead of its hash", strings.Repeat("a1", 32), "a secret of at least 32 characters", "secret_sha256 must be"},
 		{"a short hash", strings.Repeat("a1", 32), strings.Repeat("a1", 31), "secret_sha256 must be"},
@@ -129,12 +136,12 @@ func TestWarnings(t *testing.T) {
 	if got := c.Warnings(); len(got) != 0 {
 		t.Errorf("warned about nothing weak: %q", got)
 	}
-	c.Apps = append(c.Apps, &App{ID: "b", Session: long}, &App{ID: "c", Session: 1, LegacyWithoutPKCE: true})
-	if got := strings.Join(c.Warnings(), "\n"); strings.Count(got, "\n") != 1 || !strings.Contains(got, `"b": session`) || !strings.Contains(got, `"c": legacy_without_pkce`) {
+	c.Apps = append(c.Apps, &App{ID: "b", Session: long}, &App{ID: "c", Session: 1, LegacyWithoutPKCE: true}, &App{ID: "d", Session: 1, Public: true})
+	if got := strings.Join(c.Warnings(), "\n"); strings.Count(got, "\n") != 2 || !strings.Contains(got, `"d": public`) || !strings.Contains(got, `"b": session`) || !strings.Contains(got, `"c": legacy_without_pkce`) {
 		t.Errorf("got %q", got)
 	}
 	c.Session = long
-	if got := c.Warnings(); len(got) != 2 || !strings.HasPrefix(got[0], "session") { // b now has the server's own
+	if got := c.Warnings(); len(got) != 3 || !strings.HasPrefix(got[0], "session") { // b now has the server's own
 		t.Errorf("got %q", got)
 	}
 }

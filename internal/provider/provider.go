@@ -1,5 +1,5 @@
-// Package provider is the OpenID Connect side of the server: the authorization code flow for confidential apps, tokens
-// for machines, and nothing else.
+// Package provider is the OpenID Connect side of the server: the authorization code flow for apps, tokens for
+// machines, and nothing else.
 package provider
 
 import (
@@ -114,7 +114,7 @@ func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 	d.IntrospectionEndpoint = p.storage.config.Issuer + introspection
 	d.IntrospectionEndpointAuthMethodsSupported = []oidc.AuthMethod{oidc.AuthMethodBasic, oidc.AuthMethodPost}
 	d.IntrospectionEndpointAuthSigningAlgValuesSupported, d.RevocationEndpointAuthSigningAlgValuesSupported = nil, nil
-	d.TokenEndpointAuthMethodsSupported = []oidc.AuthMethod{oidc.AuthMethodBasic, oidc.AuthMethodPost}
+	d.TokenEndpointAuthMethodsSupported = []oidc.AuthMethod{oidc.AuthMethodBasic, oidc.AuthMethodPost, oidc.AuthMethodNone}
 	answer(w, r, d)
 }
 
@@ -223,9 +223,13 @@ func (p *Provider) Continue(ctx context.Context, r *Request, app *config.App, s 
 	return "/authorize/callback?id=" + r.ID, nil
 }
 
-// Silent answers a request that allows no page. Only a session that already opened the app will do.
+// Silent answers a request that allows no page. Only a session that already opened the app will do, and never for a public
+// app: another program could be asking in its name, so a person must see it (RFC 8252 section 8.6).
 func (p *Provider) Silent(w http.ResponseWriter, req *http.Request, r *Request, app *config.App, sessions []store.Session) {
 	ctx := op.ContextWithIssuer(req.Context(), p.storage.config.Issuer)
+	if app.Public {
+		sessions = nil
+	}
 	for _, s := range p.Usable(r, app, sessions) {
 		if opened, err := p.storage.store.HasGrant(ctx, s.ID, app.ID); err != nil || !opened {
 			continue

@@ -13,7 +13,7 @@ import (
 // Some apps renew five minutes early, so it must be longer than that.
 const tokenLifetime = 10 * time.Minute
 
-// client is an app as the library wants it: confidential, and limited to the code flow.
+// client is an app as the library wants it: limited to the code flow.
 type client struct{ *config.App }
 
 // GetID returns the app's client_id.
@@ -25,11 +25,21 @@ func (c client) RedirectURIs() []string { return c.App.RedirectURIs }
 // PostLogoutRedirectURIs returns the only addresses to go to after signing out.
 func (c client) PostLogoutRedirectURIs() []string { return c.App.PostLogoutRedirectURIs }
 
-// ApplicationType says the app runs on a server, which rules out custom schemes.
-func (c client) ApplicationType() op.ApplicationType { return op.ApplicationTypeWeb }
+// ApplicationType says where the app runs. A server can't have custom schemes, and a device may use any port of its own.
+func (c client) ApplicationType() op.ApplicationType {
+	if c.Public {
+		return op.ApplicationTypeNative
+	}
+	return op.ApplicationTypeWeb
+}
 
-// AuthMethod says the app must prove itself with its secret.
-func (c client) AuthMethod() oidc.AuthMethod { return oidc.AuthMethodBasic }
+// AuthMethod says the app must prove itself with its secret, unless it can't have one. The library then insists on PKCE.
+func (c client) AuthMethod() oidc.AuthMethod {
+	if c.Public {
+		return oidc.AuthMethodNone
+	}
+	return oidc.AuthMethodBasic
+}
 
 // ResponseTypes allows codes only, never tokens in an address.
 func (c client) ResponseTypes() []oidc.ResponseType {

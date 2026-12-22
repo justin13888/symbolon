@@ -15,6 +15,7 @@ What symbolon assumes, what it needs from where it runs, and what each failure c
 | Weaker choice | Set on | What it costs |
 | --- | --- | --- |
 | `legacy_without_pkce` | one app | A stolen code can be slipped into someone else's sign-in at that app. A `plain` challenge is refused even so |
+| `public` | one app | Any program on a person's device can claim to be the app. The person still has to press Continue, every time |
 | `allow_long_session`, for over 24h | one app, or all | A stolen session lasts as long |
 
 The portal signs out after 15 minutes without use. The server and the page each do so without the other. It ends only the portal's

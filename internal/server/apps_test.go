@@ -512,7 +512,7 @@ func TestOnlyWhatIsNeededIsServed(t *testing.T) {
 	}
 	for name, want := range (fields{
 		"issuer": testkit.Issuer, "response_types_supported": []any{"code"}, "grant_types_supported": []any{"authorization_code", "refresh_token", "client_credentials"},
-		"code_challenge_methods_supported": []any{"S256"}, "token_endpoint_auth_methods_supported": []any{"client_secret_basic", "client_secret_post"}, "id_token_signing_alg_values_supported": []any{"RS256"},
+		"code_challenge_methods_supported": []any{"S256"}, "token_endpoint_auth_methods_supported": []any{"client_secret_basic", "client_secret_post", "none"}, "id_token_signing_alg_values_supported": []any{"RS256"},
 		"introspection_endpoint": testkit.Issuer + "/oauth/introspect", "revocation_endpoint": nil, "device_authorization_endpoint": nil, "registration_endpoint": nil,
 	}) {
 		if !reflect.DeepEqual(discovery[name], want) {

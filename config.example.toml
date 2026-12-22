@@ -61,3 +61,12 @@ session = "720h"
 allow_long_session = true
 # For an app that can't send a PKCE challenge.
 legacy_without_pkce = false
+
+# An app on people's own devices, such as a mail client. It can't keep a secret, so any program there can claim to be it, and
+# a person must press Continue each time.
+[[app]]
+id = "mail-client"
+name = "Mail client"
+public = true
+# Any port of an address on the device matches. A scheme must be named after a domain.
+redirect_uris = ["http://127.0.0.1/", "com.example.mail:/callback"]

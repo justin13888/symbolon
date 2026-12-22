@@ -66,6 +66,10 @@ curl -u backup:SECRET -d grant_type=client_credentials -d audience=notes https:/
 The app checks the token at `/oauth/introspect` with its own ID and secret. The answer holds the account's ID,
 username, groups and attributes, or only `"active": false`.
 
+## Apps on people's devices
+
+A mail client can't keep a secret. With `public = true` it proves itself with PKCE alone.
+
 ## Second server
 
 The portal sends the copy on every change and once a minute, and shows everyone signed in whether the second server answers

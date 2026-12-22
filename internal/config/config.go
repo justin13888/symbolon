@@ -102,6 +102,8 @@ type App struct {
 	AllowLongSession bool `toml:"allow_long_session"`
 	// LegacyWithoutPKCE accepts an app that can't send a code challenge.
 	LegacyWithoutPKCE bool `toml:"legacy_without_pkce"`
+	// Public is for an app on people's own devices, which can't keep a secret. Anything there can claim to be it.
+	Public bool `toml:"public"`
 
 	SecretHash [sha256.Size]byte `toml:"-"`
 }
@@ -148,6 +150,9 @@ func (c *Config) Warnings() []string {
 		}
 		if app.LegacyWithoutPKCE {
 			all = append(all, fmt.Sprintf("app %q: legacy_without_pkce accepts sign-ins without a PKCE challenge", app.ID))
+		}
+		if app.Public {
+			all = append(all, fmt.Sprintf("app %q: public has no secret, so any program on a person's device can claim to be it", app.ID))
 		}
 	}
 	return all
@@ -263,6 +268,12 @@ func (c *Config) checkOrigin(text string) error {
 // isLocalhost reports whether a host is this machine, where http is safe.
 func isLocalhost(host string) bool {
 	return host == "localhost" || strings.HasSuffix(host, ".localhost")
+}
+
+// isLoopback reports whether a host is an address of this machine.
+func isLoopback(host string) bool {
+	address, err := netip.ParseAddr(host)
+	return err == nil && address.IsLoopback()
 }
 
 // Insecure reports whether the server runs without TLS, which only localhost may.
@@ -383,7 +394,11 @@ func (c *Config) checkApps() error {
 		} else if err := tooLong(app.Session, app.AllowLongSession); err != nil {
 			fail("%w", err)
 		}
-		if sum, err := hex.DecodeString(app.SecretText); err != nil || len(sum) != sha256.Size {
+		if app.Public {
+			if app.SecretText != "" || app.LegacyWithoutPKCE {
+				fail("a public app has no secret_sha256, and always needs PKCE")
+			}
+		} else if sum, err := hex.DecodeString(app.SecretText); err != nil || len(sum) != sha256.Size {
 			fail("secret_sha256 must be the hash that `symbolon keygen secret` prints") // not repeated: it may be the secret
 		} else {
 			app.SecretHash = [sha256.Size]byte(sum)
@@ -393,9 +408,14 @@ func (c *Config) checkApps() error {
 		}
 		for _, uri := range append(app.RedirectURIs, app.PostLogoutRedirectURIs...) {
 			u, err := url.Parse(uri)
-			if err != nil || u.Host == "" || u.Fragment != "" || (u.Scheme != "https" && !isLocalhost(u.Hostname())) {
-				fail("%q must be an https URL without a fragment", uri)
+			switch {
+			case err != nil || u.Fragment != "":
+			case u.Host != "" && (u.Scheme == "https" || isLocalhost(u.Hostname())):
+				continue
+			case app.Public && (strings.Contains(u.Scheme, ".") || u.Scheme == "http" && isLoopback(u.Hostname())):
+				continue // RFC 8252: a scheme named after a domain, or this device
 			}
+			fail("%q must be an https URL without a fragment, or for a public app, lead to the device", uri)
 		}
 	}
 	return errors.Join(errs...)

@@ -45,7 +45,7 @@ func (s *storage) GetClientByClientID(_ context.Context, id string) (op.Client, 
 func (s *storage) AuthorizeClientIDSecret(_ context.Context, id, secret string) error {
 	sum := sha256.Sum256([]byte(secret))
 	app := s.config.App(id)
-	if app == nil || subtle.ConstantTimeCompare(sum[:], app.SecretHash[:]) != 1 {
+	if app == nil || app.Public || subtle.ConstantTimeCompare(sum[:], app.SecretHash[:]) != 1 {
 		return oidc.ErrInvalidClient().WithDescription("wrong client ID or secret")
 	}
 	return nil
@@ -266,7 +266,7 @@ func (s *storage) SetUserinfoFromRequest(_ context.Context, info *oidc.UserInfo,
 	if err != nil {
 		return err
 	}
-	claims(info, person, g.App, scopes)
+	claims(info, person, s.config.App(g.App), scopes)
 	return nil
 }
 
@@ -283,12 +283,12 @@ func (s *storage) SetUserinfoFromToken(ctx context.Context, info *oidc.UserInfo,
 	if err != nil {
 		return err
 	}
-	claims(info, person, g.App, g.Scopes)
+	claims(info, person, s.config.App(g.App), g.Scopes)
 	return nil
 }
 
 // claims fills in what the scopes allow the app to know.
-func claims(info *oidc.UserInfo, person *accounts.Account, app string, scopes []string) {
+func claims(info *oidc.UserInfo, person *accounts.Account, app *config.App, scopes []string) {
 	info.Subject = person.ID
 	if slices.Contains(scopes, oidc.ScopeProfile) {
 		info.Name = person.Name
@@ -301,7 +301,7 @@ func claims(info *oidc.UserInfo, person *accounts.Account, app string, scopes []
 		info.Email = person.Email
 		info.EmailVerified = true
 	}
-	if groups := person.Apps[app]; len(groups) > 0 {
+	if groups := person.Apps[app.ID]; len(groups) > 0 {
 		info.AppendClaims("groups", groups)
 	}
 }

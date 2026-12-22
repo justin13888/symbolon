@@ -1,0 +1,95 @@
+package server
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/justin13888/symbolon/internal/testkit"
+)
+
+// post sends a form as an app without a secret, and returns the status and answer.
+func (s *Server) post(t *testing.T, path string, pairs ...string) (int, tokens) {
+	t.Helper()
+	form := url.Values{"client_id": {"phone"}}
+	for i := 0; i < len(pairs); i += 2 {
+		form.Set(pairs[i], pairs[i+1])
+	}
+	response, err := (&http.Client{Transport: s}).PostForm(testkit.Issuer+path, form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out tokens
+	_ = json.NewDecoder(response.Body).Decode(&out) // a revocation has no answer
+	return response.StatusCode, out
+}
+
+// phone is how the app on a device starts a sign-in. It picks a free port each time.
+var phone = []string{"client_id", "phone", "redirect_uri", "http://127.0.0.1:49152/"}
+
+func TestAppWithoutASecret(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	_, session := b.signIn(testkit.Issuer, key)
+	code := func() string { return b.open(b.begin(phone...), session) }
+	redeem := func(pairs ...string) (int, tokens) {
+		return s.post(t, "/oauth/token", append([]string{
+			"grant_type", "authorization_code", "redirect_uri", phone[3], "code_verifier", verifier,
+		}, pairs...)...)
+	}
+
+	_, got := redeem("code", code())
+	if got.Access == "" || got.Refresh == "" {
+		t.Fatalf("got %+v", got)
+	}
+	raw, _ := base64.RawURLEncoding.DecodeString(strings.Split(got.ID, ".")[1])
+	var id fields
+	_ = json.Unmarshal(raw, &id)
+	if !reflect.DeepEqual(id["aud"], []any{"phone"}) {
+		t.Errorf("wrong ID token: %v", id)
+	}
+
+	for name, pairs := range map[string][]string{
+		"no verifier":           {"code", code(), "code_verifier", ""},
+		"wrong verifier":        {"code", code(), "code_verifier", strings.Repeat("x", 43)},
+		"another app's code":    {"code", b.open(b.begin(), session), "redirect_uri", callback},
+		"another app's refresh": {"grant_type", "refresh_token", "refresh_token", s.token(t, testkit.Secret, "code", b.open(b.begin(), session)).Refresh},
+		"an app with a secret":  {"code", b.open(b.begin(), session), "redirect_uri", callback, "client_id", "notes"},
+		"a machine's grant":     {"grant_type", "client_credentials", "audience", "notes"},
+	} {
+		if status, got := redeem(pairs...); status < http.StatusBadRequest || got.Access != "" {
+			t.Errorf("%s: got %d %+v", name, status, got)
+		}
+	}
+	for name, uri := range map[string]string{
+		"another path": "http://127.0.0.1:49152/x", "another machine": "http://192.0.2.1/", "another scheme": "com.example.evil:/callback",
+	} {
+		if status, next, _ := b.get(authorize("client_id", "phone", "redirect_uri", uri)); status != http.StatusBadRequest || next != nil {
+			t.Errorf("%s: got %d to %v", name, status, next)
+		}
+	}
+	if status, _ := s.introspect(t, "phone", "", got.Access); status < http.StatusBadRequest {
+		t.Errorf("it asked about a token without a secret: %d", status)
+	}
+
+	// It signed in before, but another program may be the one that asks now.
+	_, next, _ := b.get(authorize(append(phone, "prompt", "none")...))
+	if _, next, _ = b.get(testkit.Issuer + next.RequestURI()); next == nil || next.Query().Get("error") != "login_required" {
+		t.Errorf("signed in without a person: %v", next)
+	}
+
+	_, again := s.post(t, "/oauth/token", "grant_type", "refresh_token", "refresh_token", got.Refresh)
+	if again.Access == "" || again.Refresh == got.Refresh {
+		t.Errorf("renewing: %+v", again)
+	}
+	if status, _ := s.post(t, "/oauth/token", "grant_type", "refresh_token", "refresh_token", got.Refresh); status != http.StatusBadRequest {
+		t.Errorf("a used refresh token: %d", status)
+	}
+	if status, _ := s.userinfo(t, again.Access); status == http.StatusOK {
+		t.Error("what a copied token gave out still works")
+	}
+}
