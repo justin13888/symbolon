@@ -195,6 +195,9 @@ That shows a key, a proxy or a name that was swapped, which nothing on the serve
   person is sent back to symbolon, where one click continues if their sign-in there still lasts.
 - **Signatures on ID tokens are classical** (RS256), as are most passkeys. They must hold only while in use, so a later quantum
   computer gains nothing from recorded ones. Lines and copies are signed with Ed25519 and ML-DSA-65 together.
+- **Adding a passkey where one already is can replace it.** The device decides that, and symbolon isn't told, so the old one
+  stays listed. Before creating it, the page says to choose another place. symbolon doesn't tell the browser which passkeys
+  exist, because macOS then hides Apple Passwords.
 - **A stolen browser cookie works** until the sign-in ends, at every app the person may use.
 
 ### Not yet
