@@ -1,6 +1,6 @@
 # symbolon
 
-A small OpenID Connect provider where people sign in with passkeys only.
+> A small OpenID Connect provider where people sign in with passkeys only.
 
 ![Signing in to an app, and the portal](docs/screenshot.jpg)
 
