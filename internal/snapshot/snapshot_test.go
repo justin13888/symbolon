@@ -54,6 +54,7 @@ func TestSend(t *testing.T) {
 	if err := home.AddPasskey(t.Context(), store.Passkey{ID: []byte("a"), Person: "1", Credential: "{}"}, store.Permit{Line: store.Line{ID: "line", Created: time.Now().UnixMilli()}}); err != nil {
 		t.Fatal(err)
 	}
+	time.Sleep(2 * time.Millisecond) // a copy counts only from the millisecond after a change
 	if err := sender.Send(t.Context()); err != nil {
 		t.Fatal(err)
 	}
