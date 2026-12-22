@@ -366,6 +366,24 @@ func TestOtherSitesCantPost(t *testing.T) {
 	}
 }
 
+// Another site's page can't keep an idle portal signed in by asking for it again and again.
+func TestOtherSitesCantAsk(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	b.signIn(testkit.Portal, key)
+	for from, want := range map[string]int{"same-site": http.StatusForbidden, "cross-site": http.StatusForbidden, "same-origin": http.StatusOK} {
+		r, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, testkit.Portal+"/api/portal", nil)
+		r.Header.Set("Sec-Fetch-Site", from)
+		response, err := b.client.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if response.StatusCode != want {
+			t.Errorf("%s: got %d", from, response.StatusCode)
+		}
+	}
+}
+
 // TestReplica follows one person across both servers.
 func TestReplica(t *testing.T) {
 	portal, replica, keys := testkit.Configs(t)

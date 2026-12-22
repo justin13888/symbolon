@@ -111,6 +111,11 @@ func (s *Server) headers(next http.Handler) http.Handler {
 			http.Error(w, "can't read the address", http.StatusBadRequest)
 			return
 		}
+		// Another site can't read an answer, but asking would keep an idle portal signed in.
+		if from := r.Header.Get("Sec-Fetch-Site"); strings.HasPrefix(r.URL.Path, "/api/") && (from == "same-site" || from == "cross-site") {
+			http.Error(w, "only for this site's own pages", http.StatusForbidden)
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		// Read it here, or Huma reports a connection that broke as the server's own failure.
 		if strings.HasPrefix(r.URL.Path, "/api/") {
