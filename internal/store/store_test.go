@@ -469,7 +469,7 @@ func TestReplication(t *testing.T) {
 	must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("b"), "", false, hour))
 	must[string](t)(replica.CreateSession(ctx, browser, "2", []byte("d"), "", false, hour))
 	late := must[State](t)(home.State(ctx))
-	check(t, home.Delivered(ctx, late, issued, true, must[[]Session](t)(replica.Sessions(ctx))), nil)
+	check(t, home.Delivered(ctx, late, issued, late.Hash(), must[[]Session](t)(replica.Sessions(ctx))), nil)
 
 	check(t, home.EndOnReplica(ctx, ended), nil)
 	check(t, home.RemovePasskey(ctx, "1", []byte("b")), nil)
@@ -484,14 +484,74 @@ func TestReplication(t *testing.T) {
 		t.Errorf("got %+v, want only the kept session", left)
 	}
 	// An answer to an older state, from another process, arrives now. It must not withdraw the request.
-	check(t, home.Delivered(ctx, late, issued-1, true, nil), nil)
+	check(t, home.Delivered(ctx, late, issued-1, late.Hash(), nil), nil)
 	asked := must[State](t)(home.State(ctx))
 	if len(asked.Ended) != 1 || len(must[[]Session](t)(home.ReplicaSessions(ctx))) == 0 {
 		t.Errorf("a late answer changed what was asked: %+v", asked.Ended)
 	}
-	check(t, home.Delivered(ctx, asked, issued+1, true, left), nil)
+	check(t, home.Delivered(ctx, asked, issued+1, asked.Hash(), left), nil)
 	if got := must[State](t)(home.State(ctx)); len(got.Ended) != 0 {
 		t.Errorf("still asking to end %v", got.Ended)
+	}
+}
+
+// Whoever blocks someone must not be told that the replica knows when it doesn't.
+func TestInStep(t *testing.T) {
+	home, replica, ctx := openSeeded(t), openSeeded(t), t.Context()
+	addPasskeys(t, home, "1", "a", "d")
+	addPasskeys(t, home, "2", "b")
+	issued := now() + 1
+	send := func() State {
+		t.Helper()
+		state := must[State](t)(home.State(ctx))
+		check(t, replica.Apply(ctx, state, issued), nil)
+		check(t, home.Delivered(ctx, state, issued, must[State](t)(replica.State(ctx)).Hash(), nil), nil)
+		issued++
+		return state
+	}
+	if must[bool](t)(home.InStep(ctx)) {
+		t.Error("in step before any copy")
+	}
+	time.Sleep(2 * time.Millisecond)
+	before := send()
+	if !must[bool](t)(home.InStep(ctx)) {
+		t.Error("not in step after a copy")
+	}
+	time.Sleep(5 * time.Millisecond)
+	addPasskeys(t, home, "1", "c")
+	check(t, home.RemovePasskey(ctx, "1", []byte("c")), nil)
+	if must[State](t)(home.State(ctx)).Hash() != before.Hash() || must[bool](t)(home.InStep(ctx)) {
+		t.Error("in step though the replica may have the removed passkey")
+	}
+	issued = now() + 90_000 // this server's clock is ahead for one copy
+	send()
+	check(t, home.Block(ctx, "2"), nil)
+	if must[bool](t)(home.InStep(ctx)) {
+		t.Error("in step without the block")
+	}
+	send()
+	if !must[bool](t)(home.InStep(ctx)) {
+		t.Error("not in step with the block")
+	}
+	check(t, home.EndOnReplica(ctx, "one"), nil)
+	if must[bool](t)(home.InStep(ctx)) {
+		t.Error("in step before a session ended there")
+	}
+
+	// A portal restored from before the block has nothing to say of it.
+	check(t, replica.Apply(ctx, before, issued), nil)
+	if got := must[State](t)(replica.State(ctx)); got.Hash() != before.Hash() {
+		t.Error("the replica never gets in step with a restored portal")
+	}
+}
+
+// A replica that says one person's session began with another's passkey learns nothing, and shows nobody its name.
+func TestPasskeyNamesStayWithTheirPerson(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	names := must[map[string]map[string]string](t)(s.PasskeyNames(ctx))
+	if _, own := names["1"][PasskeyHash([]byte("a"))]; !own || len(names) != 1 {
+		t.Errorf("got %v", names)
 	}
 }
 

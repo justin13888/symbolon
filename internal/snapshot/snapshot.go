@@ -4,6 +4,7 @@
 package snapshot
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -198,8 +200,7 @@ func (s *Sender) send(ctx context.Context) error {
 		return fmt.Errorf("replica's sessions: %w", err)
 	}
 	// A replica of an older version doesn't say what it holds. It took the copy, so assume it holds that.
-	same := held == "" || held == state.Hash()
-	return s.store.Delivered(ctx, state, issued, same, plausible(sessions, state.Accounts))
+	return s.store.Delivered(ctx, state, issued, cmp.Or(held, state.Hash()), plausible(sessions, state.Accounts))
 }
 
 // Status is what the portal tells people about the replica.
@@ -226,10 +227,15 @@ func (s *Sender) Status(ctx context.Context) (Status, error) {
 	return Status{result == Delivered || result == Refused, inStep, attempted}, err
 }
 
+// passkeyHash matches a store.PasskeyHash, or nothing, which is what older versions send. A replica can't make people read
+// text of its own there.
+var passkeyHash = regexp.MustCompile(`^([0-9a-f]{16})?$`)
+
 // plausible drops sessions the replica can't really have.
 func plausible(sessions []store.Session, known []accounts.Account) []store.Session {
 	return slices.DeleteFunc(sessions[:min(len(sessions), maxSessions)], func(one store.Session) bool {
-		return !slices.ContainsFunc(known, func(a accounts.Account) bool { return a.ID == one.Person }) || one.ID == "" || len(one.ID)+len(one.Agent)+len(one.Passkey) > maxField ||
+		return !slices.ContainsFunc(known, func(a accounts.Account) bool { return a.ID == one.Person }) || one.ID == "" || len(one.ID)+len(one.Agent) > maxField ||
+			!passkeyHash.MatchString(one.Passkey) ||
 			one.Created <= 0 || max(one.Created, one.Used) > time.Now().Add(time.Hour).UnixMilli()
 	})
 }

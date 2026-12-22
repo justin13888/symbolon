@@ -161,7 +161,7 @@ func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]Ses
 		byPerson[session.Person] = append(byPerson[session.Person],
 			Session{
 				session.ID, session.Agent, where, session.Created, max(session.Used, session.Created),
-				cmp.Or(names[session.Passkey], session.Passkey), session.ID == me.Session, apps,
+				cmp.Or(names[session.Person][session.Passkey], session.Passkey), session.ID == me.Session, apps,
 			})
 	}
 	for _, list := range byPerson {

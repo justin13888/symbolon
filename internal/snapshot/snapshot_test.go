@@ -193,6 +193,7 @@ func TestReplicaIsNotTrusted(t *testing.T) {
 			{ID: "stranger", Person: "9", Created: 1, Expires: later},
 			{ID: "long", Person: "1", Agent: strings.Repeat("x", maxField), Created: 1, Expires: later},
 			{Person: "1", Created: 1, Expires: later},
+			{ID: "a message", Person: "1", Passkey: "Call this number", Created: 1, Expires: later},
 			{ID: "not a date", Person: "1", Created: 9e15, Expires: later},
 		})
 	}

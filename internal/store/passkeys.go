@@ -32,12 +32,16 @@ func (s *Store) Passkeys(ctx context.Context, person string) ([]Passkey, error) 
 	return query(ctx, s.read, scanPasskey, selectPasskeys+"WHERE person = ? ORDER BY created, id", person)
 }
 
-// PasskeyNames returns every passkey's name by its PasskeyHash.
-func (s *Store) PasskeyNames(ctx context.Context) (map[string]string, error) {
+// PasskeyNames returns every passkey's name, by its person and then its PasskeyHash. The replica says which one a session
+// began with, and mustn't have one person shown the name of another's.
+func (s *Store) PasskeyNames(ctx context.Context) (map[string]map[string]string, error) {
 	all, err := query(ctx, s.read, scanPasskey, selectPasskeys)
-	names := map[string]string{}
+	names := map[string]map[string]string{}
 	for _, p := range all {
-		names[PasskeyHash(p.ID)] = p.Name
+		if names[p.Person] == nil {
+			names[p.Person] = map[string]string{}
+		}
+		names[p.Person][PasskeyHash(p.ID)] = p.Name
 	}
 	return names, err
 }

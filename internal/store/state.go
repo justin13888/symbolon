@@ -117,6 +117,14 @@ func (s *Store) Apply(ctx context.Context, state State, issued int64) error {
 				return err
 			}
 		}
+		// The portal has fewer after a restore, and Hash counts them.
+		kept, err := json.Marshal(state.Cutoffs)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM cutoffs WHERE NOT EXISTS (SELECT 1 FROM json_each(?) WHERE value ->> 'account' = account)", string(kept)); err != nil {
+			return err
+		}
 		for _, c := range state.Cutoffs {
 			// Everything goes when the time changes, rather than what's older: the two clocks may differ.
 			err := one(tx.ExecContext(ctx, `INSERT INTO cutoffs (account, access) VALUES (?1, ?2)
@@ -137,9 +145,9 @@ func (s *Store) Apply(ctx context.Context, state State, issued int64) error {
 	})
 }
 
-// Delivered records that the replica accepted a state, whether it then held the same, and which sessions it had. Two processes may send at
-// once, so an answer that arrives late changes only what its own state asked for.
-func (s *Store) Delivered(ctx context.Context, state State, issued int64, same bool, sessions []Session) error {
+// Delivered records that the replica accepted a state, the Hash of what it then held, and which sessions it had. Two
+// processes may send at once, so an answer that arrives late changes only what its own state asked for.
+func (s *Store) Delivered(ctx context.Context, state State, issued int64, held string, sessions []Session) error {
 	raw, err := json.Marshal(sessions)
 	if err != nil {
 		return err
@@ -158,19 +166,28 @@ func (s *Store) Delivered(ctx context.Context, state State, issued int64, same b
 		if err != nil {
 			return err
 		}
-		if err := set(ctx, tx, "replica_same", same); err != nil {
+		if err := set(ctx, tx, "replica_holds", held); err != nil {
 			return err
 		}
 		return set(ctx, tx, "replica_sessions", string(raw))
 	})
 }
 
-// InStep reports whether the replica's last answer came after the last change, and said that it holds the same.
-func (s *Store) InStep(ctx context.Context) (in bool, err error) {
-	err = s.read.QueryRowContext(ctx, `SELECT coalesce((SELECT value FROM meta WHERE key = 'delivered')
-		> coalesce((SELECT value FROM meta WHERE key = 'changed'), 0)
-		AND (SELECT value FROM meta WHERE key = 'replica_same'), 0)`).Scan(&in)
-	return in, err
+// InStep reports whether the replica said, after the last change, that it holds what's here now. Neither is enough alone:
+// after this server's clock was ahead, a change can seem older than the last copy. And a change that was undone brings back
+// the old hash, though the replica may have taken it and its answer been lost.
+func (s *Store) InStep(ctx context.Context) (bool, error) {
+	state, err := s.State(ctx)
+	if err != nil {
+		return false, err
+	}
+	changed, delivered, _, err := s.Times(ctx)
+	if err != nil {
+		return false, err
+	}
+	var held string
+	err = s.read.QueryRowContext(ctx, "SELECT coalesce((SELECT value FROM meta WHERE key = 'replica_holds'), '')").Scan(&held)
+	return held == state.Hash() && delivered > changed && len(state.Ended) == 0, err
 }
 
 // ReplicaSessions returns the sessions the replica last reported, without those asked to end.
