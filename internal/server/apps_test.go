@@ -122,7 +122,11 @@ func TestRefreshTokenWorksOnce(t *testing.T) {
 	first := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
 	other := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
 	second := refresh(testkit.Secret, first.Refresh)
-	third := refresh(testkit.Secret, second.Refresh)
+	// The answer says what the token really carries, whatever the app asks for.
+	third := refresh(testkit.Secret, second.Refresh, "scope", "openid")
+	if !strings.Contains(third.Scope, "email") {
+		t.Errorf("claims to carry only %q", third.Scope)
+	}
 	if third.Refresh == "" || second.Refresh == first.Refresh || third.Refresh == second.Refresh {
 		t.Fatalf("not replaced: %+v", third)
 	}

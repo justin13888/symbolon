@@ -108,7 +108,6 @@ var methods = []string{"pop", "mfa"}
 // refresh is op.RefreshTokenRequest.
 type refresh struct {
 	*store.Grant
-	scopes []string
 	person *accounts.Account
 }
 
@@ -124,11 +123,11 @@ func (r *refresh) GetAuthTime() time.Time { return time.UnixMilli(r.Created) }
 // GetClientID returns the app's ID.
 func (r *refresh) GetClientID() string { return r.App }
 
-// GetScopes returns what the app asked for this time, at most what was granted.
-func (r *refresh) GetScopes() []string { return slices.Clone(r.scopes) }
+// GetScopes returns what was granted, which the answer names.
+func (r *refresh) GetScopes() []string { return slices.Clone(r.Scopes) }
 
 // GetSubject returns the person's ID.
 func (r *refresh) GetSubject() string { return r.Person }
 
-// SetCurrentScopes narrows the scopes for one refresh.
-func (r *refresh) SetCurrentScopes(s []string) { r.scopes = s }
+// SetCurrentScopes ignores what one refresh asks for, as RFC 6749 allows: tokens carry their grant's scopes.
+func (r *refresh) SetCurrentScopes([]string) {}

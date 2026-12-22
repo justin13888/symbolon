@@ -261,7 +261,7 @@ func (s *storage) TokenRequestByRefreshToken(ctx context.Context, token string) 
 	if err != nil {
 		return nil, err
 	}
-	return &refresh{g, g.Scopes, person}, nil
+	return &refresh{g, person}, nil
 }
 
 // SetUserinfoFromScopes is empty, as the library asks; SetUserinfoFromRequest does the work.

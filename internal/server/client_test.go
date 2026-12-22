@@ -248,6 +248,7 @@ type tokens struct {
 	Access  string `json:"access_token"`
 	Refresh string `json:"refresh_token"`
 	ID      string `json:"id_token"`
+	Scope   string `json:"scope"`
 	Error   string `json:"error"`
 }
 
