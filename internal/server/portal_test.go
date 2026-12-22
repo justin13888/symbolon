@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -536,7 +537,8 @@ func TestMetrics(t *testing.T) {
 			t.Errorf("no %s in:\n%s", want, w.Body)
 		}
 	}
-	if strings.Contains(w.Body.String(), "ada") {
+	// A whole word: a hash may hold the letters.
+	if name := regexp.MustCompile(`(?i)\bada\b`).FindString(w.Body.String()); name != "" {
 		t.Error("the metrics name a person")
 	}
 }
