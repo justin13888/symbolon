@@ -40,10 +40,16 @@ func (s State) Hash() string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// State returns the current state. It leaves out a blocked person's passkeys, so nothing they added can hold up
-// the block.
-func (s *Store) State(ctx context.Context) (state State, err error) {
-	err = s.view(ctx, func(tx *sql.Tx) error {
+// State returns the current state for a copy. It waits for a change that's under way, which already has its time: a copy
+// without it must not count as later.
+func (s *Store) State(ctx context.Context) (State, error) { return readState(ctx, s.tx) }
+
+// StateNow is State for showing, and keeps no writer waiting.
+func (s *Store) StateNow(ctx context.Context) (State, error) { return readState(ctx, s.view) }
+
+// readState leaves out a blocked person's passkeys, so nothing they added can hold up the block.
+func readState(ctx context.Context, within func(context.Context, func(*sql.Tx) error) error) (state State, err error) {
+	err = within(ctx, func(tx *sql.Tx) error {
 		if state.Accounts, err = query(ctx, tx, scanAccount, selectAccounts+"ORDER BY id"); err != nil {
 			return err
 		}
@@ -177,7 +183,7 @@ func (s *Store) Delivered(ctx context.Context, state State, issued int64, held s
 // after this server's clock was ahead, a change can seem older than the last copy. And a change that was undone brings back
 // the old hash, though the replica may have taken it and its answer been lost.
 func (s *Store) InStep(ctx context.Context) (bool, error) {
-	state, err := s.State(ctx)
+	state, err := s.StateNow(ctx)
 	if err != nil {
 		return false, err
 	}

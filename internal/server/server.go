@@ -94,7 +94,7 @@ func (s *Server) prepare() error {
 // metrics serves the event counts, what runs here, and the times that show whether snapshots arrive.
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	state, err := s.store.State(ctx)
+	state, err := s.store.StateNow(ctx)
 	if err == nil {
 		var changed, delivered, applied int64
 		changed, delivered, applied, err = s.store.Times(ctx)

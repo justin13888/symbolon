@@ -406,8 +406,13 @@ func TestReadsDontWaitForWriters(t *testing.T) {
 		if got, err := s.Passkeys(soon, "1"); err != nil || len(got) != 1 {
 			t.Errorf("got %v, %v", got, err)
 		}
-		if _, err := s.State(soon); err != nil {
+		if _, err := s.StateNow(soon); err != nil {
 			t.Errorf("the state: %v", err)
+		}
+		sooner, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		if _, err := s.State(sooner); err == nil {
+			t.Error("a copy didn't wait for the change under way")
 		}
 		return nil
 	}), nil)
