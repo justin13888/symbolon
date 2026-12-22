@@ -36,7 +36,7 @@ const (
 	maxAnswer = 512 << 10
 	// maxSessions bounds how many of the replica's sessions are kept.
 	maxSessions = 500
-	// maxField bounds each text in a session.
+	// maxField bounds each text in a session, and how many apps it names.
 	maxField = 200
 	// skew is how far apart the two clocks may be.
 	skew = 2 * time.Minute
@@ -235,7 +235,7 @@ var passkeyHash = regexp.MustCompile(`^([0-9a-f]{16})?$`)
 func plausible(sessions []store.Session, known []accounts.Account) []store.Session {
 	return slices.DeleteFunc(sessions[:min(len(sessions), maxSessions)], func(one store.Session) bool {
 		return !slices.ContainsFunc(known, func(a accounts.Account) bool { return a.ID == one.Person }) || one.ID == "" || len(one.ID)+len(one.Agent) > maxField ||
-			!passkeyHash.MatchString(one.Passkey) ||
+			!passkeyHash.MatchString(one.Passkey) || len(one.Apps) > maxField || slices.ContainsFunc(one.Apps, func(app string) bool { return !accounts.Identifier.MatchString(app) }) ||
 			one.Created <= 0 || max(one.Created, one.Used) > time.Now().Add(time.Hour).UnixMilli()
 	})
 }
