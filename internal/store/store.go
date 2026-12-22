@@ -40,7 +40,7 @@ const (
 )
 
 // migrations are applied in order. Only ever append, and only ever add to the schema.
-var migrations = []string{schema, accountsSchema, refreshesSchema}
+var migrations = []string{schema, accountsSchema, refreshesSchema, usedSchema}
 
 // schema is the first migration.
 //
@@ -56,6 +56,11 @@ var accountsSchema string
 //
 //go:embed refreshes.sql
 var refreshesSchema string
+
+// usedSchema is the fourth.
+//
+//go:embed used.sql
+var usedSchema string
 
 // Store is the database. Its methods are safe for concurrent use, also by another process.
 type Store struct {

@@ -64,8 +64,8 @@ func (s *Store) Request(ctx context.Context, browser, id string) (data string, g
 func (s *Store) Continue(ctx context.Context, browser, request string, session Session, app string, scopes []string, length time.Duration) error {
 	id, expires := rand.Text(), session.Created+length.Milliseconds()
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		if err := one(tx.ExecContext(ctx, "UPDATE sessions SET expires = max(expires, ?) WHERE id = ? AND browser = ?",
-			expires, session.ID, hash(browser))); err != nil {
+		if err := one(tx.ExecContext(ctx, "UPDATE sessions SET expires = max(expires, ?), used = ? WHERE id = ? AND browser = ?",
+			expires, now(), session.ID, hash(browser))); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO grants (id, session, person, app, scopes, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -141,6 +141,7 @@ func (s *Store) Renew(ctx context.Context, token string, expires time.Time) (id,
 		}{
 			{`INSERT INTO used_refreshes (token, "grant") SELECT refresh, id FROM grants WHERE refresh = ?`, []any{hash(token)}},
 			{`INSERT INTO tokens (id, "grant", expires) SELECT ?, id, ? FROM grants WHERE refresh = ?`, []any{tokenKey(id), expires.UnixMilli(), hash(token)}},
+			{`UPDATE sessions SET used = ? WHERE id = (SELECT session FROM grants WHERE refresh = ?)`, []any{now(), hash(token)}},
 			{"UPDATE grants SET refresh = ? WHERE refresh = ?", []any{hash(next), hash(token)}},
 		} {
 			if err := one(tx.ExecContext(ctx, step.query, step.args...)); err != nil {

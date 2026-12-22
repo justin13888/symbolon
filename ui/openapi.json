@@ -780,6 +780,15 @@
           "id": {
             "type": "string"
           },
+          "passkey": {
+            "description": "The name of the passkey it began with, or the start of its hash. Empty if the replica doesn't say.",
+            "type": "string"
+          },
+          "used": {
+            "description": "When it was last used, at most a minute behind, in Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
           "where": {
             "type": "string"
           }
@@ -789,6 +798,8 @@
           "agent",
           "where",
           "created",
+          "used",
+          "passkey",
           "current",
           "apps"
         ],

@@ -25,6 +25,8 @@ type Session struct {
 	Agent   string   `json:"agent"`
 	Where   string   `json:"where"`
 	Created int64    `json:"created" doc:"Unix milliseconds."`
+	Used    int64    `json:"used" doc:"When it was last used, at most a minute behind, in Unix milliseconds."`
+	Passkey string   `json:"passkey" doc:"The name of the passkey it began with, or the start of its hash. Empty if the replica doesn't say."`
 	Current bool     `json:"current"`
 	Apps    []string `json:"apps"`
 }
@@ -139,6 +141,10 @@ func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]Ses
 			return nil, err
 		}
 	}
+	names, err := s.Store.PasskeyNames(ctx)
+	if err != nil {
+		return nil, err
+	}
 	byPerson := map[string][]Session{}
 	for i, session := range append(local, remote...) {
 		where := host(s.Config.Issuer)
@@ -153,7 +159,10 @@ func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]Ses
 			apps[i] = s.appName(app)
 		}
 		byPerson[session.Person] = append(byPerson[session.Person],
-			Session{session.ID, session.Agent, where, session.Created, session.ID == me.Session, apps})
+			Session{
+				session.ID, session.Agent, where, session.Created, max(session.Used, session.Created),
+				cmp.Or(names[session.Passkey], session.Passkey), session.ID == me.Session, apps,
+			})
 	}
 	for _, list := range byPerson {
 		slices.SortStableFunc(list, func(a, b Session) int { return cmp.Compare(b.Created, a.Created) })

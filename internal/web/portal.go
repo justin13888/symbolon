@@ -78,7 +78,7 @@ func (s *Server) me(ctx context.Context) (*account, error) {
 	if len(list) == 0 {
 		return nil, errSignedOut
 	}
-	return &list[0], nil
+	return &list[0], s.Store.Use(ctx, sessions[0]) // there's only ever one
 }
 
 // action registers something a person signed in to the portal may do.

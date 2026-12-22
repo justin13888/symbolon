@@ -229,8 +229,8 @@ func (s *Sender) Status(ctx context.Context) (Status, error) {
 // plausible drops sessions the replica can't really have.
 func plausible(sessions []store.Session, known []accounts.Account) []store.Session {
 	return slices.DeleteFunc(sessions[:min(len(sessions), maxSessions)], func(one store.Session) bool {
-		return !slices.ContainsFunc(known, func(a accounts.Account) bool { return a.ID == one.Person }) || one.ID == "" || len(one.ID)+len(one.Agent) > maxField ||
-			one.Created <= 0 || one.Created > time.Now().Add(time.Hour).UnixMilli()
+		return !slices.ContainsFunc(known, func(a accounts.Account) bool { return a.ID == one.Person }) || one.ID == "" || len(one.ID)+len(one.Agent)+len(one.Passkey) > maxField ||
+			one.Created <= 0 || max(one.Created, one.Used) > time.Now().Add(time.Hour).UnixMilli()
 	})
 }
 

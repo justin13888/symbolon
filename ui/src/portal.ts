@@ -14,6 +14,12 @@ const times = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyl
 /** Shows a time in the person's own zone and language. */
 const time = (at: number) => h("time", { dateTime: new Date(at).toISOString() }, times.format(at));
 
+/** Shows from when until when. */
+const range = (from: number, to: number) => {
+  const text = times.formatRange(from, to);
+  return h("time", { dateTime: `${new Date(from).toISOString()}/${new Date(to).toISOString()}` }, text);
+};
+
 /** Shows a count with its noun. */
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
@@ -98,7 +104,7 @@ const session = (one: Session, end: () => Promise<void>) =>
   h("li", { className: "row" },
     h("span", { className: "who" },
       h("strong", {}, one.agent, one.current && h("em", { className: "tag" }, "This session")),
-      h("small", {}, `${one.where} · `, time(one.created)),
+      h("small", {}, `${one.where} · `, range(one.created, one.used), one.passkey && ` · passkey ${one.passkey}`),
       one.apps.length > 0 && h("small", {}, one.apps.join(", "))),
     button("End", "quiet danger", end));
 

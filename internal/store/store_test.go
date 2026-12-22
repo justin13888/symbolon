@@ -528,3 +528,59 @@ func TestLinesFromAClockAheadKeepTheirOrder(t *testing.T) {
 	check(t, s.CheckLine(ctx, "2", older), ErrUsed)
 	check(t, s.CheckLine(ctx, "2", Line{"next", newer.Created + 1000}), nil)
 }
+
+func TestSessionsSayWhenTheyWereUsed(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	id, code := signIn(t, s, "1", "a")
+	session := func() Session {
+		t.Helper()
+		all := must[[]Session](t)(s.Sessions(ctx))
+		if len(all) != 1 {
+			t.Fatalf("got %+v", all)
+		}
+		return all[0]
+	}
+	if got := session(); got.Passkey != PasskeyHash([]byte("a")) || got.Used < got.Created {
+		t.Errorf("a new session: %+v", got)
+	}
+	// ago pretends that the session was last used that long ago.
+	ago := func(past time.Duration) int64 {
+		t.Helper()
+		used := now() - past.Milliseconds()
+		_, err := s.db.ExecContext(ctx, "UPDATE sessions SET created = ?1, used = ?1", used)
+		check(t, err, nil)
+		return used
+	}
+	_, _, grant, err := s.Redeem(ctx, code)
+	check(t, err, nil)
+	refresh := must[string](t)(s.CreateRefresh(ctx, grant.ID))
+	before := ago(hour)
+	_, _, err = s.Renew(ctx, refresh, time.Now().Add(hour))
+	check(t, err, nil)
+	if session().Used <= before {
+		t.Error("a renewal isn't noted")
+	}
+	before = ago(hour)
+	request := must[string](t)(s.CreateRequest(ctx, browser, "data"))
+	check(t, s.Continue(ctx, browser, request, Session{ID: id, Person: "1", Created: now()}, "notes", nil, hour), nil)
+	if session().Used <= before {
+		t.Error("opening an app isn't noted")
+	}
+	before = ago(usedEvery / 2)
+	check(t, s.Use(ctx, session()), nil)
+	if session().Used != before {
+		t.Error("each use is written down")
+	}
+	before = ago(usedEvery)
+	check(t, s.Use(ctx, session()), nil)
+	if session().Used <= before {
+		t.Error("use isn't written down")
+	}
+	// The version before this one leaves the column out.
+	_, err = s.db.ExecContext(ctx, "UPDATE sessions SET used = 0")
+	check(t, err, nil)
+	if got := session(); got.Used != got.Created {
+		t.Errorf("an older version's session: %+v", got)
+	}
+}

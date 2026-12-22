@@ -32,6 +32,16 @@ func (s *Store) Passkeys(ctx context.Context, person string) ([]Passkey, error) 
 	return query(ctx, s.read, scanPasskey, selectPasskeys+"WHERE person = ? ORDER BY created, id", person)
 }
 
+// PasskeyNames returns every passkey's name by its PasskeyHash.
+func (s *Store) PasskeyNames(ctx context.Context) (map[string]string, error) {
+	all, err := query(ctx, s.read, scanPasskey, selectPasskeys)
+	names := map[string]string{}
+	for _, p := range all {
+		names[PasskeyHash(p.ID)] = p.Name
+	}
+	return names, err
+}
+
 // Permit is what allows a new passkey: a portal session, or a signed line.
 type Permit struct {
 	Session string

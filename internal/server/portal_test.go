@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -330,6 +331,16 @@ func TestReplica(t *testing.T) {
 	send()
 	if _, _, body := ada.get(testkit.Portal + "/api/portal"); !strings.Contains(body, session) || !strings.Contains(body, "auth2.example.com") {
 		t.Error("the portal doesn't show the replica's session")
+	}
+	var seen web.SignedIn
+	_, _, body = ada.get(testkit.Portal + "/api/portal")
+	_ = json.Unmarshal([]byte(body), &seen)
+	sessions := slices.Clone(seen.Portal.Sessions)
+	for _, person := range seen.Portal.People {
+		sessions = append(sessions, person.Sessions...)
+	}
+	if len(sessions) != 2 || sessions[0].Passkey != "key" || sessions[1].Passkey != "key" {
+		t.Errorf("the sessions don't name their passkeys: %s", body)
 	}
 	in := ada.prove(testkit.Portal, "end-session", session, adaKey)
 	in["session"] = session
