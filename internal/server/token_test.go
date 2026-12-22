@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strings"
@@ -47,14 +48,38 @@ func TestAppWithoutASecret(t *testing.T) {
 	if got.Access == "" || got.Refresh == "" {
 		t.Fatalf("got %+v", got)
 	}
-	raw, _ := base64.RawURLEncoding.DecodeString(strings.Split(got.ID, ".")[1])
-	var id fields
-	_ = json.Unmarshal(raw, &id)
+	claims := func(token string) (id fields) {
+		raw, _ := base64.RawURLEncoding.DecodeString(strings.Split(token, ".")[1])
+		_ = json.Unmarshal(raw, &id)
+		return id
+	}
+	id := claims(got.ID)
 	if want := []any{"elsewhere", "mail", "notes", "phone", "short"}; !reflect.DeepEqual(id["apps"], want) || !reflect.DeepEqual(id["aud"], []any{"phone"}) {
 		t.Errorf("wrong ID token: %v", id)
 	}
-	if _, info := s.userinfo(t, s.token(t, testkit.Secret, "code", b.open(b.begin(), session)).Access); info["apps"] != nil {
-		t.Errorf("an app is told of the others unasked: %v", info["apps"])
+	if _, info := s.userinfo(t, got.Access); info["sub"] != "1" || info["apps"] != nil {
+		t.Errorf("whoever holds a token learns every app: %v", info)
+	}
+	notes := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+	if told := claims(notes.ID)["apps"]; told != nil {
+		t.Errorf("an app is told of the others unasked: %v", told)
+	}
+
+	// Another app's used refresh token ends that app's access only from that app, which has a secret.
+	live := s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", notes.Refresh)
+	if status, _ := s.post(t, "/oauth/token", "grant_type", "refresh_token", "refresh_token", notes.Refresh); status != http.StatusBadRequest {
+		t.Errorf("another app's used refresh token: %d", status)
+	}
+	for _, body := range []string{"client_id=notes&client_id=phone", "client_id=notes&CLIENT_ID=phone", "CLIENT_ID=phone&client_id=notes"} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, testkit.Issuer+"/oauth/token",
+			strings.NewReader(body+"&grant_type=refresh_token&refresh_token="+notes.Refresh))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if response, err := s.RoundTrip(r); err != nil || response.StatusCode == http.StatusOK {
+			t.Errorf("%s: %v, %v", body, response, err)
+		}
+	}
+	if status, _ := s.userinfo(t, live.Access); status != http.StatusOK {
+		t.Error("anyone can end another app's access")
 	}
 
 	for name, pairs := range map[string][]string{

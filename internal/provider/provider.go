@@ -121,6 +121,10 @@ func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 	answer(w, r, d)
 }
 
+// asking is the context key of a *string: the app that a token request is from, once the library has asked for it. The
+// library looks a refresh token up before it compares the two, and it alone knows how it read the app's ID.
+type asking struct{}
+
 // token trades a code, a refresh token or a machine's secret for tokens, and refuses every other grant.
 func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	// An address ends up in logs, and the library fails on an assertion it has no key for.
@@ -142,7 +146,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	}
 	switch grant {
 	case oidc.GrantTypeRefreshToken, oidc.GrantTypeCode:
-		op.Exchange(w, r, p.op)
+		op.Exchange(w, r.WithContext(context.WithValue(r.Context(), asking{}, new(string))), p.op)
 	case oidc.GrantTypeClientCredentials:
 		p.machineToken(w, r)
 	default:

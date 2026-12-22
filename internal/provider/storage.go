@@ -35,7 +35,10 @@ type storage struct {
 func (s *storage) Health(ctx context.Context) error { return s.store.Ping(ctx) }
 
 // GetClientByClientID looks an app up in the configuration.
-func (s *storage) GetClientByClientID(_ context.Context, id string) (op.Client, error) {
+func (s *storage) GetClientByClientID(ctx context.Context, id string) (op.Client, error) {
+	if asking, ok := ctx.Value(asking{}).(*string); ok {
+		*asking = id
+	}
 	if app := s.config.App(id); app != nil {
 		return client{app}, nil
 	}
@@ -232,7 +235,12 @@ func (s *storage) CreateAccessAndRefreshTokens(ctx context.Context, r op.TokenRe
 // reused ends what a refresh token that was already used gave out: either the app or someone who copied it has the next
 // one, and nothing tells them apart. RFC 9700 section 4.14.2 asks for this.
 func (s *storage) reused(ctx context.Context, token string) error {
-	person, app, err := s.store.EndReused(ctx, token)
+	asking, ok := ctx.Value(asking{}).(*string)
+	if !ok {
+		return oidc.ErrInvalidGrant()
+	}
+	app := *asking
+	person, err := s.store.EndReused(ctx, token, app)
 	if err == nil {
 		s.events.Record(ctx, telemetry.RefreshReused, "person", person, "app", app)
 		return oidc.ErrInvalidGrant()
@@ -267,7 +275,11 @@ func (s *storage) SetUserinfoFromRequest(_ context.Context, info *oidc.UserInfo,
 	if err != nil {
 		return err
 	}
-	claims(info, person, s.config.App(g.App), scopes)
+	app := s.config.App(g.App)
+	claims(info, person, app, scopes)
+	if app.TellApps { // only here: whoever holds an access token can read the userinfo answer
+		info.AppendClaims("apps", slices.Sorted(maps.Keys(person.Apps)))
+	}
 	return nil
 }
 
@@ -304,9 +316,6 @@ func claims(info *oidc.UserInfo, person *accounts.Account, app *config.App, scop
 	}
 	if groups := person.Apps[app.ID]; len(groups) > 0 {
 		info.AppendClaims("groups", groups)
-	}
-	if app.TellApps {
-		info.AppendClaims("apps", slices.Sorted(maps.Keys(person.Apps)))
 	}
 }
 

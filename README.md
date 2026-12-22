@@ -70,7 +70,8 @@ username, groups and attributes, or only `"active": false`.
 
 A mail client can't keep a secret. With `public = true` it proves itself with PKCE alone, and may name the server its tokens
 are for as its `audience`. That server asks `/oauth/introspect` about each token, as above, and is told whose it is and
-what for. A token means nothing to any other app that asks. An app gives up its access at `/oauth/revoke`.
+what for. To any other app that asks, the token is worth nothing. Whoever holds one can read `/userinfo` with it, and end a
+public app's access at `/oauth/revoke`, which is where an app gives up its own.
 
 ## Second server
 

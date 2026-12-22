@@ -62,9 +62,10 @@ allow_long_session = true
 # For an app that can't send a PKCE challenge.
 legacy_without_pkce = false
 # Other apps that take this one's access tokens, each with a secret of its own to ask about them at `/oauth/introspect`.
-# The person needs access to both. No other app can use such a token.
+# The person needs access to both. To any other app that asks there, such a token is worth nothing. But whoever holds one
+# can read `/userinfo` with it.
 audience = ["mail"]
-# Tells the app, in the claim `apps`, every app in the person's account.
+# Tells the app, in the ID token's claim `apps`, every app in the person's account.
 tell_apps = false
 
 [[app]]

@@ -152,12 +152,12 @@ func (s *Store) Renew(ctx context.Context, token string, expires time.Time) (id,
 	})
 }
 
-// EndReused ends the grant of a refresh token that was already used, and returns whose it was. It returns ErrNotFound
-// for any other token.
-func (s *Store) EndReused(ctx context.Context, token string) (person, app string, err error) {
-	err = s.db.QueryRowContext(ctx, `DELETE FROM grants WHERE id = (SELECT "grant" FROM used_refreshes WHERE token = ?)
-		RETURNING person, app`, hash(token)).Scan(&person, &app)
-	return person, app, notFound(err)
+// EndReused ends the app's grant of a refresh token that was already used, and returns whose it was. It returns
+// ErrNotFound for any other token, and for another app's.
+func (s *Store) EndReused(ctx context.Context, token, app string) (person string, err error) {
+	err = s.db.QueryRowContext(ctx, `DELETE FROM grants WHERE id = (SELECT "grant" FROM used_refreshes WHERE token = ?) AND app = ?
+		RETURNING person`, hash(token), app).Scan(&person)
+	return person, notFound(err)
 }
 
 // tokenKey is how the ID inside an access token is stored.
