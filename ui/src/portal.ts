@@ -181,7 +181,7 @@ async function add() {
   if (!confirmed) return;
   const { name } = confirmed;
   const creation = await ok(api.POST("/api/passkeys/begin", { body: { ...confirmed.proof, name } }));
-  const made = await ask({ title: `Create ${name}`, text: "Choose where to keep the new passkey.", accept: "Create" },
+  const made = await ask({ title: `Create ${name}`, text: "Choose a password manager, phone or security key that has none of your passkeys. One that does may replace yours.", accept: "Create" },
     () => createPasskey(creation));
   if (!made) return;
   await ok(api.POST("/api/passkeys/add", { body: { ...made, name } }));
@@ -240,7 +240,7 @@ export async function linePage() {
     const body = { line: line.value, name: name.value.trim() || "New passkey" };
     const { done, prompt } = await ok(api.POST("/api/lines/use", { body }));
     if (prompt) {
-      const made = await ask({ title: "Create your passkey", text: "Choose where to keep it. The line works for a few minutes.", accept: "Create" },
+      const made = await ask({ title: "Create your passkey", text: "Choose where to keep it. A password manager or key that has one of your passkeys may replace it. The line works for a few minutes.", accept: "Create" },
         () => createPasskey(prompt));
       if (!made) return; // the line isn't used up until a passkey is stored
       await ok(api.POST("/api/lines/add-passkey", { body: { ...body, ...made } }));
