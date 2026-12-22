@@ -149,7 +149,17 @@ func (s *Store) Ping(ctx context.Context) error {
 
 // tx runs do in one write transaction.
 func (s *Store) tx(ctx context.Context, do func(*sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	return within(ctx, s.db, nil, do)
+}
+
+// view is tx for reading one moment's data, which keeps no writer waiting.
+func (s *Store) view(ctx context.Context, do func(*sql.Tx) error) error {
+	return within(ctx, s.read, &sql.TxOptions{ReadOnly: true}, do)
+}
+
+// within does the work in one transaction.
+func within(ctx context.Context, db *sql.DB, options *sql.TxOptions, do func(*sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, options)
 	if err != nil {
 		return err
 	}

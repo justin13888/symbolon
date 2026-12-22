@@ -406,6 +406,9 @@ func TestReadsDontWaitForWriters(t *testing.T) {
 		if got, err := s.Passkeys(soon, "1"); err != nil || len(got) != 1 {
 			t.Errorf("got %v, %v", got, err)
 		}
+		if _, err := s.State(soon); err != nil {
+			t.Errorf("the state: %v", err)
+		}
 		return nil
 	}), nil)
 	check(t, <-waiting, nil)
