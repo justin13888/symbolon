@@ -38,7 +38,7 @@ func Accounts() []accounts.Account {
 	return []accounts.Account{
 		{
 			ID: "1", Username: "ada", Name: "Ada", Email: "ada@example.com", Admin: true,
-			Apps: map[string][]string{"notes": {"editor"}, "short": {}, "mail": {"owner"}, "phone": {}}, Attributes: map[string]string{"team": "engines"},
+			Apps: map[string][]string{"notes": {"editor"}, "short": {}, "mail": {"owner"}, "phone": {}, "elsewhere": {}}, Attributes: map[string]string{"team": "engines"},
 		},
 		{ID: "2", Username: "ben", Name: "Ben", Email: "ben@example.com"},
 		{
@@ -130,6 +130,7 @@ id = "phone"
 name = "Phone"
 public = true
 audience = ["mail"]
+tell_apps = true
 redirect_uris = ["http://127.0.0.1/", "com.example.phone:/callback"]
 `, secret, secret, secret)
 	load := func(name, issuer, role string) *config.Config {

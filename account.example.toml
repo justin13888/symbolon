@@ -10,7 +10,8 @@ admin = true
 # Set this for a machine instead of `email` and `admin`. It signs in with a secret, below.
 # machine = true
 
-# The apps it may use, each with the groups it's told.
+# The apps it may use, each with the groups it's told. An app with `tell_apps` sees the whole list, so it may also name
+# services that don't sign in here.
 [apps]
 notes = ["editors"]
 

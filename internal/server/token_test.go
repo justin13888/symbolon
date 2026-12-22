@@ -50,8 +50,11 @@ func TestAppWithoutASecret(t *testing.T) {
 	raw, _ := base64.RawURLEncoding.DecodeString(strings.Split(got.ID, ".")[1])
 	var id fields
 	_ = json.Unmarshal(raw, &id)
-	if !reflect.DeepEqual(id["aud"], []any{"phone"}) {
+	if want := []any{"elsewhere", "mail", "notes", "phone", "short"}; !reflect.DeepEqual(id["apps"], want) || !reflect.DeepEqual(id["aud"], []any{"phone"}) {
 		t.Errorf("wrong ID token: %v", id)
+	}
+	if _, info := s.userinfo(t, s.token(t, testkit.Secret, "code", b.open(b.begin(), session)).Access); info["apps"] != nil {
+		t.Errorf("an app is told of the others unasked: %v", info["apps"])
 	}
 
 	for name, pairs := range map[string][]string{

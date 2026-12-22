@@ -64,6 +64,8 @@ legacy_without_pkce = false
 # Other apps that take this one's access tokens, each with a secret of its own to ask about them at `/oauth/introspect`.
 # The person needs access to both. No other app can use such a token.
 audience = ["mail"]
+# Tells the app, in the claim `apps`, every app in the person's account.
+tell_apps = false
 
 [[app]]
 id = "mail"

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -303,6 +304,9 @@ func claims(info *oidc.UserInfo, person *accounts.Account, app *config.App, scop
 	}
 	if groups := person.Apps[app.ID]; len(groups) > 0 {
 		info.AppendClaims("groups", groups)
+	}
+	if app.TellApps {
+		info.AppendClaims("apps", slices.Sorted(maps.Keys(person.Apps)))
 	}
 }
 

@@ -59,7 +59,7 @@ func New(c *config.Config, s *store.Store, events *telemetry.Recorder) (*Provide
 		AuthMethodPost:           true,
 		GrantTypeRefreshToken:    true,
 		SupportedScopes:          []string{oidc.ScopeOpenID, oidc.ScopeProfile, oidc.ScopeEmail, oidc.ScopeOfflineAccess},
-		SupportedClaims:          []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "amr", "name", "preferred_username", "email", "email_verified", "groups", "attributes"},
+		SupportedClaims:          []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "amr", "name", "preferred_username", "email", "email_verified", "groups", "attributes", "apps"},
 
 		AuthorizationResponseIssParameterSupported: true,
 	}, storage, op.StaticIssuer(c.Issuer), options...)

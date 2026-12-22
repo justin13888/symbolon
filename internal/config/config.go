@@ -106,6 +106,8 @@ type App struct {
 	Public bool `toml:"public"`
 	// Audience are the other apps that take this one's access tokens, and may ask about them.
 	Audience []string `toml:"audience"`
+	// TellApps tells the app every app in the person's account.
+	TellApps bool `toml:"tell_apps"`
 
 	SecretHash [sha256.Size]byte `toml:"-"`
 }
