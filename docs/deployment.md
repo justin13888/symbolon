@@ -109,7 +109,7 @@ ever adds to the database, so an older one can use it.
 
 | Upgrade | What people notice |
 | --- | --- |
-| 0.3 to 0.4 | Access tokens from the other version don't work, so a sign-in during the swap may need a second try. Nobody is signed out |
+| 0.3 to 0.4 | Access tokens from the other version don't work, so a sign-in during the swap may need a second try. Portal sign-ins over 15 minutes old end; apps stay signed in |
 
 Upgrading from 0.4.0-rc.5 or before signs people out of the portal if they signed in there over 15 minutes ago.
 
