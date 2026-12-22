@@ -25,19 +25,41 @@ const accounts = [
   { file: "grace.toml", text: `id = "2"\nusername = "grace"\nname = "Grace Hopper"\nemail = "grace@example.com"\napps = { notes = [] }\n` },
 ];
 const line = (...args: string[]) => symbolon("line", "--key", lineKey, "--portal", account, ...args);
-const config = file("config.toml", `
-issuer = "${auth}"
+const publicKey = (path: string) => symbolon("public", "--key", path).trim();
+const syncKey = file("sync.key", symbolon("keygen", "hybrid"));
+const replicaKey = file("replica.key", symbolon("keygen", "hybrid"));
+const common = `
 rp_id = "demo.localhost"
 session = "12h"
-database = "${join(dir, "symbolon.db")}"
 signing_keys = ["${file("signing.pem", symbolon("keygen", "signing"))}"]
-listen = "127.0.0.1:28080"
-internal_listen = "127.0.0.1:28090"
 [brand]
 name = "Example"
+`;
+const second = file("second.toml", `
+issuer = "http://auth2.demo.localhost:28081"
+database = "${join(dir, "second.db")}"
+listen = "127.0.0.1:28081"
+internal_listen = "127.0.0.1:28091"
+${common}
+[replica]
+listen = "127.0.0.1:28443"
+key = "${replicaKey}"
+portal_key = "${publicKey(syncKey)}"
+`);
+const config = file("config.toml", `
+issuer = "${auth}"
+database = "${join(dir, "symbolon.db")}"
+listen = "127.0.0.1:28080"
+internal_listen = "127.0.0.1:28090"
+${common}
 [portal]
 url = "${account}"
-line_key = "${symbolon("public", "--key", lineKey).trim()}"
+line_key = "${publicKey(lineKey)}"
+[portal.replica]
+issuer = "http://auth2.demo.localhost:28081"
+address = "127.0.0.1:28443"
+key = "${syncKey}"
+replica_key = "${publicKey(replicaKey)}"
 [[app]]
 id = "notes"
 name = "Notes"
@@ -46,7 +68,9 @@ redirect_uris = ["${app}"]
 legacy_without_pkce = true
 `);
 
-const server = spawn(binary, ["serve", "--config", config], { stdio: ["ignore", "ignore", "inherit"] });
+const serve = (path: string) => spawn(binary, ["serve", "--config", path], { stdio: ["ignore", "ignore", "inherit"] });
+const server = serve(config);
+const replica = serve(second);
 const browser = await chromium.launch();
 try {
   for (let tries = 0; !(await fetch("http://127.0.0.1:28090/healthz").catch(() => null))?.ok; tries++) {
@@ -147,6 +171,33 @@ try {
   await page.goto(`${auth}/login`);
   await page.waitForSelector("text=No app is waiting");
 
+  // The second server, as it is now.
+  await page.goto(account);
+  await page.waitForSelector("li:has-text('auth2.demo.localhost') >> text=In step");
+  replica.kill();
+  await page.waitForSelector("li:has-text('auth2.demo.localhost') >> text=Unreachable", { timeout: 40_000 });
+
+  // Left alone, the page signs out by its own clock, though the server's says it's early. The sign-in for apps stays.
+  const idle = await context.newPage();
+  await idle.clock.install();
+  await idle.goto(account);
+  await idle.waitForSelector("text=Sign out");
+  await idle.clock.fastForward("14:00");
+  await idle.waitForTimeout(500);
+  assert(await idle.isVisible("text=Sign out"), "signed out too early");
+  const ended = idle.waitForResponse(`${account}/api/sign-out`);
+  await idle.clock.fastForward("01:10");
+  await idle.waitForSelector("text=nothing happened here");
+  assert((await ended).ok(), "the server wasn't told");
+  await idle.goto(`${auth}/`);
+  await idle.waitForSelector("text=Ada Lovelace");
+  await idle.close();
+  // The other page finds out from the server.
+  await page.waitForSelector("text=nothing happened here", { timeout: 15_000 });
+  problems.splice(0, problems.length, ...problems.filter((text) => !text.includes("401")));
+  await page.click("text=Use your passkey");
+  await page.waitForSelector("text=Sign out");
+
   // Leaving: the app's session from the portal, then the portal, then the sign-in page's own list.
   await page.goto(request);
   await page.goto(account);
@@ -171,6 +222,7 @@ try {
 } finally {
   await browser.close();
   server.kill();
+  replica.kill();
   rmSync(dir, { recursive: true });
 }
 

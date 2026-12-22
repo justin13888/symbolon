@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/line"
+	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
 	"github.com/justin13888/symbolon/internal/web"
 )
@@ -270,6 +272,79 @@ func TestEndSession(t *testing.T) {
 	}
 	if status := end(ada, adaSession, fields{}); status != http.StatusOK {
 		t.Errorf("one's own session: %d", status)
+	}
+}
+
+// The server signs an idle portal out by itself, whatever the page does, and only the portal.
+func TestIdlePortalSignsOut(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	b.signIn(testkit.Issuer, key)
+	b.signIn(testkit.Portal, key)
+	db, err := sql.Open("sqlite", s.config.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close() //nolint:errcheck // a test
+	// idle makes every session as old as that, and unused since.
+	idle := func(past time.Duration) {
+		t.Helper()
+		if _, err := db.ExecContext(t.Context(), "UPDATE sessions SET created = ?1, used = ?1", time.Now().Add(-past).UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signedIn := func(origin, path string) bool {
+		t.Helper()
+		_, _, body := b.get(origin + path)
+		return strings.Contains(body, "ada@example.com")
+	}
+	status := func() int {
+		t.Helper()
+		status, _, _ := b.get(testkit.Portal + "/api/status")
+		return status
+	}
+
+	// Polling works until then, but isn't use.
+	idle(store.PortalIdle - time.Second)
+	if got := status(); got != http.StatusOK {
+		t.Fatalf("polling before the end: %d", got)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if got := status(); got != http.StatusUnauthorized {
+		t.Errorf("polling kept the portal signed in: %d", got)
+	}
+	if signedIn(testkit.Portal, "/api/portal") {
+		t.Error("the portal is still signed in")
+	}
+	if !signedIn(testkit.Issuer, "/api/accounts") {
+		t.Error("the sign-in for apps ended too")
+	}
+
+	_, session := b.signIn(testkit.Portal, key)
+	idle(store.PortalIdle - time.Second)
+	if !signedIn(testkit.Portal, "/api/portal") {
+		t.Error("signed out too early")
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if !signedIn(testkit.Portal, "/api/portal") {
+		t.Error("use doesn't count")
+	}
+
+	// Without a poll or page load first, an action is refused all the same.
+	idle(store.PortalIdle)
+	if got := b.post(testkit.Portal+"/api/sessions/end", fields{"session": session}, nil); got != http.StatusUnauthorized {
+		t.Errorf("an idle portal took an action: %d", got)
+	}
+
+	// A closed page never comes back to be told.
+	b.signIn(testkit.Portal, key)
+	idle(store.PortalIdle)
+	if err := s.store.Purge(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	left, err := s.store.Sessions(t.Context())
+	if err != nil || len(left) != 1 || left[0].Portal {
+		t.Errorf("after a purge: %+v, %v", left, err)
 	}
 }
 

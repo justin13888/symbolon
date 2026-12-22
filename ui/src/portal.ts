@@ -33,13 +33,13 @@ function describe({ reachable, inStep, checked }: Schemas["Replica"]): [state: s
   return inStep ? ["In step", "It has every change"] : ["Behind", "A change is on its way"];
 }
 
-/** Shows how the replica is, for as long as the portal is open, or nothing if there's none. */
+/** Makes a card that shows how the replica is, or nothing if there's none, and what updates it. */
 function replica() {
   const card = h("section", { className: "card", hidden: true });
-  const poll = async () => {
-    const { data } = await api.GET("/api/status").catch(() => ({ data: undefined }));
+  /** Shows an answer, or that there was none. */
+  const update = (data?: Schemas["Status"]) => {
     const now = data?.replica;
-    card.hidden = !!data && !now;
+    if (data) card.hidden = !now;
     if (now) {
       const [state, detail] = describe(now);
       card.replaceChildren(h("header", {}, h("h2", {}, "Second server")), h("ul", {}, h("li", { className: "row" },
@@ -49,25 +49,68 @@ function replica() {
       card.querySelector(".tag")?.replaceWith(h("em", { className: "tag danger" }, "Unknown"));
     }
   };
-  void poll();
-  const timer = setInterval(() => (card.isConnected ? void poll() : clearInterval(timer)), interval);
-  return card;
+  return { card, update };
+}
+
+/** The portal's own sign-in page. */
+function signInPage(lead: string) {
+  const prompt = ahead(() => ok(api.POST("/api/sign-in/ask")));
+  const use = button("Use your passkey", "primary", async () => {
+    await signIn(prompt());
+    await portalPage();
+  });
+  use.autofocus = true;
+  return showCard("Your account", "", h("p", { className: "lead" }, lead), use,
+    h("a", { className: "quiet", href: "/line" }, "Use a signed line"));
+}
+
+/** After how long without use the page signs out. The server does the same by itself. */
+const idle = 15 * 60_000;
+
+// Use is any call but the page's own polling. Every tab of the portal is one session, so they share when that was.
+api.use({
+  onResponse({ request, response }) {
+    if (response.ok && !request.url.endsWith("/api/status")) localStorage["used"] = String(Date.now());
+  },
+});
+
+let watching: AbortController | undefined;
+
+/** Polls the server while the portal is open, and signs out once it's idle, or once the server says it has. */
+function watch(me: Schemas["Account"], update: (data?: Schemas["Status"]) => void) {
+  const { signal } = (watching = new AbortController());
+  const leaveIdle = () => {
+    watching?.abort();
+    document.querySelector("dialog")?.close();
+    return signInPage("You were signed out, since nothing happened here for a while.");
+  };
+  const check = async () => {
+    // First, and without the server, which may not answer.
+    if (!(Date.now() - Number(localStorage["used"]) < idle)) { // also if that's gone
+      await leaveIdle();
+      await signOut(me);
+      return;
+    }
+    const { data, response } = await api.GET("/api/status", { signal });
+    if (signal.aborted) return;
+    if (response.status === 401) await leaveIdle();
+    else update(data);
+  };
+  const run = () => void check().catch(() => signal.aborted || update());
+  run();
+  const timer = setInterval(run, interval);
+  signal.addEventListener("abort", () => clearInterval(timer));
+  document.addEventListener("visibilitychange", run, { signal }); // timers sleep with the device
 }
 
 /** The portal, or its sign-in page. */
 export async function portalPage() {
   const { portal } = await ok(api.GET("/api/portal"));
-  if (!portal) {
-    const prompt = ahead(() => ok(api.POST("/api/sign-in/ask")));
-    const use = button("Use your passkey", "primary", async () => {
-      await signIn(prompt());
-      await portalPage();
-    });
-    use.autofocus = true;
-    return showCard("Your account", "", h("p", { className: "lead" }, "Passkeys, sessions and profile"), use,
-      h("a", { className: "quiet", href: "/line" }, "Use a signed line"));
-  }
+  watching?.abort();
+  if (!portal) return signInPage("Passkeys, sessions and profile");
   const { me, people } = portal;
+  const { card, update } = replica();
+  watch(me, update);
   const out = button("Sign out", "quiet", async () => {
     await signOut(me);
     await portalPage();
@@ -77,7 +120,7 @@ export async function portalPage() {
       h("div", {}, h("h1", {}, me.name), h("p", {}, me.email), h("p", {}, h("small", {}, me.username)))),
     passkeys(portal.passkeys),
     section("Sessions", portal.sessions.map((one) => session(one, () => endSession(one)))),
-    replica(),
+    card,
     ...(people ? [section("Accounts", people.map(person))] : []));
 }
 

@@ -17,6 +17,9 @@ What symbolon assumes, what it needs from where it runs, and what each failure c
 | `legacy_without_pkce` | one app | A stolen code can be slipped into someone else's sign-in at that app. A `plain` challenge is refused even so |
 | `allow_long_session`, for over 24h | one app, or all | A stolen session lasts as long |
 
+The portal signs out after 15 minutes without use. The server and the page each do so without the other. It ends only the portal's
+session: the sign-in for apps lasts as configured.
+
 ### When something fails
 
 | What fails | What happens |
@@ -106,6 +109,8 @@ ever adds to the database, so an older one can use it.
 | Upgrade | What people notice |
 | --- | --- |
 | 0.3 to 0.4 | Access tokens from the other version don't work, so a sign-in during the swap may need a second try. Nobody is signed out |
+
+Upgrading from 0.4.0-rc.5 or before signs people out of the portal if they signed in there over 15 minutes ago.
 
 ### From 0.3 to 0.4
 

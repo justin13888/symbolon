@@ -115,6 +115,12 @@ func (s *Store) Use(ctx context.Context, session Session) error {
 	return err
 }
 
+// PortalIdle is how long the portal stays signed in without use. The page has its own timer for the same.
+const PortalIdle = 15 * time.Minute
+
+// Idle reports whether a portal session has gone unused for too long. Sessions that open apps don't end this way.
+func (s Session) Idle() bool { return s.Portal && now()-s.Used >= PortalIdle.Milliseconds() }
+
 // EndSession ends a session of person and everything it signed in to.
 func (s *Store) EndSession(ctx context.Context, person, id string) error {
 	return one(s.db.ExecContext(ctx, "DELETE FROM sessions WHERE id = ? AND person = ?", id, person))

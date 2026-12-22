@@ -65,20 +65,35 @@ func (s *Server) portalAPI(api huma.API) {
 	handle(s, api, http.MethodPost, "/api/lines/add-passkey", "addPasskeyByLine", s.addByLine)
 }
 
-// me returns who is signed in to the portal on this browser, or errSignedOut.
+// me returns who is signed in to the portal on this browser, or errSignedOut, and keeps them signed in.
 func (s *Server) me(ctx context.Context) (*account, error) {
-	sessions, err := s.Store.BrowserSessions(ctx, browser(ctx), true)
+	me, session, err := s.peek(ctx)
 	if err != nil {
 		return nil, err
+	}
+	return me, s.Store.Use(ctx, session)
+}
+
+// peek is me for what the page does on its own, which must not keep anyone signed in.
+func (s *Server) peek(ctx context.Context) (*account, store.Session, error) {
+	none := store.Session{}
+	sessions, err := s.Store.BrowserSessions(ctx, browser(ctx), true)
+	if err != nil {
+		return nil, none, err
 	}
 	list, err := s.accounts(ctx, sessions)
 	if err != nil {
-		return nil, err
+		return nil, none, err
 	}
 	if len(list) == 0 {
-		return nil, errSignedOut
+		return nil, none, errSignedOut
 	}
-	return &list[0], s.Store.Use(ctx, sessions[0]) // there's only ever one
+	session := sessions[0] // there's only ever one
+	if session.Idle() {
+		s.Events.Record(ctx, telemetry.SessionEnded, "person", session.Person, "by", "idle")
+		return nil, none, errors.Join(errSignedOut, s.Store.EndSession(ctx, session.Person, session.ID))
+	}
+	return &list[0], session, nil
 }
 
 // action registers something a person signed in to the portal may do.

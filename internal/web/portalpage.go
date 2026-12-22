@@ -72,7 +72,7 @@ type Replica struct {
 
 // status tells anyone signed in to the portal how the replica is.
 func (s *Server) status(ctx context.Context, _ *struct{}) (*Status, error) {
-	if _, err := s.me(ctx); err != nil {
+	if _, _, err := s.peek(ctx); err != nil {
 		return nil, err
 	}
 	target := s.Config.Portal.Target

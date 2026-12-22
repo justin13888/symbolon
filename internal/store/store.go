@@ -159,7 +159,7 @@ func (s *Store) tx(ctx context.Context, do func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// Purge deletes everything that has expired.
+// Purge deletes everything that has expired, and portal sessions left idle.
 func (s *Store) Purge(ctx context.Context) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		for _, table := range []string{"tokens", "machine_tokens", "requests", "grants", "sessions", "ceremonies", "lines"} {
@@ -167,7 +167,8 @@ func (s *Store) Purge(ctx context.Context) error {
 				return err
 			}
 		}
-		return nil
+		_, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE portal AND max(used, created) <= ?", now()-PortalIdle.Milliseconds())
+		return err
 	})
 }
 
