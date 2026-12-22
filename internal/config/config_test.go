@@ -81,6 +81,7 @@ redirect_uris = ["https://notes.example.com/callback"]
 		{"a public app elsewhere over http", proof, "public = true\nredirect_uris = [\"http://192.0.2.1/\"]", "must be an https URL"},
 		{"a scheme anyone could pick", proof, "public = true\nredirect_uris = [\"notes:/x\"]", "must be an https URL"},
 		{"a device's address with a secret", "https://notes.example.com/callback", "http://127.0.0.1/", "must be an https URL"},
+		{"an unknown audience", "secret_sha256", "audience = [\"mail\"]\nsecret_sha256", "must be another app"},
 		{"no secret", "secret_sha256", "# secret_sha256", "secret_sha256 must be"},
 		{"a secret instead of its hash", strings.Repeat("a1", 32), "a secret of at least 32 characters", "secret_sha256 must be"},
 		{"a short hash", strings.Repeat("a1", 32), strings.Repeat("a1", 31), "secret_sha256 must be"},

@@ -9,11 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/justin13888/symbolon/internal/line"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
 // post sends a form as an app without a secret, and returns the status and answer.
-func (s *Server) post(t *testing.T, path string, pairs ...string) (int, tokens) {
+func (s *Server) post(t *testing.T, path string, pairs ...string) (int, tokens) { //nolint:unparam // revoking comes next
 	t.Helper()
 	form := url.Values{"client_id": {"phone"}}
 	for i := 0; i < len(pairs); i += 2 {
@@ -91,5 +92,62 @@ func TestAppWithoutASecret(t *testing.T) {
 	}
 	if status, _ := s.userinfo(t, again.Access); status == http.StatusOK {
 		t.Error("what a copied token gave out still works")
+	}
+}
+
+// A token from one app works at another only if the configuration and the account both say so.
+func TestAudience(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	_, session := b.signIn(testkit.Issuer, key)
+	_, got := s.post(t, "/oauth/token", "grant_type", "authorization_code", "redirect_uri", phone[3], "code_verifier", verifier,
+		"code", b.open(b.begin(append(phone, "scope", "openid email")...), session))
+	other := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+	active := func(app, token string) bool {
+		t.Helper()
+		status, about := s.introspect(t, app, testkit.Secret, token)
+		if about["active"] != true && !reflect.DeepEqual(about, fields{"active": false}) {
+			t.Errorf("an inactive token says more: %v", about)
+		}
+		return status == http.StatusOK && about["active"] == true
+	}
+
+	_, about := s.introspect(t, "mail", testkit.Secret, got.Access)
+	expires, _ := about["exp"].(float64)
+	delete(about, "exp")
+	want := fields{
+		"active": true, "aud": "mail", "client_id": "phone", "iss": testkit.Issuer, "sub": "1", "username": "ada",
+		"email": "ada@example.com", "groups": []any{"owner"}, "scope": "openid email",
+	}
+	if !reflect.DeepEqual(about, want) || expires == 0 {
+		t.Errorf("got %v until %v, want %v", about, expires, want)
+	}
+	if active("notes", got.Access) {
+		t.Error("an app that isn't an audience takes the token")
+	}
+	if active("mail", other.Access) {
+		t.Error("a token from an app without that audience works")
+	}
+	if active("mail", got.Refresh) || active("mail", got.ID) || active("mail", got.Access+"x") {
+		t.Error("something that's no access token works")
+	}
+
+	// Access to the phone app isn't access to mail.
+	ada := testkit.Accounts()[0]
+	delete(ada.Apps, "mail")
+	s.use(t, line.Line{Purpose: line.SetAccount, Account: &ada})
+	if active("mail", got.Access) {
+		t.Error("the token works without access to mail")
+	}
+	ada.Apps["mail"] = nil
+	s.use(t, line.Line{Purpose: line.SetAccount, Account: &ada})
+	if !active("mail", got.Access) {
+		t.Error("the token doesn't work with access to mail")
+	}
+	if err := s.store.EndSession(t.Context(), "1", session); err != nil {
+		t.Fatal(err)
+	}
+	if active("mail", got.Access) {
+		t.Error("the token outlives its session")
 	}
 }

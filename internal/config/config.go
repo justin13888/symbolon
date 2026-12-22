@@ -104,6 +104,8 @@ type App struct {
 	LegacyWithoutPKCE bool `toml:"legacy_without_pkce"`
 	// Public is for an app on people's own devices, which can't keep a secret. Anything there can claim to be it.
 	Public bool `toml:"public"`
+	// Audience are the other apps that take this one's access tokens, and may ask about them.
+	Audience []string `toml:"audience"`
 
 	SecretHash [sha256.Size]byte `toml:"-"`
 }
@@ -402,6 +404,11 @@ func (c *Config) checkApps() error {
 			fail("secret_sha256 must be the hash that `symbolon keygen secret` prints") // not repeated: it may be the secret
 		} else {
 			app.SecretHash = [sha256.Size]byte(sum)
+		}
+		for _, id := range app.Audience {
+			if other := c.App(id); other == nil || other.Public {
+				fail("audience: %q must be another app with a secret, to ask about tokens", id)
+			}
 		}
 		if len(app.RedirectURIs) == 0 {
 			fail("redirect_uris is required")

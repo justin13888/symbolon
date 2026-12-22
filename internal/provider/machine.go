@@ -92,12 +92,17 @@ type Introspection struct {
 	Subject    string            `json:"sub,omitempty"`
 	Username   string            `json:"username,omitempty"`
 	Name       string            `json:"name,omitempty"`
+	Email      string            `json:"email,omitempty"`
 	Groups     []string          `json:"groups,omitempty"`
 	Attributes map[string]string `json:"attributes,omitempty"`
 	Expires    int64             `json:"exp,omitempty"`
+	// Client and Scope are set for a person's token: the app they signed in to, and what it asked for.
+	Client string `json:"client_id,omitempty"`
+	Scope  string `json:"scope,omitempty"`
 }
 
-// introspect answers an app about a machine's token for it. Another app's token is worth nothing to it.
+// introspect answers an app about a machine's token for it, or a person's from an app that has it as an audience. Any
+// other token is worth nothing to it.
 func (p *Provider) introspect(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	app, secret, err := credentials(r)
@@ -108,7 +113,15 @@ func (p *Provider) introspect(w http.ResponseWriter, r *http.Request) {
 		op.RequestError(w, r, oidc.ErrInvalidClient().WithParent(err), nil)
 		return
 	}
-	machine, expires, err := p.storage.store.MachineToken(ctx, strings.TrimSpace(r.PostFormValue("token")), app)
+	token := strings.TrimSpace(r.PostFormValue("token"))
+	machine, expires, err := p.storage.store.MachineToken(ctx, token, app)
+	if errors.Is(err, store.ErrNotFound) {
+		var about Introspection
+		if about, err = p.introspectPerson(ctx, token, app); err == nil {
+			answer(w, r, about)
+			return
+		}
+	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		answer(w, r, Introspection{})
@@ -116,7 +129,8 @@ func (p *Provider) introspect(w http.ResponseWriter, r *http.Request) {
 		op.RequestError(w, r, oidc.ErrServerError().WithParent(err), nil)
 	default:
 		answer(w, r, Introspection{
-			true, app, p.storage.config.Issuer, machine.ID, machine.Username, machine.Name, machine.Apps[app], machine.Attributes, expires / 1000,
+			Active: true, App: app, Issuer: p.storage.config.Issuer, Subject: machine.ID, Username: machine.Username, Name: machine.Name,
+			Groups: machine.Apps[app], Attributes: machine.Attributes, Expires: expires / 1000,
 		})
 	}
 }

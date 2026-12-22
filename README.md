@@ -68,7 +68,9 @@ username, groups and attributes, or only `"active": false`.
 
 ## Apps on people's devices
 
-A mail client can't keep a secret. With `public = true` it proves itself with PKCE alone.
+A mail client can't keep a secret. With `public = true` it proves itself with PKCE alone, and may name the server its tokens
+are for as its `audience`. That server asks `/oauth/introspect` about each token, as above, and is told whose it is and
+what for. A token means nothing to any other app that asks.
 
 ## Second server
 

@@ -175,6 +175,12 @@ func (s *Store) ByToken(ctx context.Context, id string) (*Grant, error) {
 	return s.grant(ctx, `id = (SELECT "grant" FROM tokens WHERE id = ? AND expires > unixepoch('subsec') * 1000)`, tokenKey(id))
 }
 
+// TokenExpiry returns when an access token ends.
+func (s *Store) TokenExpiry(ctx context.Context, id string) (expires int64, err error) {
+	err = s.read.QueryRowContext(ctx, "SELECT expires FROM tokens WHERE id = ?", tokenKey(id)).Scan(&expires)
+	return expires, notFound(err)
+}
+
 // Ceremony is a passkey prompt waiting for its answer.
 type Ceremony struct {
 	// Purpose is what the answer allows, so a prompt for one action can't confirm another.

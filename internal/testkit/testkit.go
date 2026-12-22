@@ -38,7 +38,7 @@ func Accounts() []accounts.Account {
 	return []accounts.Account{
 		{
 			ID: "1", Username: "ada", Name: "Ada", Email: "ada@example.com", Admin: true,
-			Apps: map[string][]string{"notes": {"editor"}, "short": {}, "phone": {}}, Attributes: map[string]string{"team": "engines"},
+			Apps: map[string][]string{"notes": {"editor"}, "short": {}, "mail": {"owner"}, "phone": {}}, Attributes: map[string]string{"team": "engines"},
 		},
 		{ID: "2", Username: "ben", Name: "Ben", Email: "ben@example.com"},
 		{
@@ -121,11 +121,17 @@ session = "1ms"
 legacy_without_pkce = true
 redirect_uris = ["https://short.example.com/callback"]
 [[app]]
+id = "mail"
+name = "Mail"
+secret_sha256 = %q
+redirect_uris = ["https://mail.example.com/callback"]
+[[app]]
 id = "phone"
 name = "Phone"
 public = true
+audience = ["mail"]
 redirect_uris = ["http://127.0.0.1/", "com.example.phone:/callback"]
-`, secret, secret)
+`, secret, secret, secret)
 	load := func(name, issuer, role string) *config.Config {
 		c, err := config.Load(write(name+".toml", fmt.Sprintf("issuer = %q\ndatabase = %q\n", issuer, filepath.Join(dir, name+".db"))+common+apps+role))
 		if err != nil {
