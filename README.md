@@ -68,7 +68,8 @@ username, groups and attributes, or only `"active": false`.
 
 ## Second server
 
-The portal sends the copy on every change and once a minute. First, each side proves who it is:
+The portal sends the copy on every change and once a minute, and shows everyone signed in whether the second server answers
+and has every change. First, each side proves who it is:
 
 - **The replica** signs the connection with its own key, which the portal's configuration names. Until then the portal
   sends nothing, so a wrong address, a redirected name or someone in between learns nothing.

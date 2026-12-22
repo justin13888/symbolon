@@ -729,6 +729,34 @@
         ],
         "type": "object"
       },
+      "Replica": {
+        "additionalProperties": false,
+        "properties": {
+          "checked": {
+            "description": "When this server last tried, in Unix milliseconds, or 0 if it hasn't yet.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "inStep": {
+            "description": "Whether it had every change when it last answered.",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reachable": {
+            "description": "Whether it answered the last try, and proved who it is.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "reachable",
+          "inStep",
+          "checked"
+        ],
+        "type": "object"
+      },
       "Session": {
         "additionalProperties": false,
         "properties": {
@@ -825,6 +853,16 @@
           "line",
           "name"
         ],
+        "type": "object"
+      },
+      "Status": {
+        "additionalProperties": false,
+        "properties": {
+          "replica": {
+            "$ref": "#/components/schemas/Replica",
+            "description": "Absent if there is none."
+          }
+        },
         "type": "object"
       },
       "UserEntity": {
@@ -1407,6 +1445,33 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Empty"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/api/status": {
+      "get": {
+        "operationId": "status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
                 }
               }
             },

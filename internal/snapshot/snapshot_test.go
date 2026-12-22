@@ -63,6 +63,23 @@ func TestSend(t *testing.T) {
 	if hash(t, home) != hash(t, away) {
 		t.Error("the copies differ")
 	}
+	status := func() Status {
+		t.Helper()
+		got, err := sender.Status(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := status(); !got.Reachable || !got.InStep || got.Checked == 0 {
+		t.Errorf("after a copy arrived: %+v", got)
+	}
+	if err := home.Block(t.Context(), "2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(); !got.Reachable || got.InStep {
+		t.Errorf("with a change to send: %+v", got)
+	}
 	if _, err := away.CreateSession(t.Context(), "browser", "1", []byte("a"), "Firefox", false, time.Hour); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +156,7 @@ func post(t *testing.T, target *config.Target, key *hybrid.PrivateKey, body []by
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = link.exchange(t.Context(), http.MethodPost, proof, body)
+	_, _, err = link.exchange(t.Context(), http.MethodPost, proof, body)
 	return err
 }
 
@@ -184,5 +201,27 @@ func TestReplicaIsNotTrusted(t *testing.T) {
 	}
 	if got, _ := home.ReplicaSessions(t.Context()); len(got) != 1 || got[0].ID != "good" {
 		t.Errorf("kept %+v", got)
+	}
+	// 0.4.0-rc.5 and before answer without a hash.
+	if got, err := sender.Status(t.Context()); err != nil || !got.Reachable || !got.InStep {
+		t.Errorf("an older replica: %+v, %v", got, err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	answer = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(hashHeader, "another")
+		_, _ = w.Write([]byte("[]"))
+	}
+	if err := sender.Send(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := sender.Status(t.Context()); err != nil || !got.Reachable || got.InStep {
+		t.Errorf("a replica that holds something else: %+v, %v", got, err)
+	}
+	portal.Portal.Target.Address = "127.0.0.1:1"
+	if err := sender.Send(t.Context()); err == nil {
+		t.Error("reached nobody")
+	}
+	if got, err := sender.Status(t.Context()); err != nil || got.Reachable {
+		t.Errorf("a replica that's gone: %+v, %v", got, err)
 	}
 }

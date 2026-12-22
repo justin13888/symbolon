@@ -17,6 +17,37 @@ const time = (at: number) => h("time", { dateTime: new Date(at).toISOString() },
 /** Shows a count with its noun. */
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
+/** How often the open portal asks how the replica is. */
+const interval = 10_000;
+
+/** Says how the replica is. */
+function describe({ reachable, inStep, checked }: Schemas["Replica"]): [state: string, detail: string] {
+  if (!checked) return ["Checking", "Not tried yet"];
+  if (!reachable) return ["Unreachable", inStep ? "It had every change when it last answered" : "Changes wait until it answers"];
+  return inStep ? ["In step", "It has every change"] : ["Behind", "A change is on its way"];
+}
+
+/** Shows how the replica is, for as long as the portal is open, or nothing if there's none. */
+function replica() {
+  const card = h("section", { className: "card", hidden: true });
+  const poll = async () => {
+    const { data } = await api.GET("/api/status").catch(() => ({ data: undefined }));
+    const now = data?.replica;
+    card.hidden = !!data && !now;
+    if (now) {
+      const [state, detail] = describe(now);
+      card.replaceChildren(h("header", {}, h("h2", {}, "Second server")), h("ul", {}, h("li", { className: "row" },
+        h("span", { className: "who" }, h("strong", {}, now.name, h("em", { className: now.reachable ? "tag" : "tag danger" }, state)),
+          h("small", {}, detail, ...(now.checked ? [" · checked ", time(now.checked)] : []))))));
+    } else if (!data) {
+      card.querySelector(".tag")?.replaceWith(h("em", { className: "tag danger" }, "Unknown"));
+    }
+  };
+  void poll();
+  const timer = setInterval(() => (card.isConnected ? void poll() : clearInterval(timer)), interval);
+  return card;
+}
+
 /** The portal, or its sign-in page. */
 export async function portalPage() {
   const { portal } = await ok(api.GET("/api/portal"));
@@ -40,6 +71,7 @@ export async function portalPage() {
       h("div", {}, h("h1", {}, me.name), h("p", {}, me.email), h("p", {}, h("small", {}, me.username)))),
     passkeys(portal.passkeys),
     section("Sessions", portal.sessions.map((one) => session(one, () => endSession(one)))),
+    replica(),
     ...(people ? [section("Accounts", people.map(person))] : []));
 }
 

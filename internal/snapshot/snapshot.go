@@ -189,7 +189,7 @@ func (s *Sender) send(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	body, err := link.exchange(ctx, http.MethodPost, proof, append(signature, payload...))
+	body, held, err := link.exchange(ctx, http.MethodPost, proof, append(signature, payload...))
 	if err != nil {
 		return err
 	}
@@ -197,7 +197,33 @@ func (s *Sender) send(ctx context.Context) error {
 	if err := json.Unmarshal(body, &sessions); err != nil {
 		return fmt.Errorf("replica's sessions: %w", err)
 	}
-	return s.store.Delivered(ctx, state, issued, plausible(sessions, state.Accounts))
+	// A replica of an older version doesn't say what it holds. It took the copy, so assume it holds that.
+	same := held == "" || held == state.Hash()
+	return s.store.Delivered(ctx, state, issued, same, plausible(sessions, state.Accounts))
+}
+
+// Status is what the portal tells people about the replica.
+type Status struct {
+	// Reachable means that the replica answered the last try, and proved who it is.
+	Reachable bool
+	// InStep means that it has every change, as of its last answer.
+	InStep bool
+	// Checked is when this process last tried, in Unix milliseconds, or 0.
+	Checked int64
+}
+
+// fresh is how old the last try may be before Status asks for another.
+const fresh = 10 * time.Second
+
+// Status returns how the replica is, and tries again soon if that's not known from just now. However many ask, only one
+// try is under way at a time.
+func (s *Sender) Status(ctx context.Context) (Status, error) {
+	attempted, result := s.Last()
+	if time.Since(time.UnixMilli(attempted)) > fresh {
+		s.Changed()
+	}
+	inStep, err := s.store.InStep(ctx)
+	return Status{result == Delivered || result == Refused, inStep, attempted}, err
 }
 
 // plausible drops sessions the replica can't really have.
@@ -243,7 +269,7 @@ func (h *Receiver) prove(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// receive applies a snapshot and answers with this server's sessions.
+// receive applies a snapshot and answers with this server's sessions, and the hash of what it now holds.
 func (h *Receiver) receive(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	err := h.checkPortal(r)
@@ -259,11 +285,16 @@ func (h *Receiver) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sessions, err := h.Store.Sessions(ctx)
+	var state store.State
+	if err == nil {
+		state, err = h.Store.State(ctx)
+	}
 	if err != nil {
-		slog.ErrorContext(ctx, "reading sessions", "error", err)
-		http.Error(w, "can't read sessions", http.StatusInternalServerError)
+		slog.ErrorContext(ctx, "reading what to answer", "error", err)
+		http.Error(w, "can't read the database", http.StatusInternalServerError)
 		return
 	}
+	w.Header().Set(hashHeader, state.Hash())
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(sessions[:min(len(sessions), maxSessions)]); err != nil {
 		slog.WarnContext(ctx, "answering a snapshot", "error", err)

@@ -55,6 +55,32 @@ type SignedIn struct {
 	Portal *Portal `json:"portal,omitempty" doc:"Absent if nobody is."`
 }
 
+// Status is what changes while the portal is open. The page asks for it again and again.
+type Status struct {
+	Replica *Replica `json:"replica,omitempty" doc:"Absent if there is none."`
+}
+
+// Replica is the second server, as this one last saw it.
+type Replica struct {
+	Name      string `json:"name"`
+	Reachable bool   `json:"reachable" doc:"Whether it answered the last try, and proved who it is."`
+	InStep    bool   `json:"inStep" doc:"Whether it had every change when it last answered."`
+	Checked   int64  `json:"checked" doc:"When this server last tried, in Unix milliseconds, or 0 if it hasn't yet."`
+}
+
+// status tells anyone signed in to the portal how the replica is.
+func (s *Server) status(ctx context.Context, _ *struct{}) (*Status, error) {
+	if _, err := s.me(ctx); err != nil {
+		return nil, err
+	}
+	target := s.Config.Portal.Target
+	if target == nil {
+		return &Status{}, nil
+	}
+	now, err := s.Sender.Status(ctx)
+	return &Status{&Replica{host(target.Issuer), now.Reachable, now.InStep, now.Checked}}, err
+}
+
 // portal collects what someone may see.
 func (s *Server) portal(ctx context.Context, me *account) (*Portal, error) {
 	sessions, err := s.allSessions(ctx, me)

@@ -35,6 +35,9 @@ const (
 	bindingLabel = "EXPORTER-symbolon-link-v1"
 	// proofHeader holds the portal's proof.
 	proofHeader = "Portal-Proof"
+	// hashHeader holds the hash of the state the replica now has. It's a header because older portals expect only sessions
+	// in the body.
+	hashHeader = "State-Hash"
 	// linkTimeout bounds one exchange, from dialling to the last byte.
 	linkTimeout = 20 * time.Second
 )
@@ -85,7 +88,7 @@ func dial(ctx context.Context, address string, key *hybrid.PublicKey) (*link, er
 	l := &link{conn: conn, reader: bufio.NewReader(io.LimitReader(conn, 2*maxAnswer))}
 	if l.bound, err = binding(conn.(*tls.Conn).ConnectionState()); err == nil {
 		var proof []byte
-		if proof, err = l.exchange(ctx, http.MethodGet, nil, nil); err == nil {
+		if proof, _, err = l.exchange(ctx, http.MethodGet, nil, nil); err == nil {
 			err = key.Verify(replicaPurpose, l.bound, proof)
 		}
 	}
@@ -99,30 +102,31 @@ func dial(ctx context.Context, address string, key *hybrid.PublicKey) (*link, er
 	return l, nil
 }
 
-// exchange sends one request on the link, with the portal's proof if it has one, and returns the answer. It never follows a redirect or uses a proxy.
-func (l *link) exchange(ctx context.Context, method string, proof, body []byte) ([]byte, error) {
+// exchange sends one request on the link, with the portal's proof if it has one, and returns the answer and its hashHeader.
+// It never follows a redirect or uses a proxy.
+func (l *link) exchange(ctx context.Context, method string, proof, body []byte) (answer []byte, hash string, err error) {
 	defer context.AfterFunc(ctx, func() { _ = l.conn.Close() })()
 	request, err := http.NewRequestWithContext(ctx, method, "https://replica/snapshot", bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if proof != nil {
 		request.Header.Set(proofHeader, base64.StdEncoding.EncodeToString(proof))
 	}
 	if err := request.Write(l.conn); err != nil {
-		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
+		return nil, "", fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	response, err := http.ReadResponse(l.reader, request)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
+		return nil, "", fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	defer response.Body.Close() //nolint:errcheck // nothing is written
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: status %d", errRefused, response.StatusCode)
+		return nil, "", fmt.Errorf("%w: status %d", errRefused, response.StatusCode)
 	}
-	answer, err := io.ReadAll(io.LimitReader(response.Body, maxAnswer))
+	answer, err = io.ReadAll(io.LimitReader(response.Body, maxAnswer))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
+		return nil, "", fmt.Errorf("%w: %w", errUnreachable, err)
 	}
-	return answer, nil
+	return answer, response.Header.Get(hashHeader), nil
 }

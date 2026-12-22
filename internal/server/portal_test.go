@@ -12,6 +12,7 @@ import (
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/line"
 	"github.com/justin13888/symbolon/internal/testkit"
+	"github.com/justin13888/symbolon/internal/web"
 )
 
 func TestSignedLine(t *testing.T) {
@@ -310,6 +311,15 @@ func TestReplica(t *testing.T) {
 	ada.signIn(testkit.Portal, adaKey)
 	_, benKey := home.member(t, "ben@example.com")
 	send()
+
+	var now struct{ Replica web.Replica }
+	_, _, body := ada.get(testkit.Portal + "/api/status")
+	if _ = json.Unmarshal([]byte(body), &now); now.Replica.Name != "auth2.example.com" || !now.Replica.Reachable || !now.Replica.InStep {
+		t.Errorf("the replica's status: %s", body)
+	}
+	if status, _, body := newBrowser(t, home.Server).get(testkit.Portal + "/api/status"); status != http.StatusUnauthorized || strings.Contains(body, "auth2") {
+		t.Errorf("a stranger sees the replica: %d %s", status, body)
+	}
 
 	ben := newBrowser(t, away)
 	ben.visit(testkit.Replica + "/")

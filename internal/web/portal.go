@@ -53,6 +53,7 @@ func (s *Server) portalAPI(api huma.API) {
 		portal, err := s.portal(ctx, me)
 		return &SignedIn{portal}, err
 	})
+	handle(s, api, http.MethodGet, "/api/status", "status", s.status)
 	action(s, api, "/api/confirm/ask", "askConfirmation", s.ask)
 	action(s, api, "/api/passkeys/begin", "beginPasskey", s.beginPasskey)
 	action(s, api, "/api/passkeys/add", "addPasskey", s.finishPasskey)

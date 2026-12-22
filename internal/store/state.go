@@ -137,9 +137,9 @@ func (s *Store) Apply(ctx context.Context, state State, issued int64) error {
 	})
 }
 
-// Delivered records that the replica accepted a state, and which sessions it then had. Two processes may send at
+// Delivered records that the replica accepted a state, whether it then held the same, and which sessions it had. Two processes may send at
 // once, so an answer that arrives late changes only what its own state asked for.
-func (s *Store) Delivered(ctx context.Context, state State, issued int64, sessions []Session) error {
+func (s *Store) Delivered(ctx context.Context, state State, issued int64, same bool, sessions []Session) error {
 	raw, err := json.Marshal(sessions)
 	if err != nil {
 		return err
@@ -158,8 +158,19 @@ func (s *Store) Delivered(ctx context.Context, state State, issued int64, sessio
 		if err != nil {
 			return err
 		}
+		if err := set(ctx, tx, "replica_same", same); err != nil {
+			return err
+		}
 		return set(ctx, tx, "replica_sessions", string(raw))
 	})
+}
+
+// InStep reports whether the replica's last answer came after the last change, and said that it holds the same.
+func (s *Store) InStep(ctx context.Context) (in bool, err error) {
+	err = s.read.QueryRowContext(ctx, `SELECT coalesce((SELECT value FROM meta WHERE key = 'delivered')
+		> coalesce((SELECT value FROM meta WHERE key = 'changed'), 0)
+		AND (SELECT value FROM meta WHERE key = 'replica_same'), 0)`).Scan(&in)
+	return in, err
 }
 
 // ReplicaSessions returns the sessions the replica last reported, without those asked to end.
