@@ -181,6 +181,11 @@ func (s *Store) TokenExpiry(ctx context.Context, id string) (expires int64, err 
 	return expires, notFound(err)
 }
 
+// EndGrant ends one app's access, and every token of it.
+func (s *Store) EndGrant(ctx context.Context, id string) error {
+	return one(s.db.ExecContext(ctx, "DELETE FROM grants WHERE id = ?", id))
+}
+
 // Ceremony is a passkey prompt waiting for its answer.
 type Ceremony struct {
 	// Purpose is what the answer allows, so a prompt for one action can't confirm another.

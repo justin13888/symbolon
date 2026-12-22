@@ -90,6 +90,7 @@ func (p *Provider) Handle(mux *http.ServeMux) {
 	handle("GET /authorize/callback", func(w http.ResponseWriter, r *http.Request) { op.AuthorizeCallback(w, r, p.op) })
 	handle("POST /oauth/token", p.token)
 	handle("POST "+introspection, p.introspect)
+	handle("POST "+revocation, p.revoke)
 	handle("GET /userinfo", userinfo)
 	handle("POST /userinfo", userinfo)
 	handle("GET /end_session", endSession)
@@ -110,7 +111,9 @@ func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 	d := op.CreateDiscoveryConfig(r.Context(), p.op, p.storage)
 	d.ResponseTypesSupported = []string{string(oidc.ResponseTypeCode)}
 	d.GrantTypesSupported = []oidc.GrantType{oidc.GrantTypeCode, oidc.GrantTypeRefreshToken, oidc.GrantTypeClientCredentials}
-	d.RevocationEndpoint, d.DeviceAuthorizationEndpoint, d.RevocationEndpointAuthMethodsSupported = "", "", nil
+	d.DeviceAuthorizationEndpoint = ""
+	d.RevocationEndpoint = p.storage.config.Issuer + revocation
+	d.RevocationEndpointAuthMethodsSupported = []oidc.AuthMethod{oidc.AuthMethodBasic, oidc.AuthMethodPost, oidc.AuthMethodNone}
 	d.IntrospectionEndpoint = p.storage.config.Issuer + introspection
 	d.IntrospectionEndpointAuthMethodsSupported = []oidc.AuthMethod{oidc.AuthMethodBasic, oidc.AuthMethodPost}
 	d.IntrospectionEndpointAuthSigningAlgValuesSupported, d.RevocationEndpointAuthSigningAlgValuesSupported = nil, nil

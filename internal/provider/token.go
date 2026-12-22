@@ -2,13 +2,19 @@ package provider
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/zitadel/oidc/v3/pkg/oidc"
+	"github.com/zitadel/oidc/v3/pkg/op"
 
 	"github.com/justin13888/symbolon/internal/store"
 )
+
+// revocation is where an app gives up its access (RFC 7009).
+const revocation = "/oauth/revoke"
 
 // introspectPerson says what a person's access token is worth to app, or returns ErrNotFound.
 func (p *Provider) introspectPerson(ctx context.Context, token, app string) (about Introspection, err error) {
@@ -54,4 +60,32 @@ func (p *Provider) tokenID(token string) (string, error) {
 		return "", store.ErrNotFound
 	}
 	return id, nil
+}
+
+// revoke ends what a person's access or refresh token belongs to, if it's this app's. As RFC 7009 asks, the answer is the
+// same for a token that's worth nothing. A machine's token only lasts minutes, so it's left to end.
+func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
+	ctx, db := r.Context(), p.storage.store
+	id, secret, err := credentials(r)
+	if app := p.storage.config.App(id); err == nil && (app == nil || !app.Public || secret != "") {
+		err = p.storage.AuthorizeClientIDSecret(ctx, id, secret)
+	}
+	if err != nil {
+		op.RequestError(w, r, oidc.ErrInvalidClient().WithParent(err), nil)
+		return
+	}
+	token := strings.TrimSpace(r.PostFormValue("token"))
+	g, err := db.ByRefresh(ctx, token)
+	if errors.Is(err, store.ErrNotFound) {
+		var access string
+		if access, err = p.tokenID(token); err == nil {
+			g, err = db.ByToken(ctx, access)
+		}
+	}
+	if err == nil && g.App == id {
+		err = db.EndGrant(ctx, g.ID)
+	}
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		op.RequestError(w, r, oidc.ErrServerError().WithParent(err), nil)
+	}
 }

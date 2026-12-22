@@ -14,7 +14,7 @@ import (
 )
 
 // post sends a form as an app without a secret, and returns the status and answer.
-func (s *Server) post(t *testing.T, path string, pairs ...string) (int, tokens) { //nolint:unparam // revoking comes next
+func (s *Server) post(t *testing.T, path string, pairs ...string) (int, tokens) {
 	t.Helper()
 	form := url.Values{"client_id": {"phone"}}
 	for i := 0; i < len(pairs); i += 2 {
@@ -149,5 +149,40 @@ func TestAudience(t *testing.T) {
 	}
 	if active("mail", got.Access) {
 		t.Error("the token outlives its session")
+	}
+}
+
+func TestRevoking(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	_, session := b.signIn(testkit.Issuer, key)
+	revoke := func(want int, pairs ...string) {
+		t.Helper()
+		if got, _ := s.post(t, "/oauth/revoke", pairs...); got != want {
+			t.Errorf("%v: got %d, want %d", pairs, got, want)
+		}
+	}
+	works := func(token string) bool {
+		status, _ := s.userinfo(t, token)
+		return status == http.StatusOK
+	}
+	for _, by := range []string{"refresh", "access"} {
+		got := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+		token := map[string]string{"refresh": got.Refresh, "access": got.Access}[by]
+		revoke(http.StatusOK, "token", token) // as the app without a secret, whose it isn't
+		revoke(http.StatusOK, "token", "nonsense", "client_id", "notes", "client_secret", testkit.Secret)
+		revoke(http.StatusUnauthorized, "token", token, "client_id", "notes")
+		revoke(http.StatusUnauthorized, "token", token, "client_id", "notes", "client_secret", "wrong")
+		revoke(http.StatusUnauthorized, "token", token, "client_id", "nobody")
+		if !works(got.Access) {
+			t.Fatalf("%s: ended by someone else", by)
+		}
+		revoke(http.StatusOK, "token", token, "client_id", "notes", "client_secret", testkit.Secret)
+		if again := s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", got.Refresh); works(got.Access) || again.Access != "" {
+			t.Errorf("%s: something still works", by)
+		}
+	}
+	if _, _, body := b.get(testkit.Issuer + "/api/accounts"); !strings.Contains(body, "ada@example.com") {
+		t.Error("the sign-in ended too")
 	}
 }

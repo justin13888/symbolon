@@ -378,7 +378,7 @@ func (s *storage) KeySet(context.Context) ([]op.Key, error) {
 
 // The rest belongs to flows this server doesn't have.
 
-// RevokeToken belongs to token revocation.
+// RevokeToken belongs to the library's token revocation. This server has its own.
 func (s *storage) RevokeToken(context.Context, string, string, string) *oidc.Error {
 	return oidc.ErrServerError().WithParent(errUnsupported)
 }
