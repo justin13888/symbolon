@@ -455,6 +455,25 @@ func TestShortBlockReachesTheReplica(t *testing.T) {
 	}
 }
 
+// The same passkey, removed and added again between two copies, is a new one there too.
+func TestPasskeyAddedAgain(t *testing.T) {
+	home, replica, ctx := openSeeded(t), openSeeded(t), t.Context()
+	addPasskeys(t, home, "1", "a")
+	issued := now()
+	check(t, replica.Apply(ctx, must[State](t)(home.State(ctx)), issued), nil)
+	must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
+	_, err := home.db.ExecContext(ctx, "UPDATE passkeys SET created = created + 1")
+	check(t, err, nil)
+	state := must[State](t)(home.State(ctx))
+	check(t, replica.Apply(ctx, state, issued+1), nil)
+	if got := must[State](t)(replica.State(ctx)); got.Hash() != state.Hash() {
+		t.Error("the replica never holds the same")
+	}
+	if left := must[[]Session](t)(replica.Sessions(ctx)); len(left) != 0 {
+		t.Errorf("the removed passkey's session is still there: %+v", left)
+	}
+}
+
 func TestReplication(t *testing.T) {
 	home, replica, ctx := openSeeded(t), openSeeded(t), t.Context()
 	addPasskeys(t, home, "1", "a", "b", "c")

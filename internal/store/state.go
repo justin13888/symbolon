@@ -90,7 +90,7 @@ func (s *Store) Apply(ctx context.Context, state State, issued int64) error {
 		}
 		for _, old := range current {
 			kept := slices.ContainsFunc(state.Passkeys, func(p Passkey) bool {
-				return string(p.ID) == string(old.ID) && p.Person == old.Person && p.Credential == old.Credential
+				return string(p.ID) == string(old.ID) && p.Person == old.Person && p.Credential == old.Credential && p.Created == old.Created
 			})
 			if !kept {
 				if _, err := tx.ExecContext(ctx, "DELETE FROM passkeys WHERE id = ?", old.ID); err != nil {
