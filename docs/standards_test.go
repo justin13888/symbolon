@@ -4,8 +4,10 @@ package docs
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -49,5 +51,52 @@ func TestStandardsAreUnchanged(t *testing.T) {
 		if !listed[file.Name()] {
 			t.Errorf("%s isn't listed", file.Name())
 		}
+	}
+}
+
+// Every row that's checked names a test or a file, and it exists. Every other row names nothing.
+func TestCheckedRowsAreShown(t *testing.T) {
+	tests := map[string]bool{}
+	function := regexp.MustCompile(`(?m)^func (Test\w+)\(`)
+	err := filepath.WalkDir("..", func(path string, _ fs.DirEntry, err error) error {
+		if err == nil && strings.HasSuffix(path, "_test.go") {
+			var text []byte
+			text, err = os.ReadFile(path)
+			for _, match := range function.FindAllStringSubmatch(string(text), -1) {
+				tests[match[1]] = true
+			}
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked, name := 0, regexp.MustCompile("^`([^`]+)`$")
+	for _, row := range rows(t, "standards.md") {
+		if len(row) != 5 {
+			t.Errorf("%d cells: %v", len(row), row)
+			continue
+		}
+		box, requirement, shown := row[2], row[3], strings.TrimSpace(row[4])
+		if box != "[x]" {
+			if (box != "[ ]" && box != "proxy") || shown != "–" {
+				t.Errorf("%q: %s shown by %s", requirement, box, shown)
+			}
+			continue
+		}
+		checked++
+		for _, item := range strings.Split(shown, ", ") {
+			match := name.FindStringSubmatch(item)
+			if match == nil {
+				t.Errorf("%q names no test or file: %q", requirement, item)
+				continue
+			}
+			if _, err := os.Stat(filepath.Join("..", match[1])); !tests[match[1]] && err != nil {
+				t.Errorf("%q: there's no %s", requirement, match[1])
+			}
+		}
+	}
+	if checked < 100 {
+		t.Errorf("read only %d checked rows", checked)
 	}
 }

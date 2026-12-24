@@ -9,6 +9,8 @@
   server can't make a valid one, and an old one can't undo a later change.
 - **One portal** for people to manage their passkeys and sessions, and for admins to block someone.
 - **Machines** get short tokens for one app, in return for a secret that ends.
+- **Apps prove themselves with a key,** push their requests and bind their tokens to a key, as [FAPI 2.0](docs/standards.md) asks. One
+  that can't needs a named exception.
 - **A second server** can get a signed copy of the accounts. It can't change them, and has its own signing key.
 - **Passkeys can't differ between servers:** only the portal adds or removes them. The second server has no portal, and
   each copy replaces the last one whole, so it can be behind but never different.
@@ -22,7 +24,8 @@ docker run -p 8080:8080 -v ./config:/etc/symbolon:ro -v symbolon:/data ghcr.io/j
 Without a command, the image runs `symbolon serve --config /etc/symbolon/config.toml`. `symbolon check` finds
 what's wrong with a configuration and warns about each weaker choice in it, and `symbolon --help` lists the rest.
 
-[`config.example.toml`](config.example.toml) describes every setting.
+[`config.example.toml`](config.example.toml) describes every setting, and [`docs/standards.md`](docs/standards.md) lists what it does of each
+standard.
 
 ## Deploy
 
@@ -51,7 +54,10 @@ another time, up to 30 minutes.
 
 ## Secrets
 
-`symbolon keygen secret` makes a secret for an app or a machine, and prints the hash to configure. The server never needs
+`symbolon keygen app` makes a key for an app, and prints the public half to configure. The app signs with the private half, which
+the server never needs.
+
+`symbolon keygen secret` makes a secret for a machine, or for an app that can't use a key, and prints the hash to configure. The server never needs
 the secret itself. Don't choose one yourself: the hash protects only a random one.
 
 ## Machines
@@ -68,7 +74,7 @@ username, groups and attributes, or only `"active": false`.
 
 ## Apps on people's devices
 
-A mail client can't keep a secret. With `public = true` it proves itself with PKCE alone, and may name the server its tokens
+A mail client can't keep a secret. With `public = true` it proves itself with PKCE alone, unless it also uses DPoP, and may name the server its tokens
 are for as its `audience`. That server asks `/oauth/introspect` about each token, as above, and is told whose it is and
 what for. To any other app that asks, the token is worth nothing. Whoever holds one can read `/userinfo` with it, and end a
 public app's access at `/oauth/revoke`, which is where an app gives up its own.
@@ -114,6 +120,8 @@ symbolon public --key own.key      # goes in the other server's configuration
 | `provider` | OpenID Connect, on `zitadel/oidc`, and tokens for machines |
 | `snapshot` | The copy to the second server, and the link it takes |
 | `web` | The pages' API, on `huma` |
+
+`docs/standards` holds the standards as published. A test fails if one changes, or if `docs/standards.md` names a test that isn't there.
 
 `ui` holds the pages: plain TypeScript, with types generated from the API's description.
 
