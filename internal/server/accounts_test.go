@@ -54,12 +54,12 @@ func TestAccountsComeFromSignedLines(t *testing.T) {
 	}
 	signed := s.sign(t, line.Line{Purpose: line.SetAccount, Account: &eve})
 	for _, want := range []int{http.StatusOK, http.StatusForbidden} {
-		if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": signed, "name": ""}, nil); status != want {
+		if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": signed}, nil); status != want {
 			t.Errorf("got %d, want %d", status, want)
 		}
 	}
 	use := func(a accounts.Account) int {
-		return b.post(testkit.Portal+"/api/lines/use", fields{"line": s.sign(t, line.Line{Purpose: line.SetAccount, Account: &a}), "name": ""}, nil)
+		return b.post(testkit.Portal+"/api/lines/use", fields{"line": s.sign(t, line.Line{Purpose: line.SetAccount, Account: &a})}, nil)
 	}
 	for name, change := range map[string]func(*accounts.Account){
 		"someone's email":     func(a *accounts.Account) { a.ID, a.Username, a.Email = "5", "x", "ADA@example.com" },
@@ -88,7 +88,7 @@ func TestAccountsComeFromSignedLines(t *testing.T) {
 	if again := s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", got.Refresh); again.Access != "" {
 		t.Error("a refresh token outlives the access it came from")
 	}
-	if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": s.line(t, line.RemoveAccount, "eve"), "name": ""}, nil); status != http.StatusOK {
+	if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": s.line(t, line.RemoveAccount, "eve")}, nil); status != http.StatusOK {
 		t.Fatalf("removing: %d", status)
 	}
 	if status, _ := b.signIn(testkit.Issuer, key); status != http.StatusForbidden {
@@ -110,7 +110,7 @@ func TestNonsenseIsNoRefusedLine(t *testing.T) {
 	forged, _ := line.Sign(other, line.Line{Audience: testkit.Portal, Purpose: line.Unblock, Who: "ada"}, time.Now(), time.Minute)
 	b := newBrowser(t, s.Server)
 	for _, text := range []string{"", "nonsense", "symbolon-line-v1.a.b", forged} {
-		if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": text, "name": "x"}, nil); status != http.StatusForbidden {
+		if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": text}, nil); status != http.StatusForbidden {
 			t.Errorf("%.30q: %d", text, status)
 		}
 	}
@@ -130,7 +130,7 @@ func TestStartOver(t *testing.T) {
 	ada := newBrowser(t, s.Server)
 	signed := s.line(t, line.StartOver, "ada@example.com")
 	// Only starting changes nothing: the old passkeys go when the new one exists.
-	if status := ada.post(testkit.Portal+"/api/lines/use", fields{"line": signed, "name": "x"}, nil); status != http.StatusOK {
+	if status := ada.post(testkit.Portal+"/api/lines/use", fields{"line": signed}, nil); status != http.StatusOK {
 		t.Fatalf("starting: %d", status)
 	}
 	if kept, _ := s.store.Passkeys(t.Context(), "1"); len(kept) != 1 {
@@ -162,16 +162,16 @@ func TestLineKeepsItsPurpose(t *testing.T) {
 	plain, over := s.line(t, line.AddPasskey, "ada@example.com"), s.line(t, line.StartOver, "ada@example.com")
 	for _, pair := range [][2]string{{plain, over}, {over, plain}} {
 		var out struct{ Prompt prompt }
-		b.post(testkit.Portal+"/api/lines/use", fields{"line": pair[0], "name": "x"}, &out)
+		b.post(testkit.Portal+"/api/lines/use", fields{"line": pair[0]}, &out)
 		key := testkit.NewPasskey()
 		if status := b.post(testkit.Portal+"/api/lines/add-passkey", fields{
-			"line": pair[1], "name": "x", "id": out.Prompt.ID, "answer": json.RawMessage(key.Register(t, testkit.Portal, out.Prompt.Options)),
+			"line": pair[1], "id": out.Prompt.ID, "answer": json.RawMessage(key.Register(t, testkit.Portal, out.Prompt.Options)),
 		}, nil); status != http.StatusForbidden {
 			t.Errorf("got %d", status)
 		}
 	}
 	for _, purpose := range []line.Purpose{line.AddPasskey, line.StartOver} {
-		if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": s.line(t, purpose, "backup"), "name": "x"}, nil); status != http.StatusBadRequest {
+		if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": s.line(t, purpose, "backup")}, nil); status != http.StatusBadRequest {
 			t.Errorf("%s for a machine: got %d", purpose, status)
 		}
 	}
@@ -311,7 +311,7 @@ func TestOldLinesAreRefused(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if status := newBrowser(t, s.Server).post(testkit.Portal+"/api/lines/use", fields{"line": text, "name": "x"}, nil); status != http.StatusForbidden {
+				if status := newBrowser(t, s.Server).post(testkit.Portal+"/api/lines/use", fields{"line": text}, nil); status != http.StatusForbidden {
 					t.Errorf("an older %s: got %d", kind, status)
 				}
 			}
@@ -322,7 +322,7 @@ func TestOldLinesAreRefused(t *testing.T) {
 // use signs a line now, and uses it.
 func (s *site) use(t *testing.T, l line.Line) {
 	t.Helper()
-	if status := newBrowser(t, s.Server).post(testkit.Portal+"/api/lines/use", fields{"line": s.sign(t, l), "name": "x"}, nil); status != http.StatusOK {
+	if status := newBrowser(t, s.Server).post(testkit.Portal+"/api/lines/use", fields{"line": s.sign(t, l)}, nil); status != http.StatusOK {
 		t.Fatalf("%s: %d", l.Purpose, status)
 	}
 }
@@ -354,7 +354,7 @@ func TestOverwritingIsShown(t *testing.T) {
 	s := start(t)
 	eve := accounts.Account{ID: "2", Username: "eve", Name: "Eve", Email: "eve@example.com", Admin: true}
 	var out struct{ Done string }
-	newBrowser(t, s.Server).post(testkit.Portal+"/api/lines/use", fields{"line": s.sign(t, line.Line{Purpose: line.SetAccount, Account: &eve}), "name": ""}, &out)
+	newBrowser(t, s.Server).post(testkit.Portal+"/api/lines/use", fields{"line": s.sign(t, line.Line{Purpose: line.SetAccount, Account: &eve})}, &out)
 	if want := "Saved account 2: Eve (eve, an admin). It was Ben (ben)."; out.Done != want {
 		t.Errorf("got %q, want %q", out.Done, want)
 	}

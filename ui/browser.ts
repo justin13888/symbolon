@@ -125,10 +125,18 @@ try {
     await page.click("text=Continue");
     await page.waitForSelector("text=Saved new account");
   }
+  assert.equal(await page.locator("input").count(), 0, "it asks for more than a line");
+  // The passkey is stored, but the page never hears of it.
+  await page.route("**/api/lines/add-passkey", async (route) => {
+    await route.fetch();
+    await route.abort();
+  }, { times: 1 });
   await page.fill("textarea", line("add-passkey", "ada@example.com"));
-  await page.fill("input", "Laptop");
-  await page.press("input", "Enter");
+  await page.press("textarea", "Enter");
   await page.click("dialog >> button:text-is('Create')");
+  await page.waitForSelector("text=Your passkey may work already");
+  assert(problems.pop()?.includes("ERR_FAILED"));
+  await page.click("text=Back");
   await page.waitForURL(`${account}/`);
   await devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified: false });
   await page.click("text=Use your passkey");
@@ -136,6 +144,23 @@ try {
   await devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified: true });
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Add a second passkey");
+  await page.waitForSelector("strong:text-is('New passkey')");
+  await page.fill("dialog input", "Laptop");
+  await page.press("dialog input", "Enter");
+  await page.waitForSelector("strong:text-is('Laptop')");
+
+  // Another, which stays unnamed.
+  await devices.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: device });
+  device = await plugIn();
+  await page.goto(`${account}/line`);
+  await page.fill("textarea", line("add-passkey", "ada"));
+  await page.click("text=Continue");
+  await page.click("dialog >> button:text-is('Create')");
+  await page.waitForSelector("text=Name your new passkey");
+  await page.click("text=Not now");
+  await page.reload();
+  await page.waitForSelector("strong:text-is('New passkey')");
+  assert.equal(await page.locator("dialog").count(), 0, "it asks for a name again");
 
   // More, and one less.
   await addPasskey("Phone");

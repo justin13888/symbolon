@@ -2,6 +2,7 @@ package server
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
+	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/line"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
@@ -33,9 +36,183 @@ func TestSignedLine(t *testing.T) {
 		t.Errorf("an unknown email: got %d", status)
 	}
 	// A line that unblocks can't register a passkey, also by skipping the first step.
-	status := b.post(testkit.Portal+"/api/lines/add-passkey", fields{"line": s.line(t, line.Unblock, "ada@example.com"), "name": "x", "id": "x", "answer": fields{}}, nil)
+	status := b.post(testkit.Portal+"/api/lines/add-passkey", fields{"line": s.line(t, line.Unblock, "ada@example.com"), "id": "x", "answer": fields{}}, nil)
 	if status != http.StatusBadRequest {
 		t.Errorf("an unblocking line: got %d", status)
+	}
+}
+
+// What a line was for is told only once it has passed every check.
+func TestRefusedLinesLookAlike(t *testing.T) {
+	s := start(t)
+	other, _ := hybrid.GenerateKey()
+	eve := accounts.Account{ID: "4", Username: "eve", Name: "Eve", Email: "eve@example.com"}
+	seen := map[string][]string{}
+	for _, l := range []line.Line{
+		{Purpose: line.SetAccount, Account: &eve},
+		{Purpose: line.AddPasskey, Who: "eve"},
+		{Purpose: line.Unblock, Who: "eve"},
+		{Purpose: line.StartOver, Who: "eve"},
+		{Purpose: line.RemoveAccount, Who: "eve"},
+	} {
+		sign := func(key *hybrid.PrivateKey, audience string, at time.Time) string {
+			l.Audience = audience
+			text, err := line.Sign(key, l, at, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return text
+		}
+		used := sign(s.keys.Line, testkit.Portal, time.Now())
+		b := newBrowser(t, s.Server)
+		switch l.Purpose {
+		case line.AddPasskey, line.StartOver:
+			if status, _ := b.recover(used); status != http.StatusOK {
+				t.Fatalf("%s: %d", l.Purpose, status)
+			}
+		case line.Unblock:
+			if err := s.store.Block(t.Context(), "4"); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(1100 * time.Millisecond) // lines are signed in whole seconds, and must be newer than the block
+			used = sign(s.keys.Line, testkit.Portal, time.Now())
+			fallthrough
+		default:
+			if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": used}, nil); status != http.StatusOK {
+				t.Fatalf("%s: %d", l.Purpose, status)
+			}
+		}
+		for name, text := range map[string]string{
+			"used": used, "forged": sign(other, testkit.Portal, time.Now()), "expired": sign(s.keys.Line, testkit.Portal, time.Now().Add(-time.Hour)),
+			"another portal's": sign(s.keys.Line, "https://account.example.org", time.Now()), "changed": used[:len(used)-9] + "AAAAAAAAA",
+		} {
+			for _, path := range []string{"use", "add-passkey"} {
+				var out json.RawMessage
+				status := b.post(testkit.Portal+"/api/lines/"+path, map[string]fields{"use": {"line": text}, "add-passkey": {"line": text, "id": "x", "answer": fields{}}}[path], &out)
+				answer := http.StatusText(status) + " " + string(out)
+				seen[answer] = append(seen[answer], string(l.Purpose)+" "+name+" "+path)
+			}
+		}
+	}
+	if len(seen) != 1 {
+		t.Errorf("%d different answers: %v", len(seen), seen)
+	}
+}
+
+// A passkey from a line is stored whole or not at all, wherever the server dies, and works before anyone names it.
+func TestPasskeyByLineOutlivesCrashes(t *testing.T) {
+	for _, purpose := range []line.Purpose{line.AddPasskey, line.StartOver} {
+		t.Run(string(purpose), func(t *testing.T) {
+			s := start(t)
+			b, before := s.member(t, "ada@example.com")
+			had := map[line.Purpose]int{line.AddPasskey: 1, line.StartOver: 0}[purpose]
+			crash := func() {
+				t.Helper()
+				_ = s.store.Close()
+				s.Server = run(t, s.config)
+				b.client.Transport = s.Server
+			}
+			// passkeys returns their names, oldest first.
+			passkeys := func() []string {
+				t.Helper()
+				all, err := s.store.Passkeys(t.Context(), "1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				names := make([]string, len(all))
+				for i, p := range all {
+					names[i] = p.Name
+				}
+				return names
+			}
+			signed := s.line(t, purpose, "ada@example.com")
+			ask := func() (p prompt) {
+				t.Helper()
+				var out struct{ Prompt prompt }
+				if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": signed}, &out); status != http.StatusOK {
+					t.Fatalf("using the line: %d", status)
+				}
+				return out.Prompt
+			}
+			add := func(p prompt, key *testkit.Passkey) int {
+				t.Helper()
+				return b.post(testkit.Portal+"/api/lines/add-passkey", fields{
+					"line": signed, "id": p.ID, "answer": json.RawMessage(key.Register(t, testkit.Portal, p.Options)),
+				}, nil)
+			}
+
+			// Before the device made a passkey, and before the server got it.
+			ask()
+			crash()
+			lost := ask()
+			if got := passkeys(); len(got) != 1 {
+				t.Fatalf("a prompt changed something: %q", got)
+			}
+
+			// While it's stored: nothing of the change stays, and the line still works.
+			db, err := sql.Open("sqlite", s.config.Database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close() //nolint:errcheck // a test
+			if _, err := db.ExecContext(t.Context(), "CREATE TRIGGER dies BEFORE INSERT ON passkeys BEGIN SELECT RAISE(ABORT, 'dies'); END"); err != nil {
+				t.Fatal(err)
+			}
+			if status := add(lost, testkit.NewPasskey()); status != http.StatusInternalServerError {
+				t.Errorf("storing it failed, but got %d", status)
+			}
+			crash()
+			if _, err := db.ExecContext(t.Context(), "DROP TRIGGER dies"); err != nil {
+				t.Fatal(err)
+			}
+			if status, _ := b.signIn(testkit.Portal, before); status != http.StatusOK || len(passkeys()) != 1 {
+				t.Errorf("the passkey from before: %d, of %q", status, passkeys())
+			}
+
+			// Between the prompt and its answer, which another process may take. The answer to this may get lost.
+			key, prompt := testkit.NewPasskey(), ask()
+			crash()
+			if status := add(prompt, key); status != http.StatusOK {
+				t.Fatalf("adding it: %d", status)
+			}
+			crash()
+			if got := passkeys(); len(got) != had+1 || got[had] != "New passkey" {
+				t.Fatalf("got %q", got)
+			}
+			if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": signed}, nil); status != http.StatusForbidden {
+				t.Errorf("the line works again: %d", status)
+			}
+
+			// Before it's named, and while it is. Naming takes what any other renaming does.
+			all, _ := s.store.Passkeys(t.Context(), "1")
+			id := base64.RawURLEncoding.EncodeToString(all[had].ID)
+			rename := func(b *browser, proof fields) int {
+				proof["passkey"] = id
+				return b.post(testkit.Portal+"/api/passkeys/rename", named(proof, "Laptop"), nil)
+			}
+			stranger := newBrowser(t, s.Server)
+			if status := rename(stranger, fields{"id": "", "answer": fields{}}); status != http.StatusUnauthorized {
+				t.Errorf("naming it without signing in: %d", status)
+			}
+			if status, _ := b.signIn(testkit.Portal, key); status != http.StatusOK {
+				t.Fatalf("the unnamed passkey: %d", status)
+			}
+			if status := rename(b, fields{"id": "", "answer": fields{}}); status != http.StatusForbidden {
+				t.Errorf("naming it without a passkey: %d", status)
+			}
+			proof := b.prove(testkit.Portal, "rename-passkey", id, key)
+			crash()
+			if got := passkeys(); got[had] != "New passkey" {
+				t.Errorf("got %q", got)
+			}
+			if status := rename(b, proof); status != http.StatusOK {
+				t.Errorf("naming it: %d", status)
+			}
+			crash()
+			if got := passkeys(); got[had] != "Laptop" {
+				t.Errorf("got %q", got)
+			}
+		})
 	}
 }
 
@@ -101,16 +278,12 @@ func TestRefusedBeforeTheDeviceCreatesAPasskey(t *testing.T) {
 		if status := ada.post(testkit.Portal+"/api/passkeys/begin", named(ada.prove(testkit.Portal, "add-passkey", "", key), name), nil); status != want {
 			t.Errorf("begin with %q: got %d, want %d", name, status, want)
 		}
-		signed := s.line(t, line.AddPasskey, "ben@example.com")
-		if status := ada.post(testkit.Portal+"/api/lines/use", fields{"line": signed, "name": name}, nil); status != want {
-			t.Errorf("recover with %q: got %d, want %d", name, status, want)
-		}
 	}
 	if err := s.store.Block(t.Context(), "2"); err != nil {
 		t.Fatal(err)
 	}
 	signed := s.line(t, line.AddPasskey, "ben@example.com")
-	if status := ada.post(testkit.Portal+"/api/lines/use", fields{"line": signed, "name": "phone"}, nil); status != http.StatusForbidden {
+	if status := ada.post(testkit.Portal+"/api/lines/use", fields{"line": signed}, nil); status != http.StatusForbidden {
 		t.Errorf("blocked: got %d", status)
 	}
 }
@@ -122,9 +295,9 @@ func TestHugeKeyIsRefused(t *testing.T) {
 	for size, want := range map[int]int{512: http.StatusOK, 8 << 10: http.StatusForbidden} {
 		signed := s.line(t, line.AddPasskey, "ada@example.com")
 		var out struct{ Prompt prompt }
-		b.post(testkit.Portal+"/api/lines/use", fields{"line": signed, "name": "key"}, &out)
+		b.post(testkit.Portal+"/api/lines/use", fields{"line": signed}, &out)
 		answer := testkit.RegisterRSA(t, testkit.Portal, out.Prompt.Options, size)
-		in := fields{"line": signed, "name": "key", "id": out.Prompt.ID, "answer": json.RawMessage(answer)}
+		in := fields{"line": signed, "id": out.Prompt.ID, "answer": json.RawMessage(answer)}
 		if status := b.post(testkit.Portal+"/api/lines/add-passkey", in, nil); status != want {
 			t.Errorf("%d-byte modulus: got %d, want %d", size, status, want)
 		}
@@ -193,7 +366,7 @@ func TestBlock(t *testing.T) {
 	if status, _ := ben.recover(s.line(t, line.AddPasskey, "ben@example.com")); status != http.StatusForbidden {
 		t.Errorf("the blocked person adds a passkey: %d", status)
 	}
-	if status := ben.post(testkit.Portal+"/api/lines/use", fields{"line": s.line(t, line.Unblock, "ben@example.com"), "name": ""}, nil); status != http.StatusOK {
+	if status := ben.post(testkit.Portal+"/api/lines/use", fields{"line": s.line(t, line.Unblock, "ben@example.com")}, nil); status != http.StatusOK {
 		t.Errorf("unblock: %d", status)
 	}
 	if status, _ := ben.signIn(testkit.Issuer, benKey); status != http.StatusOK {
@@ -433,7 +606,7 @@ func TestReplica(t *testing.T) {
 	for _, person := range seen.Portal.People {
 		sessions = append(sessions, person.Sessions...)
 	}
-	if len(sessions) != 2 || sessions[0].Passkey != "key" || sessions[1].Passkey != "key" {
+	if len(sessions) != 2 || sessions[0].Passkey != "New passkey" || sessions[1].Passkey != "New passkey" {
 		t.Errorf("the sessions don't name their passkeys: %s", body)
 	}
 	in := ada.prove(testkit.Portal, "end-session", session, adaKey)

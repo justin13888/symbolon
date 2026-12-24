@@ -193,12 +193,12 @@ func (b *browser) recover(line string) (int, *testkit.Passkey) {
 	b.t.Helper()
 	b.visit(testkit.Portal + "/line")
 	var out struct{ Prompt prompt }
-	if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": line, "name": "phone"}, &out); status != http.StatusOK {
+	if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": line}, &out); status != http.StatusOK {
 		return status, nil
 	}
 	key := testkit.NewPasskey()
 	status := b.post(testkit.Portal+"/api/lines/add-passkey", fields{
-		"line": line, "name": "key", "id": out.Prompt.ID, "answer": json.RawMessage(key.Register(b.t, testkit.Portal, out.Prompt.Options)),
+		"line": line, "id": out.Prompt.ID, "answer": json.RawMessage(key.Register(b.t, testkit.Portal, out.Prompt.Options)),
 	}, nil)
 	return status, key
 }

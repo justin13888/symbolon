@@ -304,14 +304,10 @@
           },
           "line": {
             "type": "string"
-          },
-          "name": {
-            "type": "string"
           }
         },
         "required": [
           "line",
-          "name",
           "id",
           "answer"
         ],
@@ -859,14 +855,10 @@
         "properties": {
           "line": {
             "type": "string"
-          },
-          "name": {
-            "type": "string"
           }
         },
         "required": [
-          "line",
-          "name"
+          "line"
         ],
         "type": "object"
       },

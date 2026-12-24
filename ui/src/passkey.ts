@@ -1,7 +1,7 @@
 import type { Schemas } from "./api";
 
 /** A passkey's answer to a prompt. */
-export type Answered = Omit<Schemas["SignInAnswer"], "request">;
+export type Answered = { id: string; answer: ReturnType<typeof answer> };
 
 // The browser's own JSON helpers are missing in older versions, and broken by some password managers.
 

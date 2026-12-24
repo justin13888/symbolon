@@ -1,5 +1,5 @@
-import { api, ok, type Schemas } from "./api";
-import { ask, button, h, join, leave, say, showCard, showSections } from "./page";
+import { api, ok, Refused, type Schemas } from "./api";
+import { ask, button, h, join, leave, run, say, showCard, showSections } from "./page";
 import { ahead, createPasskey, usePasskey, type Answered } from "./passkey";
 import { avatar, signIn, signOut } from "./signin";
 
@@ -111,17 +111,23 @@ export async function portalPage() {
   const { me, people } = portal;
   const { card, update } = replica();
   watch(me, update);
+  const unnamed = portal.passkeys.find(({ id }) => id === sessionStorage["unnamed"]);
+  delete sessionStorage["unnamed"]; // it's offered once
   const out = button("Sign out", "quiet", async () => {
     await signOut(me);
     await portalPage();
   });
-  return showSections("Your account", out,
+  await showSections("Your account", out,
     h("section", { className: "card profile" }, avatar(me.name),
       h("div", {}, h("h1", {}, me.name), h("p", {}, me.email), h("p", {}, h("small", {}, me.username)))),
     passkeys(portal.passkeys),
     section("Sessions", portal.sessions.map((one) => session(one, () => endSession(one)))),
     card,
     ...(people ? [section("Accounts", people.map(person))] : []));
+  if (unnamed) {
+    void run(() => rename(unnamed, { title: "Name your new passkey", accept: "Save name", cancel: "Not now", name: "",
+      text: `It works already, as “${unnamed.name}”. A name tells you later where you keep it. Your passkey confirms the change.` }));
+  }
 }
 
 /** Makes a section with a list. */
@@ -189,9 +195,9 @@ async function add() {
 }
 
 /** Renames a passkey, confirmed with any. */
-async function rename({ id, name: old }: Schemas["Passkey"]) {
+async function rename({ id, name: old }: Schemas["Passkey"], question: Parameters<typeof ask>[0] = { title: "Rename passkey", accept: "Rename", name: old }) {
   const prompt = await confirmation("rename-passkey", id);
-  const renamed = await ask({ title: "Rename passkey", accept: "Rename", name: old },
+  const renamed = await ask(question,
     async (name) => ({ ...(await usePasskey(prompt)), name }));
   if (!renamed) return;
   await ok(api.POST("/api/passkeys/rename", { body: { passkey: id, ...renamed } }));
@@ -232,26 +238,36 @@ async function block({ id, name }: Schemas["Person"]) {
   await portalPage();
 }
 
-/** The page for signed lines. */
+/** The page for signed lines. The server says what a line is for, once it has checked it. */
 export async function linePage() {
-  const line = h("textarea", { rows: 5, spellcheck: false, autocomplete: "off", autocapitalize: "off" });
-  const name = h("input", { maxLength: 60, autocomplete: "off", placeholder: "iPhone" });
   const use = button("Continue", "primary", async () => {
-    const body = { line: line.value, name: name.value.trim() || "New passkey" };
+    const body = { line: line.value };
     const { done, prompt } = await ok(api.POST("/api/lines/use", { body }));
     if (prompt) {
       const made = await ask({ title: "Create your passkey", text: "Choose where to keep it. A password manager or key that has one of your passkeys may replace it. The line works for a few minutes.", accept: "Create" },
         () => createPasskey(prompt));
       if (!made) return; // the line isn't used up until a passkey is stored
-      await ok(api.POST("/api/lines/add-passkey", { body: { ...body, ...made } }));
+      // The portal offers to name it, if it's there. Set first, since the answer may get lost once it's stored.
+      sessionStorage["unnamed"] = made.answer.id;
+      await ok(api.POST("/api/lines/add-passkey", { body: { ...body, ...made } })).catch((error: unknown) => {
+        if (error instanceof Refused) throw error;
+        throw new Refused("The server didn't answer. Your passkey may work already: go back and try it before you use the line again.");
+      });
     }
     await join();
     say(done);
     if (prompt) await leave("/");
     line.value = "";
   });
+  const line = h("textarea", {
+    rows: 5, spellcheck: false, autocomplete: "off", autocapitalize: "off", autofocus: true, enterKeyHint: "go",
+    onkeydown: (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault(); // a line has no line breaks
+      use.click();
+    },
+  });
   await showCard("Use a signed line", "", h("p", { className: "lead" }, "Paste the line an admin gave you. It works once, and only for a few minutes."),
-    h("form", { onsubmit: (event) => event.preventDefault() },
-      h("label", {}, "Signed line", line), h("label", {}, "Name, if it adds a passkey", name), use),
+    h("form", { onsubmit: (event) => event.preventDefault() }, h("label", {}, "Signed line", line), use),
     h("a", { className: "quiet", href: "/" }, "Back"));
 }

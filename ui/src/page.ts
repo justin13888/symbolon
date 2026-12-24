@@ -82,7 +82,7 @@ export function explain(error: unknown): string {
 }
 
 /** Runs one task at a time, with the token showing that it waits. */
-async function run(task: () => Promise<unknown>) {
+export async function run(task: () => Promise<unknown>) {
   const focused = document.activeElement;
   const buttons = [...document.querySelectorAll("button")].filter((button) => !button.disabled);
   for (const button of buttons) button.disabled = true;
@@ -120,7 +120,7 @@ export function leave(to: string): Promise<never> {
  * or key press itself, so that it can call the browser's passkeys before awaiting anything: Safari offers its own only
  * then. Returns what act gave, or null if the dialog was cancelled.
  */
-export function ask<T>(question: { title: string; text?: string; accept: string; name?: string }, act: (name: string) => Promise<T>) {
+export function ask<T>(question: { title: string; text?: string; accept: string; cancel?: string; name?: string }, act: (name: string) => Promise<T>) {
   const input = h("input", { maxLength: 60, autocomplete: "off", required: true, value: question.name ?? "" });
   const dialog = h("dialog", {}, h("form", { method: "dialog", onsubmit: (event: SubmitEvent) => {
     event.preventDefault();
@@ -132,7 +132,7 @@ export function ask<T>(question: { title: string; text?: string; accept: string;
     question.name !== undefined && h("label", {}, "Name ", input),
     h("menu", {},
       h("button", { className: "primary", value: "ok" }, question.accept),
-      h("button", { className: "quiet", value: "", formNoValidate: true }, "Cancel"))));
+      h("button", { className: "quiet", value: "", formNoValidate: true }, question.cancel ?? "Cancel"))));
   let done: (result: T | null | Promise<T | null>) => void = () => {};
   const result = new Promise<T | null>((resolve) => (done = resolve));
   dialog.addEventListener("close", () => {

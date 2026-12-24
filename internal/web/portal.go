@@ -156,15 +156,15 @@ type NewPasskey struct {
 
 // finishPasskey stores the passkey the device made.
 func (s *Server) finishPasskey(ctx context.Context, me *account, in NewPasskey) (*Empty, error) {
-	return s.storePasskey(ctx, store.Permit{Session: me.Session}, in)
-}
-
-// storePasskey checks and stores a new passkey, if its permit still holds.
-func (s *Server) storePasskey(ctx context.Context, by store.Permit, in NewPasskey) (*Empty, error) {
 	name, err := cleanName(in.Name)
 	if err != nil {
 		return nil, err
 	}
+	return s.storePasskey(ctx, store.Permit{Session: me.Session}, in.Answered, name)
+}
+
+// storePasskey checks and stores a new passkey, if its permit still holds.
+func (s *Server) storePasskey(ctx context.Context, by store.Permit, in Answered, name string) (*Empty, error) {
 	person, err := s.Passkeys.Add(ctx, browser(ctx), by, in.ID, name, in.Answer)
 	if err != nil {
 		return nil, err
@@ -302,16 +302,20 @@ func (s *Server) line(ctx context.Context, text string) (*line.Line, *accounts.A
 	if about == nil {
 		about, err = s.Store.FindAccount(ctx, l.Who)
 	}
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, nil, problem{http.StatusNotFound, "No account has that email or username."}
-	}
-	if err != nil {
+	missing := errors.Is(err, store.ErrNotFound)
+	if missing {
+		about = &accounts.Account{}
+	} else if err != nil {
 		return nil, nil, err
 	}
+	// First, so that a used line that removed the account is refused like any other.
 	if err := s.Store.CheckLine(ctx, about.ID, stored(l)); errors.Is(err, store.ErrUsed) {
 		return nil, nil, s.badLine(ctx, err)
 	} else if err != nil {
 		return nil, nil, err
+	}
+	if missing {
+		return nil, nil, problem{http.StatusNotFound, "No account has that email or username."}
 	}
 	if about.Machine && (l.Purpose == line.AddPasskey || l.Purpose == line.StartOver) {
 		return nil, nil, problem{http.StatusBadRequest, "A machine has no passkeys."}
@@ -350,10 +354,9 @@ type LineResult struct {
 	Prompt *passkey.Creation `json:"prompt,omitempty" doc:"Absent if the line needs no passkey."`
 }
 
-// SignedLine is a line, and a name for the passkey it may add.
+// SignedLine is a line as it was pasted.
 type SignedLine struct {
 	Line string `json:"line"`
-	Name string `json:"name"`
 }
 
 // useLine makes the change a line asks for, or prompts the device for a new passkey.
@@ -386,9 +389,6 @@ func (s *Server) useLine(ctx context.Context, in *body[SignedLine]) (*LineResult
 		s.used(ctx, l, about, telemetry.PersonUnblocked)
 		return &LineResult{Done: about.Name + " is unblocked."}, nil
 	}
-	if _, err := cleanName(in.Body.Name); err != nil {
-		return nil, err
-	}
 	done := "Passkey added for " + about.Name + "."
 	if l.Purpose == line.StartOver {
 		done = "This is now the only passkey of " + about.Name + ", who isn't blocked."
@@ -413,9 +413,12 @@ func saved(before, after *accounts.Account) string {
 
 // LinePasskey is a new passkey, and the line that allows it.
 type LinePasskey struct {
-	NewPasskey
+	Answered
 	Line string `json:"line"`
 }
+
+// unnamed is what a passkey from a line is called, until its owner renames it like any other.
+const unnamed = "New passkey"
 
 // addByLine stores the passkey the device made, and uses up the line.
 func (s *Server) addByLine(ctx context.Context, in *body[LinePasskey]) (*Empty, error) {
@@ -430,7 +433,7 @@ func (s *Server) addByLine(ctx context.Context, in *body[LinePasskey]) (*Empty, 
 	if err != nil {
 		return nil, err
 	}
-	out, err := s.storePasskey(ctx, permit(l), in.Body.NewPasskey)
+	out, err := s.storePasskey(ctx, permit(l), in.Body.Answered, unnamed)
 	if err == nil {
 		s.Events.Record(ctx, telemetry.LineUsed, "person", about.ID, "purpose", l.Purpose)
 		if slices.Contains(blocked, about.ID) {
