@@ -191,11 +191,22 @@ func TestStrictApp(t *testing.T) {
 	s, b, session := signedIn(t)
 	mine := key()
 	nonce := strings.Repeat("n", 64)
-	status, got := s.redeem(t, []string{prove(t, mine, "POST", "/oauth/token")}, s.ledger(t, b, session, "nonce", nonce))
+	address, _ := url.Parse(s.push(t, nil, "nonce", nonce))
+	code := b.open(b.enter(address.String()), session)
+	status, got := s.redeem(t, []string{prove(t, mine, "POST", "/oauth/token")}, code)
 	access, _ := got["access_token"].(string)
 	refresh, _ := got["refresh_token"].(string)
 	if status != http.StatusOK || access == "" || refresh == "" || got["token_type"] != "DPoP" {
 		t.Fatalf("got %d %v", status, got)
+	}
+	// Nobody can guess what lets its holder in: 52 letters of 5 bits.
+	for name, secret := range map[string]string{
+		"code": code, "access token": access, "refresh token": refresh,
+		"pushed request": strings.TrimPrefix(address.Query().Get("request_uri"), "urn:ietf:params:oauth:request_uri:"),
+	} {
+		if len(secret) != 52 {
+			t.Errorf("the %s is %q", name, secret)
+		}
 	}
 
 	_, _, published := b.get(testkit.Issuer + "/keys")

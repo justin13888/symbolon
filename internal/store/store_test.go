@@ -737,7 +737,7 @@ func TestProofsAreForgotten(t *testing.T) {
 	}
 }
 
-// Codes and access tokens end by themselves, and nobody can guess one.
+// Codes, access tokens and refresh tokens end by themselves, and nobody can guess one.
 func TestTokensExpire(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
@@ -750,6 +750,16 @@ func TestTokensExpire(t *testing.T) {
 	_, _, grant, err := s.Redeem(ctx, code)
 	check(t, err, nil)
 	_, err = s.ByToken(ctx, must[string](t)(s.CreateToken(ctx, grant.ID, "", time.Now().Add(-time.Millisecond))))
+	check(t, err, ErrNotFound)
+
+	refresh := must[string](t)(s.CreateRefresh(ctx, grant.ID, ""))
+	live := must[string](t)(s.CreateToken(ctx, grant.ID, "", time.Now().Add(hour)))
+	must[*Grant](t)(s.ByRefresh(ctx, refresh))
+	_, err = s.db.ExecContext(ctx, "UPDATE grants SET expires = ?", now()-1)
+	check(t, err, nil)
+	_, err = s.ByRefresh(ctx, refresh)
+	check(t, err, ErrNotFound)
+	_, err = s.ByToken(ctx, live)
 	check(t, err, ErrNotFound)
 
 	_, late := signIn(t, s, "1", "a")

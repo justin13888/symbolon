@@ -168,6 +168,7 @@ Then make apps strict one by one:
 | `http://localhost` in `redirect_uris` | Any app | Only one with `public = true`, or if the issuer is on localhost too |
 | A setting written twice, in different case | One wins | The server doesn't start |
 | A parameter sent twice to `/oauth/introspect`, `/oauth/revoke`, `/userinfo` or `/end_session` | The first counts | 400 |
+| Anything in the address at `/oauth/introspect` or `/oauth/revoke` | Ignored | 400 |
 | Many requests at once with one person's DPoP tokens | | 429 for some, with `Retry-After`. The same proof still works then |
 | `/userinfo` with a token that ended | 401 or 403 | 401, with `WWW-Authenticate` |
 | `symbolon keygen signing` | RSA | Ed25519, or RSA with `--algorithm RS256` |

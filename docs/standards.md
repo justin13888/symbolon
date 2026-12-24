@@ -66,7 +66,7 @@ allows.
 | 5.3.2.2 | shall | [x] | Return `iss` in the authorization response | `TestSignInToAnApp`, `TestStrictApp` |
 | 5.3.2.2 | shall | [x] | No redirect URI over plain HTTP, unless the issuer itself is on `localhost` | `TestLoad` |
 | 5.3.2.2 | shall | [x] | Refuse a used code | `TestReplayedCodeEndsItsTokens`, `TestCodeReplayEndsTheGrant` |
-| 5.3.2.2 | shall | [x] | Never redirect with 307 | `TestRedirectsDropWhatWasPosted` |
+| 5.3.2.2 | shall | [x] | Never redirect what was posted with 307 | `TestRedirectsDropWhatWasPosted` |
 | 5.3.2.2 | should | [ ] | Always redirect with 303 | – |
 | 5.3.2.2 | shall | [x] | `request_uri` expires in less than 600 seconds | `TestStrictApp`, `TestPushedRequestExpires` |
 | 5.3.2.2 | should | [ ] | Show the person the app and the scope | – |
@@ -77,7 +77,7 @@ allows.
 | 5.3.4 | shall | [x] | `/userinfo` checks the token's key | `TestStolenTokens` |
 | 5.4.1 | shall | [x] | JWTs only with PS256, ES256 or EdDSA (Ed25519), never `none` | `TestStrictApp`, `TestAssertionsAreChecked`, `TestProofsAreChecked` |
 | 5.4.1 | shall | [x] | RSA keys of at least 2048 bits | `TestLoad` |
-| 5.4.1 | shall | [x] | At least 128 random bits in tokens and codes | `TestTokensExpire` |
+| 5.4.1 | shall | [x] | At least 128 random bits in tokens and codes | `TestStrictApp`, `TestTokensExpire` |
 | 5.4.2 | should | [x] | No `x5u` or `jku` in JOSE headers | `TestWhatTokensSay` |
 | 5.4.3 | should | [x] | No two published keys with one `kid` | `TestLoad` |
 | 6.7 | should | [x] | An app can't choose an ID that looks like a person's: it can't choose one at all | `TestOnlyWhatIsNeededIsServed` |
@@ -163,7 +163,7 @@ allows.
 | 15.1 | MUST | [x] | Take `display`, `ui_locales`, `claims_locales` and `acr_values` without an error | `TestHintsDontFail` |
 | 16.18 | SHOULD | [x] | Short access tokens | `TestWhatTokensSay` |
 | 16.18 | SHOULD | [x] | People can end a sign-in, and with it every app's access from there | `TestEndSession`, `TestWhatEndsAccess` |
-| 16.22 | MUST | [x] | Never redirect with 307 | `TestRedirectsDropWhatWasPosted` |
+| 16.22 | MUST | [x] | Never redirect what was posted with 307 | `TestRedirectsDropWhatWasPosted` |
 
 ## OpenID Connect Discovery 1.0
 
@@ -229,8 +229,8 @@ allows.
 | 10.2 | SHOULD NOT | [x] | Sign nobody in to a public app without a click | `TestAppWithoutASecret` |
 | 10.3 | MUST | [x] | Keep tokens confidential in storage | `TestDatabaseHoldsNoSecret` |
 | 10.4 | SHOULD | [x] | Notice a stolen refresh token where the app can't authenticate | `TestPublicAppIsBoundToItsKey`, `TestRefreshTokenWorksOnce` |
-| 10.10 | MUST | [x] | Guessing a token succeeds with a chance of at most 2^-128 | `TestTokensExpire` |
-| 10.10 | SHOULD | [x] | Of at most 2^-160 | `TestTokensExpire` |
+| 10.10 | MUST | [x] | Guessing a token succeeds with a chance of at most 2^-128 | `TestStrictApp`, `TestTokensExpire` |
+| 10.10 | SHOULD | [x] | Of at most 2^-160 | `TestStrictApp`, `TestTokensExpire` |
 | 10.12 | MUST | [x] | CSRF protection at the authorization endpoint | `TestRequestBelongsToItsBrowser`, `TestNothingWithoutADecision` |
 | 10.13 | SHOULD | [x] | Refuse to be framed | `TestPagesKeepToThemselves` |
 | 10.15 | SHOULD | [x] | No open redirector | `TestAuthorizeRefuses`, `TestSignOutFromAnApp` |
@@ -409,7 +409,7 @@ allows.
 | 2.6 | MUST | [x] | No CORS at the authorization endpoint | `TestAnswersSayHow` |
 | 4.2.4 | SHOULD | [x] | No third-party resources on the sign-in page | `TestPagesKeepToThemselves` |
 | 4.2.4 | SHOULD | [x] | Send no `Referer` | `TestPagesKeepToThemselves` |
-| 4.12 | MUST | [x] | Never redirect with 307 | `TestRedirectsDropWhatWasPosted` |
+| 4.12 | MUST | [x] | Never redirect what was posted with 307 | `TestRedirectsDropWhatWasPosted` |
 | 4.12 | SHOULD | [ ] | Always redirect with 303 | – |
 | 4.13 | MUST | proxy | Clean the headers that the proxy sets | – |
 | 4.14.2 | MUST | [x] | Bind refresh tokens to what the person agreed to | `TestTokenEndpointRefuses` |
