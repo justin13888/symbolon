@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -52,8 +53,12 @@ func TestAnswersSayHow(t *testing.T) {
 	if status, _ := s.introspect(t, "mail", "wrong", "x"); status != http.StatusUnauthorized {
 		t.Errorf("introspection with a wrong secret: %d", status)
 	}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, testkit.Issuer+"/.well-known/openid-configuration", nil)
+	if metadata, _ := s.RoundTrip(r); metadata.StatusCode != http.StatusOK || !strings.HasPrefix(metadata.Header.Get("Content-Type"), "application/json") {
+		t.Errorf("metadata: %d %v", metadata.StatusCode, metadata.Header)
+	}
 	// Other sites' scripts get to read nothing.
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, authorize(), nil)
+	r = httptest.NewRequestWithContext(t.Context(), http.MethodGet, authorize(), nil)
 	r.Header.Set("Origin", "https://evil.example.com")
 	if response, _ := s.RoundTrip(r); response.Header.Get("Access-Control-Allow-Origin") != "" {
 		t.Error("CORS at the authorization endpoint")
@@ -158,5 +163,147 @@ func TestParametersCount(t *testing.T) {
 	}
 	if status := send("POST", "/oauth/par", "", form.Encode()); status != http.StatusCreated {
 		t.Errorf("an empty request_uri at par: %d", status)
+	}
+}
+
+// tell trades one of notes' codes, and returns the whole answer, and the ID token's header and claims.
+func (s *Server) tell(t *testing.T, code string) (answer, header, claims fields) {
+	t.Helper()
+	status, answer := s.call(t, "/oauth/token", nil, "client_id", "notes", "client_secret", testkit.Secret,
+		"grant_type", "authorization_code", "code", code, "redirect_uri", callback, "code_verifier", verifier)
+	if status != http.StatusOK {
+		t.Fatalf("got %d %v", status, answer)
+	}
+	parts := strings.Split(answer["id_token"].(string), ".")
+	for i, into := range []*fields{&header, &claims} {
+		raw, _ := base64.RawURLEncoding.DecodeString(parts[i])
+		if err := json.Unmarshal(raw, into); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return answer, header, claims
+}
+
+func TestWhatTokensSay(t *testing.T) {
+	s, b, session := signedIn(t)
+	answer, header, id := s.tell(t, b.open(b.begin("scope", "openid email", "max_age", "3600"), session))
+	access := answer["access_token"].(string)
+	if lasts, _ := answer["expires_in"].(float64); lasts < 540 || lasts > 600 || answer["token_type"] != "Bearer" || answer["scope"] != "openid email" {
+		t.Errorf("the answer: %v", answer)
+	}
+	// Nothing in the header leads to a key but its name.
+	if kid, _ := header["kid"].(string); len(header) != 3 || header["alg"] != "RS256" || header["typ"] != "JWT" || kid == "" {
+		t.Errorf("the ID token's header: %v", header)
+	}
+	issued, _ := id["iat"].(float64)
+	signedIn, _ := id["auth_time"].(float64)
+	now := float64(time.Now().Unix())
+	if issued < now-60 || issued > now || id["exp"] != issued+600 || signedIn < now-60 || signedIn > issued {
+		t.Errorf("the ID token's times: %v", id)
+	}
+	half := sha256.Sum256([]byte(access))
+	if id["at_hash"] != base64.RawURLEncoding.EncodeToString(half[:16]) {
+		t.Errorf("at_hash: %v", id["at_hash"])
+	}
+
+	// An app learns only what its scopes are for, and nothing about what isn't there.
+	_, info := s.userinfo(t, access)
+	for _, claims := range []fields{id, info} {
+		if claims["email"] != "ada@example.com" || claims["email_verified"] != true {
+			t.Errorf("without the email: %v", claims)
+		}
+		for _, name := range []string{"name", "preferred_username", "attributes", "phone_number"} {
+			if _, there := claims[name]; there {
+				t.Errorf("%s is there: %v", name, claims)
+			}
+		}
+	}
+	answer, _, id = s.tell(t, b.open(b.begin("scope", "openid profile"), session))
+	_, info = s.userinfo(t, answer["access_token"].(string))
+	for _, claims := range []fields{id, info} {
+		if _, there := claims["email"]; there || claims["name"] != "Ada" || claims["preferred_username"] != "ada" {
+			t.Errorf("for profile: %v", claims)
+		}
+	}
+}
+
+// Someone who is signed in still decides about each app, whatever it asks for.
+func TestNothingWithoutADecision(t *testing.T) {
+	_, b, session := signedIn(t)
+	b.open(b.begin(), session)
+	for _, prompt := range []string{"", "consent", "select_account"} {
+		request := b.begin("prompt", prompt)
+		if _, next, body := b.get(testkit.Issuer + "/authorize/callback?id=" + request); next != nil && next.Query().Has("code") {
+			t.Errorf("prompt=%s: %v %s", prompt, next, body)
+		}
+		if _, _, body := b.get(testkit.Issuer + "/api/requests/" + request); !strings.Contains(body, "ada@example.com") {
+			t.Errorf("prompt=%s: no choice of account: %s", prompt, body)
+		}
+		// Nor can another site's page decide.
+		r, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, testkit.Issuer+"/api/requests/"+request+"/continue", strings.NewReader(`{"session":"`+session+`"}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", "https://evil.example.com")
+		if response, err := b.client.Do(r); err != nil || response.StatusCode != http.StatusForbidden {
+			t.Errorf("prompt=%s: from another site: %v %v", prompt, response, err)
+		}
+		b.open(request, session)
+	}
+}
+
+func TestPagesKeepToThemselves(t *testing.T) {
+	s := start(t)
+	b := newBrowser(t, s.Server)
+	for _, address := range []string{testkit.Issuer + "/", testkit.Issuer + "/login?request=" + b.begin(), testkit.Portal + "/"} {
+		response, err := b.client.Get(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		policy := response.Header.Get("Content-Security-Policy")
+		for _, part := range []string{"default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self'", "connect-src 'self'", "frame-ancestors 'none'"} {
+			if !slices.Contains(strings.Split(policy, "; "), part) {
+				t.Errorf("%s: no %s in %s", address, part, policy)
+			}
+		}
+		if response.StatusCode != http.StatusOK || response.Header.Get("Referrer-Policy") != "no-referrer" {
+			t.Errorf("%s: %d %v", address, response.StatusCode, response.Header)
+		}
+	}
+}
+
+// 307 and 308 would have a browser send what it posted, such as a secret, to the next address too.
+func TestRedirectsDropWhatWasPosted(t *testing.T) {
+	s, b, session := signedIn(t)
+	request := b.begin()
+	b.open(request, session)
+	ledger := s.push(t, nil)
+	for _, tt := range [][2]string{
+		{"GET", authorize()},
+		{"POST", authorize()},
+		{"GET", authorize("prompt", "none")},
+		{"GET", authorize("scope", "email")},
+		{"GET", ledger},
+		{"POST", ledger},
+		{"GET", testkit.Issuer + "/authorize/callback?id=" + request},
+		{"GET", testkit.Issuer + "/login?request=" + b.begin("prompt", "none")},
+		{"POST", testkit.Issuer + "/end_session"},
+		{"POST", testkit.Issuer + "//oauth/token"},
+		{"POST", testkit.Issuer + "/oauth/./token"},
+		{"POST", testkit.Issuer + "/oauth/token/"},
+		{"POST", testkit.Issuer + "/assets"},
+		{"POST", testkit.Portal + "//api/sign-in"},
+		{"POST", testkit.Issuer + "/authorize/"},
+	} {
+		r, _ := http.NewRequestWithContext(t.Context(), tt[0], tt[1], strings.NewReader("client_secret=x"))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response, err := b.client.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if response.StatusCode == http.StatusTemporaryRedirect || response.StatusCode == http.StatusPermanentRedirect {
+			t.Errorf("%v: %d to %s", tt, response.StatusCode, response.Header.Get("Location"))
+		}
+	}
+	if status, _, _ := b.get(testkit.Issuer + "/oauth/token"); status != http.StatusMethodNotAllowed {
+		t.Errorf("GET at the token endpoint: %d", status)
 	}
 }

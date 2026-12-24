@@ -205,7 +205,8 @@ func TestRevoking(t *testing.T) {
 		if !works(got.Access) {
 			t.Fatalf("%s: ended by someone else", by)
 		}
-		revoke(http.StatusOK, "token", token, "client_id", "notes", "client_secret", testkit.Secret)
+		wrong := map[string]string{"refresh": "access_token", "access": "refresh_token"}[by]
+		revoke(http.StatusOK, "token", token, "token_type_hint", wrong, "client_id", "notes", "client_secret", testkit.Secret)
 		if again := s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", got.Refresh); works(got.Access) || again.Access != "" {
 			t.Errorf("%s: something still works", by)
 		}

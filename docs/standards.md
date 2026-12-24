@@ -3,8 +3,7 @@
 What symbolon does of each standard it follows. It implements what its own deployments need, so an empty box says only that it
 isn't there.
 
-- `[x]`: it does this, and the last column names the test that shows it, or the code where a test would show little. A setting that
-  it needs is named in the row.
+- `[x]`: it does this, and the last column names a test that fails if it stops. A setting that it needs is named in the row.
 - `[ ]`: it doesn't.
 - `proxy`: the TLS proxy in front does it. See [`deployment.md`](deployment.md).
 
@@ -35,7 +34,7 @@ allows.
 
 ## FAPI 2.0 Security Profile
 
-[Text](standards/fapi-security-profile-2_0-final.html). For an app without any of the settings `public`, `secret_sha256` and `legacy_…`.
+[Text](standards/fapi-security-profile-2_0-final.html). For an app without any of the settings `public`, `secret_sha256`, `legacy_…` and `id_token_algorithm`.
 
 | Section | Level | | Requirement | Shown by |
 | --- | --- | --- | --- | --- |
@@ -55,7 +54,7 @@ allows.
 | 5.3.2.1 | shall | [x] | Take only the issuer, as a string, as an assertion's `aud` | `TestAssertionsAreChecked` |
 | 5.3.2.1 | shall | [x] | No refresh token rotation | `TestStrictApp` |
 | 5.3.2.1 | may | [ ] | DPoP nonces | – |
-| 5.3.2.1 | shall | [x] | Codes last at most 60 seconds | `internal/store/requests.go` |
+| 5.3.2.1 | shall | [x] | Codes last at most 60 seconds | `TestTokensExpire` |
 | 5.3.2.1 | shall | [x] | Bind codes to a DPoP key | `TestCodeIsBoundToItsKey` |
 | 5.3.2.1 | shall | [x] | Accept `iat` and `nbf` up to 10 seconds ahead, and refuse them over 60 | `TestAssertionsAreChecked`, `TestProofsAreChecked` |
 | 5.3.2.1 | should | [x] | Restrict what an access token can do | `TestAudience` |
@@ -64,24 +63,24 @@ allows.
 | 5.3.2.2 | shall | [x] | Refuse a request that wasn't pushed | `TestPushedRequestIsAnsweredOnce` |
 | 5.3.2.2 | shall | [x] | Require PKCE with S256 | `TestPushRefuses` |
 | 5.3.2.2 | shall | [x] | Require `redirect_uri` in the pushed request | `TestPushRefuses` |
-| 5.3.2.2 | shall | [x] | Return `iss` in the authorization response | `internal/server/client_test.go` |
-| 5.3.2.2 | shall | [x] | No redirect URI over plain HTTP | `TestLoad` |
-| 5.3.2.2 | shall | [x] | Refuse a used code | `TestCodeReplayEndsTheGrant` |
-| 5.3.2.2 | shall | [x] | Never redirect with 307 | `internal/web/signin.go` |
+| 5.3.2.2 | shall | [x] | Return `iss` in the authorization response | `TestSignInToAnApp`, `TestStrictApp` |
+| 5.3.2.2 | shall | [x] | No redirect URI over plain HTTP, unless the issuer itself is on `localhost` | `TestLoad` |
+| 5.3.2.2 | shall | [x] | Refuse a used code | `TestReplayedCodeEndsItsTokens`, `TestCodeReplayEndsTheGrant` |
+| 5.3.2.2 | shall | [x] | Never redirect with 307 | `TestRedirectsDropWhatWasPosted` |
 | 5.3.2.2 | should | [ ] | Always redirect with 303 | – |
-| 5.3.2.2 | shall | [x] | `request_uri` expires in less than 600 seconds | `TestPushedRequestExpires` |
+| 5.3.2.2 | shall | [x] | `request_uri` expires in less than 600 seconds | `TestStrictApp`, `TestPushedRequestExpires` |
 | 5.3.2.2 | should | [ ] | Show the person the app and the scope | – |
 | 5.3.2.2 | shall | [x] | Take a `nonce` of 64 characters | `TestStrictApp` |
 | 5.3.4 | shall | [x] | `/userinfo` takes the token in the header | `TestStrictApp` |
 | 5.3.4 | shall | [x] | `/userinfo` refuses the token in the address | `TestNonsenseIsNotAFault` |
-| 5.3.4 | shall | [x] | `/userinfo` checks that the token is valid, unexpired and not revoked | `TestWhatEndsAccess` |
+| 5.3.4 | shall | [x] | `/userinfo` checks that the token is valid, unexpired and not revoked | `TestWhatEndsAccess`, `TestTokensExpire` |
 | 5.3.4 | shall | [x] | `/userinfo` checks the token's key | `TestStolenTokens` |
 | 5.4.1 | shall | [x] | JWTs only with PS256, ES256 or EdDSA (Ed25519), never `none` | `TestStrictApp`, `TestAssertionsAreChecked`, `TestProofsAreChecked` |
 | 5.4.1 | shall | [x] | RSA keys of at least 2048 bits | `TestLoad` |
-| 5.4.1 | shall | [x] | At least 128 random bits in tokens and codes | `internal/store/requests.go` |
-| 5.4.2 | should | [x] | No `x5u` or `jku` in JOSE headers | `internal/provider/storage.go` |
+| 5.4.1 | shall | [x] | At least 128 random bits in tokens and codes | `TestTokensExpire` |
+| 5.4.2 | should | [x] | No `x5u` or `jku` in JOSE headers | `TestWhatTokensSay` |
 | 5.4.3 | should | [x] | No two published keys with one `kid` | `TestLoad` |
-| 6.7 | should | [x] | An app can't choose an ID that looks like a person's | `internal/config/config.go` |
+| 6.7 | should | [x] | An app can't choose an ID that looks like a person's: it can't choose one at all | `TestOnlyWhatIsNeededIsServed` |
 
 ## FAPI 2.0 Attacker Model
 
@@ -91,7 +90,7 @@ allows.
 | --- | --- | --- | --- | --- |
 | 5 | goal | [x] | Authorization: nobody uses an access token but its app, for its person | `TestStolenTokens` |
 | 5 | goal | [x] | Authentication: nobody signs in to an app as someone else | `TestRequestStaysInItsBrowser`, `TestCodeIsBoundToItsKey` |
-| 5 | goal | [x] | Session integrity: nobody is signed in to an app as someone else | `TestRequestBelongsToItsBrowser` |
+| 5 | goal | [x] | Session integrity: nobody is signed in to an app as someone else | `TestRequestStaysInItsBrowser`, `TestRequestBelongsToItsBrowser` |
 
 ## OpenID Connect Core 1.0
 
@@ -99,35 +98,35 @@ allows.
 
 | Section | Level | | Requirement | Shown by |
 | --- | --- | --- | --- | --- |
-| 2 | MUST | [x] | ID tokens hold `iss`, `sub`, `aud`, `exp` and `iat` | `TestSignInToAnApp`, `TestRenewedIDToken` |
-| 2 | MUST | [x] | `sub` is at most 255 ASCII characters | `internal/accounts/accounts.go` |
-| 2 | MUST | [x] | `auth_time` when `max_age` is asked for | `TestRenewedIDToken` |
+| 2 | MUST | [x] | ID tokens hold `iss`, `sub`, `aud`, `exp` and `iat` | `TestSignInToAnApp`, `TestWhatTokensSay` |
+| 2 | MUST | [x] | `sub` is at most 255 ASCII characters | `TestCheck` |
+| 2 | MUST | [x] | `auth_time` when `max_age` is asked for | `TestWhatTokensSay` |
 | 2 | MUST | [x] | `nonce` unchanged from the request | `TestSignInToAnApp` |
 | 2 | MUST | [x] | ID tokens are signed | `TestStrictApp` |
-| 2 | SHOULD | [x] | No `x5u`, `x5c`, `jku` or `jwk` in an ID token's header | `internal/provider/storage.go` |
+| 2 | SHOULD | [x] | No `x5u`, `x5c`, `jku` or `jwk` in an ID token's header | `TestWhatTokensSay` |
 | 3.1.2.1 | MUST | [x] | GET and POST at the authorization endpoint | `TestHintsDontFail` |
 | 3.1.2.1 | MUST | [x] | `scope` holds `openid` | `TestAuthorizeRefuses` |
 | 3.1.2.1 | SHOULD | [x] | Ignore unknown scopes | `TestHintsDontFail` |
 | 3.1.2.1 | MUST | [x] | `redirect_uri` equals a registered one exactly | `TestAuthorizeRefuses` |
 | 3.1.2.1 | OPTIONAL | [x] | `prompt=none`: an error rather than a page | `TestAuthorizeRefuses` |
 | 3.1.2.1 | SHOULD | [x] | `prompt=login`: ask for the passkey again | `TestAccessAndAge` |
-| 3.1.2.1 | SHOULD | [x] | `prompt=consent`: ask before answering the app | `TestSignInToAnApp` |
-| 3.1.2.1 | SHOULD | [x] | `prompt=select_account`: let the person choose | `TestSignInToAnApp` |
+| 3.1.2.1 | SHOULD | [x] | `prompt=consent`: ask before answering the app | `TestNothingWithoutADecision` |
+| 3.1.2.1 | SHOULD | [x] | `prompt=select_account`: let the person choose | `TestNothingWithoutADecision` |
 | 3.1.2.1 | MUST | [x] | `max_age`: ask for the passkey again once it's older | `TestAccessAndAge`, `TestAgeIsCheckedWhenAnswered` |
 | 3.1.2.1 | OPTIONAL | [ ] | `display`, `ui_locales` and `login_hint` change the page | – |
 | 3.1.2.1 | SHOULD | [ ] | `id_token_hint`: succeed only for the person it names | – |
 | 3.1.2.2 | MUST | [x] | Check a request's parameters, and refuse it if one is missing or wrong | `TestAuthorizeRefuses` |
 | 3.1.2.2 | MUST | [ ] | Answer only for the person that a `claims` parameter names in `sub` | – |
 | 3.1.2.3 | MUST | [x] | Sign the person in before answering | `TestAuthorizeRefuses` |
-| 3.1.2.3 | MUST | [x] | Protect the sign-in from CSRF and clickjacking | `TestOtherSitesCantPost`, `internal/web/web.go` |
-| 3.1.2.4 | MUST | [x] | Get the person's decision before telling the app anything | `TestSignInToAnApp` |
+| 3.1.2.3 | MUST | [x] | Protect the sign-in from CSRF and clickjacking | `TestNothingWithoutADecision`, `TestPagesKeepToThemselves` |
+| 3.1.2.4 | MUST | [x] | Get the person's decision before telling the app anything | `TestNothingWithoutADecision` |
 | 3.1.2.6 | – | [x] | A person can refuse, and the app is told `access_denied` | `TestCancel` |
 | 3.1.2.6 | MUST | [x] | No redirect to a wrong `redirect_uri` | `TestAuthorizeRefuses` |
 | 3.1.3.2 | MUST | [x] | Redeem a code only for its app, with its `redirect_uri`, once | `TestTokenEndpointRefuses`, `TestReplayedCodeEndsItsTokens` |
 | 3.1.3.3 | MUST | [x] | An ID token beside the access token | `TestStrictApp` |
 | 3.1.3.3 | MUST | [x] | Answers with tokens say `Cache-Control: no-store` | `TestAnswersSayHow` |
 | 3.1.3.3 | MUST | [ ] | `token_type` is `Bearer` | – |
-| 3.1.3.6 | OPTIONAL | [x] | `at_hash` in the ID token | `TestAppWithoutASecret` |
+| 3.1.3.6 | OPTIONAL | [x] | `at_hash` in the ID token | `TestWhatTokensSay` |
 | 5.1 | – | [x] | The claims `name`, `preferred_username`, `email` and `email_verified` | `TestSignInToAnApp` |
 | 5.1 | – | [ ] | The other standard claims | – |
 | 5.2 | OPTIONAL | [ ] | Claims in several languages | – |
@@ -135,20 +134,20 @@ allows.
 | 5.3 | MUST | [x] | Bearer tokens at `/userinfo` | `TestAnswersSayHow` |
 | 5.3 | SHOULD | [ ] | CORS at `/userinfo` | – |
 | 5.3.2 | MUST | [x] | `sub` in every answer | `TestSignInToAnApp`, `TestStrictApp` |
-| 5.3.2 | SHOULD | [x] | Leave out a claim without a value | `internal/provider/storage.go` |
+| 5.3.2 | SHOULD | [x] | Leave out a claim without a value | `TestWhatTokensSay` |
 | 5.3.2 | OPTIONAL | [ ] | Signed or encrypted answers | – |
 | 5.3.3 | – | [x] | Errors as in RFC 6750 | `TestAnswersSayHow` |
-| 5.4 | OPTIONAL | [x] | The scopes `profile` and `email` | `TestTokenEndpointRefuses`, `internal/provider/storage.go` |
+| 5.4 | OPTIONAL | [x] | The scopes `profile` and `email` | `TestWhatTokensSay` |
 | 5.4 | OPTIONAL | [ ] | The scopes `address` and `phone` | – |
 | 5.5 | OPTIONAL | [ ] | The `claims` parameter | – |
 | 5.6 | OPTIONAL | [ ] | Aggregated and distributed claims | – |
 | 5.7 | MUST | [ ] | Refuse to give a removed `sub` to another person | – |
 | 6 | OPTIONAL | [ ] | Request objects, by value or by reference | – |
 | 6 | MUST | [x] | Without them, answer `request_not_supported` | `TestAuthorizeRefuses` |
-| 8 | MUST | [x] | List the subject types | `internal/provider/provider.go` |
+| 8 | MUST | [x] | List the subject types | `TestOnlyWhatIsNeededIsServed` |
 | 8.1 | OPTIONAL | [ ] | Pairwise subjects | – |
 | 9 | – | [x] | `private_key_jwt` | `TestAssertionsAreChecked` |
-| 9 | – | [x] | `client_secret_basic` and `client_secret_post`, with `secret_sha256` | `TestTokenEndpointRefuses`, `TestStrictApp` |
+| 9 | – | [x] | `client_secret_basic` and `client_secret_post`, with `secret_sha256` | `TestSignInToAnApp`, `TestWhatTokensSay` |
 | 9 | – | [x] | `none`, with `public` | `TestAppWithoutASecret` |
 | 9 | – | [ ] | `client_secret_jwt` | – |
 | 9 | MUST | [x] | Each assertion works once | `TestAssertionsAreChecked`, `TestUsedProofsOutliveTheProcess` |
@@ -162,9 +161,9 @@ allows.
 | 12.2 | MUST | [x] | A renewed ID token keeps `iss`, `sub`, `aud`, `azp` and `auth_time`, with a new `iat` | `TestRenewedIDToken` |
 | 15.1 | MUST | [x] | Sign ID tokens with RS256, with `id_token_algorithm = "RS256"` | `TestStrictApp` |
 | 15.1 | MUST | [x] | Take `display`, `ui_locales`, `claims_locales` and `acr_values` without an error | `TestHintsDontFail` |
-| 16.18 | SHOULD | [x] | Short access tokens | `internal/provider/client.go` |
-| 16.18 | SHOULD | [x] | People can end an app's access | `TestSessionsSayWhenTheyWereUsed`, `TestEndSessions` |
-| 16.22 | MUST | [x] | Never redirect with 307 | `internal/web/signin.go` |
+| 16.18 | SHOULD | [x] | Short access tokens | `TestWhatTokensSay` |
+| 16.18 | SHOULD | [x] | People can end a sign-in, and with it every app's access from there | `TestEndSession`, `TestWhatEndsAccess` |
+| 16.22 | MUST | [x] | Never redirect with 307 | `TestRedirectsDropWhatWasPosted` |
 
 ## OpenID Connect Discovery 1.0
 
@@ -177,10 +176,10 @@ allows.
 | 3 | MUST | [x] | The required metadata | `TestOnlyWhatIsNeededIsServed` |
 | 3 | MUST | [x] | `jwks_uri` holds no private key | `TestStrictApp` |
 | 3 | MUST | [ ] | `id_token_signing_alg_values_supported` includes RS256, whatever the apps use | – |
-| 3 | RECOMMENDED | [x] | `userinfo_endpoint`, `scopes_supported` and `claims_supported` | `internal/provider/provider.go` |
+| 3 | RECOMMENDED | [x] | `userinfo_endpoint`, `scopes_supported` and `claims_supported` | `TestOnlyWhatIsNeededIsServed` |
 | 3 | RECOMMENDED | [ ] | `registration_endpoint` | – |
 | 4 | MUST | [x] | The document is at `/.well-known/openid-configuration` | `TestOnlyWhatIsNeededIsServed` |
-| 4.2 | MUST | [x] | It's JSON, without empty lists | `TestOnlyWhatIsNeededIsServed` |
+| 4.2 | MUST | [x] | It's JSON, without empty lists | `TestOnlyWhatIsNeededIsServed`, `TestAnswersSayHow` |
 | 4.3 | MUST | [x] | `issuer` is the URL it was found under, and `iss` in ID tokens | `TestSignInToAnApp`, `TestOnlyWhatIsNeededIsServed` |
 
 ## OpenID Connect RP-Initiated Logout 1.0
@@ -197,24 +196,24 @@ allows.
 
 | Section | Level | | Requirement | Shown by |
 | --- | --- | --- | --- | --- |
-| 2.3 | MUST | [x] | Refuse an app that proves itself in two ways | `TestAssertionsAreChecked` |
-| 2.3.1 | MUST | [x] | HTTP Basic for apps with a secret | `TestAnswersSayHow` |
+| 2.3 | MUST | [x] | Refuse an app that proves itself in two ways | `TestAssertionsAreChecked`, `TestTokenEndpointRefuses` |
+| 2.3.1 | MUST | [x] | HTTP Basic for apps with a secret | `TestAnswersSayHow`, `TestSignInToAnApp` |
 | 2.3.1 | MUST | [x] | No secret in the address | `TestNonsenseIsNotAFault` |
 | 2.3.1 | MUST | proxy | Protect secrets from guessing by a rate limit | – |
 | 3.1 | MUST | [x] | GET at the authorization endpoint | `TestHintsDontFail` |
-| 3.1 | MUST | [x] | An empty parameter counts as missing | `TestHintsDontFail` |
+| 3.1 | MUST | [x] | An empty parameter counts as missing | `TestParametersCount` |
 | 3.1 | MUST | [x] | Ignore unknown parameters | `TestHintsDontFail` |
-| 3.1 | MUST | [x] | Refuse a repeated parameter | `TestPushRefuses`, `TestPushedRequestIsAnsweredOnce` |
+| 3.1 | MUST | [x] | Refuse a repeated parameter | `TestParametersCount` |
 | 3.1.1 | MUST | [x] | An error for a missing or unknown `response_type` | `TestAuthorizeRefuses` |
 | 3.1.2 | MUST | [x] | Redirect URIs are absolute, without a fragment | `TestLoad` |
 | 3.1.2.2 | MUST | [x] | Every app registers its whole redirect URIs | `TestLoad` |
 | 3.1.2.3 | MUST | [x] | Compare them as text | `TestAuthorizeRefuses` |
 | 3.1.2.4 | MUST | [x] | Tell the person about a wrong one, and don't redirect | `TestAuthorizeRefuses` |
-| 3.2 | MUST | [x] | Only POST at the token endpoint | `internal/provider/provider.go` |
+| 3.2 | MUST | [x] | Only POST at the token endpoint | `TestRedirectsDropWhatWasPosted` |
 | 3.2.1 | MUST | [x] | Apps with credentials authenticate there | `TestAssertionsAreChecked`, `TestTokenEndpointRefuses` |
-| 3.3 | MUST | [x] | Tell the app its scope if it isn't the one it asked for | `internal/provider/trade.go` |
+| 3.3 | MUST | [x] | Tell the app its scope if it isn't the one it asked for | `TestRefreshTokenWorksOnce`, `TestWhatTokensSay` |
 | 3.3 | MUST | [x] | Refuse a request without a scope | `TestAuthorizeRefuses` |
-| 4.1.2 | MUST | [x] | A code expires within 10 minutes, and belongs to one app and one redirect URI | `TestTokenEndpointRefuses`, `internal/store/requests.go` |
+| 4.1.2 | MUST | [x] | A code expires within 10 minutes, and belongs to one app and one redirect URI | `TestTokenEndpointRefuses`, `TestTokensExpire` |
 | 4.1.2 | MUST | [x] | A code works once | `TestCodeRedeemedOnceByTwoProcesses` |
 | 4.1.2 | SHOULD | [x] | Using it again ends the tokens it gave | `TestReplayedCodeEndsItsTokens` |
 | 4.1.2 | MUST | [x] | Return `state` | `TestAuthorizeRefuses` |
@@ -222,18 +221,18 @@ allows.
 | 4.2 | – | [ ] | Implicit grant | – |
 | 4.3 | – | [ ] | Password grant | – |
 | 4.4 | MUST | [x] | Client credentials only for a machine that authenticates | `TestMachine` |
-| 4.4.3 | SHOULD | [x] | No refresh token for a machine | `internal/provider/machine.go` |
+| 4.4.3 | SHOULD | [x] | No refresh token for a machine | `TestMachine` |
 | 5.1 | MUST | [x] | `Cache-Control: no-store` and `Pragma: no-cache` with tokens | `TestAnswersSayHow` |
-| 5.1 | RECOMMENDED | [x] | `expires_in` | `internal/provider/trade.go` |
+| 5.1 | RECOMMENDED | [x] | `expires_in` | `TestWhatTokensSay` |
 | 5.2 | MUST | [x] | 401 and `WWW-Authenticate` for wrong credentials in the header | `TestAnswersSayHow` |
 | 6 | MUST | [x] | A refresh token works only for its app and up to its scope | `TestStolenTokens`, `TestTokenEndpointRefuses` |
 | 10.2 | SHOULD NOT | [x] | Sign nobody in to a public app without a click | `TestAppWithoutASecret` |
 | 10.3 | MUST | [x] | Keep tokens confidential in storage | `TestDatabaseHoldsNoSecret` |
 | 10.4 | SHOULD | [x] | Notice a stolen refresh token where the app can't authenticate | `TestPublicAppIsBoundToItsKey`, `TestRefreshTokenWorksOnce` |
-| 10.10 | MUST | [x] | Guessing a token succeeds with a chance of at most 2^-128 | `internal/store/requests.go` |
-| 10.10 | SHOULD | [x] | Of at most 2^-160 | `internal/store/requests.go` |
-| 10.12 | MUST | [x] | CSRF protection at the authorization endpoint | `TestRequestBelongsToItsBrowser`, `TestOtherSitesCantPost` |
-| 10.13 | SHOULD | [x] | Refuse to be framed | `internal/web/web.go` |
+| 10.10 | MUST | [x] | Guessing a token succeeds with a chance of at most 2^-128 | `TestTokensExpire` |
+| 10.10 | SHOULD | [x] | Of at most 2^-160 | `TestTokensExpire` |
+| 10.12 | MUST | [x] | CSRF protection at the authorization endpoint | `TestRequestBelongsToItsBrowser`, `TestNothingWithoutADecision` |
+| 10.13 | SHOULD | [x] | Refuse to be framed | `TestPagesKeepToThemselves` |
 | 10.15 | SHOULD | [x] | No open redirector | `TestAuthorizeRefuses`, `TestSignOutFromAnApp` |
 
 ## RFC 6750: Bearer tokens
@@ -246,11 +245,11 @@ allows.
 | 2.2 | MAY | [x] | Take it in a form | `TestAnswersSayHow` |
 | 2.3 | SHOULD NOT | [x] | Don't take it in the address | `TestNonsenseIsNotAFault` |
 | 3 | MUST | [x] | `WWW-Authenticate` when the token is missing or wrong | `TestAnswersSayHow` |
-| 3.1 | SHOULD | [x] | 401 `invalid_token` for one that ended | `TestAnswersSayHow` |
+| 3.1 | SHOULD | [x] | 401 `invalid_token` for one that isn't valid | `TestAnswersSayHow` |
 | 3.1 | SHOULD NOT | [x] | No error code when nothing was sent | `TestAnswersSayHow` |
 | 3.1 | SHOULD | [ ] | 400 `invalid_request` for a malformed request | – |
-| 5.2 | MUST | [x] | Tokens can't be guessed or changed | `internal/store/requests.go` |
-| 5.3 | SHOULD | [x] | They last at most an hour | `internal/provider/client.go` |
+| 5.2 | MUST | [x] | Tokens can't be guessed or changed | `TestTokensExpire` |
+| 5.3 | SHOULD | [x] | They last at most an hour | `TestWhatTokensSay` |
 | 5.3 | SHOULD | [x] | They're for named servers only | `TestAudience` |
 
 ## RFC 7009: Revocation
@@ -260,9 +259,10 @@ allows.
 | Section | Level | | Requirement | Shown by |
 | --- | --- | --- | --- | --- |
 | 2 | MUST | [x] | Revoke refresh tokens | `TestRevoking` |
-| 2 | SHOULD | [x] | Revoke access tokens | `TestRevoking` |
+| 2 | SHOULD | [x] | Revoke people's access tokens | `TestRevoking` |
+| 2 | SHOULD | [ ] | Revoke machines' access tokens | – |
 | 2.1 | MUST | [x] | Check the app's credentials, and that the token is its own | `TestRevoking` |
-| 2.1 | MUST | [x] | Find the token whatever the hint says | `internal/provider/token.go` |
+| 2.1 | MUST | [x] | Find the token whatever the hint says | `TestRevoking` |
 | 2.1 | SHOULD | [x] | Ending a refresh token ends its access tokens | `TestRevoking` |
 | 2.2 | – | [x] | 200 for a token that doesn't exist | `TestAssertionsAreChecked` |
 | 2.3 | MAY | [ ] | JSONP | – |
@@ -305,10 +305,10 @@ allows.
 | --- | --- | --- | --- | --- |
 | 2.1 | MUST | [x] | Ask the caller to authenticate | `TestAudience`, `TestAssertionsAreChecked` |
 | 2.2 | MUST | [x] | Only `"active": false` for a token that ended, or isn't the caller's to ask about | `TestAudience`, `TestWhatEndsAMachinesToken` |
-| 2.2 | OPTIONAL | [x] | `scope`, `client_id`, `username`, `exp`, `sub`, `aud` and `iss` | `TestAppWithoutASecret`, `TestMachine` |
+| 2.2 | OPTIONAL | [x] | `scope`, `client_id`, `username`, `exp`, `sub`, `aud` and `iss` | `TestAudience` |
 | 2.2 | OPTIONAL | [ ] | `iat`, `nbf` and `jti` | – |
 | 2.3 | MUST | [x] | 401 for wrong credentials | `TestAnswersSayHow` |
-| 4 | MUST | [x] | Check that the token hasn't expired or been revoked | `TestWhatEndsAccess` |
+| 4 | MUST | [x] | Check that the token hasn't expired or been revoked | `TestWhatEndsAccess`, `TestTokensExpire` |
 | 4 | SHOULD | [x] | Only servers that are named may ask | `TestAudience` |
 
 ## RFC 8414: Metadata
@@ -322,7 +322,7 @@ allows.
 | 2 | SHOULD | [ ] | RS256 among them | – |
 | 2.1 | OPTIONAL | [ ] | Signed metadata | – |
 | 3 | MUST | [x] | The document is at `/.well-known/oauth-authorization-server` | `TestOnlyWhatIsNeededIsServed` |
-| 3.2 | MUST | [x] | 200, JSON, without empty lists | `TestOnlyWhatIsNeededIsServed` |
+| 3.2 | MUST | [x] | 200, JSON, without empty lists | `TestOnlyWhatIsNeededIsServed`, `TestAnswersSayHow` |
 | 3.3 | MUST | [x] | `issuer` is the URL it was found under | `TestOnlyWhatIsNeededIsServed` |
 
 ## RFC 9126: Pushed authorization requests
@@ -337,9 +337,10 @@ allows.
 | 2.1 | MUST | [x] | Authenticate the app as at the token endpoint | `TestPushRefuses` |
 | 2.1 | MUST | [x] | Refuse `request_uri` in a pushed request | `TestPushRefuses` |
 | 2.1 | MUST | [x] | Check the request as the authorization endpoint would | `TestPushRefuses` |
-| 2.2 | MUST | [x] | 201 with a `request_uri` that can't be guessed | `TestStrictApp` |
+| 2.2 | MUST | [x] | 201 with a `request_uri` that can't be guessed | `TestStrictApp`, `TestTokensExpire` |
 | 2.2 | MUST | [x] | It works only for the app that pushed it | `TestPushedRequestIsAnsweredOnce` |
-| 2.3 | – | [x] | 405, 413 and 429 | `TestPushRefuses`, `internal/provider/authenticate.go` |
+| 2.3 | – | [x] | 405 and 413 | `TestPushRefuses` |
+| 2.3 | – | [x] | 429 when too many are waiting | `TestFloodIsTurnedAway`, `TestPushIsTurnedAway` |
 | 3 | OPTIONAL | [ ] | Request objects | – |
 | 4 | SHOULD | [x] | A `request_uri` can be answered once | `TestPushedRequestIsAnsweredOnce` |
 | 4 | MUST | [x] | Refuse one that expired | `TestPushedRequestExpires` |
@@ -353,9 +354,9 @@ allows.
 
 | Section | Level | | Requirement | Shown by |
 | --- | --- | --- | --- | --- |
-| 2 | MUST | [x] | `iss` in every answer | `internal/server/client_test.go` |
+| 2 | MUST | [x] | `iss` in every answer | `TestSignInToAnApp`, `TestStrictApp` |
 | 2 | MUST | [x] | `iss` in every error | `TestAuthorizeRefuses` |
-| 2.3 | MUST | [x] | It's the metadata's `issuer` | `internal/server/client_test.go` |
+| 2.3 | MUST | [x] | It's the metadata's `issuer` | `TestSignInToAnApp`, `TestOnlyWhatIsNeededIsServed` |
 | 2.3 | MUST | [x] | The metadata says so | `TestOnlyWhatIsNeededIsServed` |
 
 ## RFC 9449: DPoP
@@ -385,8 +386,8 @@ allows.
 | 10 | MUST | [x] | Bind the code to `dpop_jkt` | `TestCodeIsBoundToItsKey` |
 | 10.1 | MUST | [x] | At the PAR endpoint, take `dpop_jkt` and a `DPoP` header, and refuse a mismatch | `TestCodeIsBoundToItsKey`, `TestPushRefuses` |
 | 11.1 | SHOULD | [x] | Each `jti` works once | `TestProofsAreChecked`, `TestUsedProofsOutliveTheProcess` |
-| 11.1 | should | [x] | Store only its hash | `internal/store/proofs.go` |
-| 11.2 | SHOULD | [x] | Without nonces, keep access tokens short | `internal/provider/client.go` |
+| 11.1 | should | [x] | Store only its hash | `TestProofsAreForgotten` |
+| 11.2 | SHOULD | [x] | Without nonces, keep access tokens short | `TestWhatTokensSay` |
 
 ## RFC 9700: Security best practice
 
@@ -406,13 +407,13 @@ allows.
 | 2.5 | RECOMMENDED | [x] | Apps authenticate with asymmetric keys | `TestAssertionsAreChecked` |
 | 2.6 | RECOMMENDED | [x] | Publish metadata | `TestOnlyWhatIsNeededIsServed` |
 | 2.6 | MUST | [x] | No CORS at the authorization endpoint | `TestAnswersSayHow` |
-| 4.2.4 | SHOULD | [x] | No third-party resources on the sign-in page | `internal/web/web.go` |
-| 4.2.4 | SHOULD | [x] | Send no `Referer` | `internal/web/web.go` |
-| 4.12 | MUST | [x] | Never redirect with 307 | `internal/web/signin.go` |
+| 4.2.4 | SHOULD | [x] | No third-party resources on the sign-in page | `TestPagesKeepToThemselves` |
+| 4.2.4 | SHOULD | [x] | Send no `Referer` | `TestPagesKeepToThemselves` |
+| 4.12 | MUST | [x] | Never redirect with 307 | `TestRedirectsDropWhatWasPosted` |
 | 4.12 | SHOULD | [ ] | Always redirect with 303 | – |
 | 4.13 | MUST | proxy | Clean the headers that the proxy sets | – |
 | 4.14.2 | MUST | [x] | Bind refresh tokens to what the person agreed to | `TestTokenEndpointRefuses` |
 | 4.14.2 | MUST | [x] | Notice a public app's refresh token that's used twice, or bind it | `TestPublicAppIsBoundToItsKey`, `TestRefreshTokenWorksOnce` |
 | 4.14.2 | SHOULD | [ ] | Refresh tokens expire when unused | – |
-| 4.15.1 | SHOULD | [x] | An app can't choose an ID that looks like a person's | `internal/config/config.go` |
-| 4.16 | MUST | [x] | Refuse to be framed, by a content security policy | `internal/web/web.go` |
+| 4.15.1 | SHOULD | [x] | An app can't choose an ID that looks like a person's: it can't choose one at all | `TestOnlyWhatIsNeededIsServed` |
+| 4.16 | MUST | [x] | Refuse to be framed, by a content security policy | `TestPagesKeepToThemselves` |

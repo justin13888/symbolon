@@ -499,6 +499,11 @@ func TestPushedRequestIsAnsweredOnce(t *testing.T) {
 	if next == nil || next.Host != "ledger.example.com" || next.Query().Get("error") != "invalid_request" {
 		t.Errorf("a request that wasn't pushed: %v", next)
 	}
+
+	// A pushed request is checked again when it's opened.
+	waiting := s.push(t, nil)
+	s.config.App("ledger").RedirectURIs = []string{"https://new.example.com/"}
+	refused("to an address that's no longer the app's", waiting)
 }
 
 func TestCodeIsBoundToItsKey(t *testing.T) {

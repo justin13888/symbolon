@@ -623,6 +623,8 @@ func TestFloodIsTurnedAway(t *testing.T) {
 	}
 	_, err := s.CreateRequest(ctx, browser, "data")
 	check(t, err, ErrBusy)
+	_, err = s.Push(ctx, "notes", "data")
+	check(t, err, ErrBusy)
 	_, err = s.CreateCeremony(ctx, browser, Ceremony{})
 	check(t, err, ErrBusy)
 	_, err = s.CreateMachineToken(ctx, "3", "hash", "notes", hour)
@@ -728,4 +730,40 @@ func TestProofsAreForgotten(t *testing.T) {
 	check(t, s.Purge(ctx), nil)
 	check(t, s.UseProof(ctx, "live", time.Now().Add(time.Minute)), ErrUsed)
 	check(t, s.UseProof(ctx, "old", time.Now()), nil)
+	var plain int
+	check(t, s.read.QueryRowContext(ctx, "SELECT count(*) FROM proofs WHERE id IN ('live', 'old')").Scan(&plain), nil)
+	if plain != 0 {
+		t.Error("stored as it is")
+	}
+}
+
+// Codes and access tokens end by themselves, and nobody can guess one.
+func TestTokensExpire(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	_, code := signIn(t, s, "1", "a")
+	var expires int64
+	check(t, s.read.QueryRowContext(ctx, "SELECT code_expires FROM requests").Scan(&expires), nil)
+	if left := time.Until(time.UnixMilli(expires)); left > time.Minute || left < 50*time.Second {
+		t.Errorf("a code lasts %v", left)
+	}
+	_, _, grant, err := s.Redeem(ctx, code)
+	check(t, err, nil)
+	_, err = s.ByToken(ctx, must[string](t)(s.CreateToken(ctx, grant.ID, "", time.Now().Add(-time.Millisecond))))
+	check(t, err, ErrNotFound)
+
+	_, late := signIn(t, s, "1", "a")
+	_, err = s.db.ExecContext(ctx, "UPDATE requests SET code_expires = ?", now()-1)
+	check(t, err, nil)
+	_, _, _, err = s.Redeem(ctx, late)
+	check(t, err, ErrNotFound)
+
+	seen := map[string]bool{}
+	for range 1000 {
+		token := NewToken()
+		if len(token) != 52 || strings.Trim(token, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") != "" || seen[token] { // 5 bits each
+			t.Fatalf("got %q", token)
+		}
+		seen[token] = true
+	}
 }

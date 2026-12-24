@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/ed25519"
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -109,5 +110,39 @@ func TestFloodOfProofsHoldsNobodyUp(t *testing.T) {
 				t.Errorf("served %d and refused %d", served.Load(), refused.Load())
 			}
 		})
+	}
+}
+
+// While the disk is slow, only a few apps wait, and the rest are asked to come back.
+func TestPushIsTurnedAway(t *testing.T) {
+	s := start(t)
+	db, err := sql.Open("sqlite", s.config.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close() //nolint:errcheck // a test
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	statuses := make(chan int)
+	for range 20 {
+		go func() {
+			status, _ := s.call(t, "/oauth/par", nil, request("client_id", "notes", "client_secret", testkit.Secret, "redirect_uri", callback)...)
+			statuses <- status
+		}()
+	}
+	got := map[int]int{}
+	for range 12 { // 8 may wait
+		got[<-statuses]++
+	}
+	if _, err := db.ExecContext(t.Context(), "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	for range 8 {
+		got[<-statuses]++
+	}
+	if got[http.StatusTooManyRequests] != 12 || got[http.StatusCreated] != 8 {
+		t.Errorf("got %v", got)
 	}
 }

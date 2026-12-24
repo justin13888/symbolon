@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -78,6 +79,7 @@ func TestTokenEndpointRefuses(t *testing.T) {
 		"wrong redirect URI":     {testkit.Secret, []string{"code", code(), "redirect_uri", "https://notes.example.com/other"}},
 		"another app's code":     {testkit.Secret, []string{"code", code(), "client", "short"}},
 		"verifier, no challenge": {testkit.Secret, []string{"code", b.open(b.begin("code_challenge", "", "code_challenge_method", ""), session)}},
+		"a secret in two places": {testkit.Secret, []string{"code", code(), "client_secret", testkit.Secret}},
 		"made-up code":           {testkit.Secret, []string{"code", "x"}},
 		"refresh, wrong secret":  {"wrong", []string{"grant_type", "refresh_token", "refresh_token", good.Refresh}},
 		"refresh, another app":   {testkit.Secret, []string{"grant_type", "refresh_token", "refresh_token", good.Refresh, "client", "short"}},
@@ -174,6 +176,9 @@ func TestAuthorizeRefuses(t *testing.T) {
 		"plain PKCE where none is asked": {[]string{"code_challenge_method", "plain", "client_id", "short", "redirect_uri", "https://short.example.com/callback"}, "invalid_request"},
 		"implicit flow":                  {[]string{"response_type", "id_token"}, "unauthorized_client"},
 		"hybrid flow":                    {[]string{"response_type", "code id_token"}, "unauthorized_client"},
+		"no response type":               {[]string{"response_type", ""}, "invalid_request"},
+		"an unknown response type":       {[]string{"response_type", "x"}, "unauthorized_client"},
+		"no scope":                       {[]string{"scope", ""}, "invalid_request"},
 		"no openid scope":                {[]string{"scope", "email"}, "invalid_scope"},
 		"form_post":                      {[]string{"response_mode", "form_post"}, "invalid_request"},
 		"request object":                 {[]string{"request", "eyJhbGciOiJub25lIn0.e30."}, "request_not_supported"},
@@ -693,10 +698,16 @@ func TestOnlyWhatIsNeededIsServed(t *testing.T) {
 		"code_challenge_methods_supported": []any{"S256"}, "token_endpoint_auth_methods_supported": []any{"private_key_jwt", "client_secret_basic", "client_secret_post", "none"}, "id_token_signing_alg_values_supported": []any{"EdDSA", "RS256"},
 		"pushed_authorization_request_endpoint": testkit.Issuer + "/oauth/par", "require_pushed_authorization_requests": false, "request_uri_parameter_supported": false,
 		"dpop_signing_alg_values_supported": []any{"EdDSA"}, "token_endpoint_auth_signing_alg_values_supported": []any{"EdDSA"}, "authorization_response_iss_parameter_supported": true,
-		"introspection_endpoint": testkit.Issuer + "/oauth/introspect", "revocation_endpoint": testkit.Issuer + "/oauth/revoke", "device_authorization_endpoint": nil, "registration_endpoint": nil,
+		"authorization_endpoint": testkit.Issuer + "/authorize", "token_endpoint": testkit.Issuer + "/oauth/token", "jwks_uri": testkit.Issuer + "/keys", "userinfo_endpoint": testkit.Issuer + "/userinfo",
+		"subject_types_supported": []any{"public"}, "introspection_endpoint": testkit.Issuer + "/oauth/introspect", "revocation_endpoint": testkit.Issuer + "/oauth/revoke", "device_authorization_endpoint": nil, "registration_endpoint": nil,
 	}) {
 		if !reflect.DeepEqual(discovery[name], want) {
 			t.Errorf("%s: got %v, want %v", name, discovery[name], want)
+		}
+	}
+	for _, name := range []string{"scopes_supported", "claims_supported"} {
+		if list, _ := discovery[name].([]any); !slices.Contains(list, any(map[string]string{"scopes_supported": "openid", "claims_supported": "sub"}[name])) {
+			t.Errorf("%s: %v", name, list)
 		}
 	}
 	for name, value := range discovery {
