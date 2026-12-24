@@ -185,7 +185,10 @@ try {
   await page.click("dialog button.primary");
   await page.waitForSelector("li:has-text('Grace') >> text=Blocked");
 
-  // An app: with a passkey, then with the account it left signed in.
+  // An app: not after all, then with a passkey, then with the account it left signed in.
+  await page.goto(request);
+  await page.click("text=Cancel");
+  await page.waitForURL((url) => url.href.startsWith(app) && url.searchParams.get("error") === "access_denied" && url.searchParams.get("state") === "s");
   await page.goto(request);
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Continue as Ada Lovelace");

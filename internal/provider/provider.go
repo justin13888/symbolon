@@ -240,6 +240,21 @@ func (p *Provider) Continue(ctx context.Context, r *Request, app *config.App, s 
 	return "/authorize/callback?id=" + r.ID, nil
 }
 
+// Cancel ends a request that nobody has answered, and returns the app's own address, with access_denied. The address was checked
+// when the request came, and is again, in case the configuration has changed.
+func (p *Provider) Cancel(ctx context.Context, r *Request, app *config.App) (string, error) {
+	ctx = op.ContextWithIssuer(ctx, p.storage.config.Issuer)
+	if err := op.ValidateAuthReqRedirectURI(client{app}, r.RedirectURI, r.GetResponseType()); err != nil {
+		return "", store.ErrNotFound
+	}
+	if err := p.storage.store.Cancel(ctx, Browser(ctx), r.ID, r.Pushed); err != nil {
+		return "", err
+	}
+	denied := oidc.ErrAccessDenied()
+	denied.State = r.State
+	return op.AuthResponseURLWithIssuer(r.RedirectURI, r.GetResponseType(), r.GetResponseMode(), denied, p.op.Encoder(), p.storage.config.Issuer)
+}
+
 // Silent answers a request that allows no page. Only a session that already opened the app will do, and never for a public
 // app: another program could be asking in its name, so a person must see it (RFC 8252 section 8.6).
 func (p *Provider) Silent(w http.ResponseWriter, req *http.Request, r *Request, app *config.App, sessions []store.Session) {

@@ -206,6 +206,48 @@ func TestAuthorizeRefuses(t *testing.T) {
 	}
 }
 
+func TestCancel(t *testing.T) {
+	s, b, session := signedIn(t)
+	cancel := func(b *browser, request string) (int, *url.URL) {
+		var out struct{ Next string }
+		status := b.post(testkit.Issuer+"/api/requests/"+request+"/cancel", nil, &out)
+		next, _ := url.Parse(out.Next)
+		return status, next
+	}
+	for app, address := range map[string]string{"notes": authorize(), "ledger": s.push(t, nil)} {
+		request := b.enter(address)
+		if status, next := cancel(newBrowser(t, s.Server), request); status == http.StatusOK || next.Host != "" {
+			t.Errorf("%s: another browser: %d to %v", app, status, next)
+		}
+		status, next := cancel(b, request)
+		if q := next.Query(); status != http.StatusOK || next.Host != app+".example.com" || q.Get("error") != "access_denied" ||
+			q.Get("state") != "state" || q.Get("iss") != testkit.Issuer || q.Has("code") {
+			t.Errorf("%s: %d to %v", app, status, next)
+		}
+		if status, _ := cancel(b, request); status == http.StatusOK {
+			t.Errorf("%s: cancelled twice", app)
+		}
+		if status := b.post(testkit.Issuer+"/api/requests/"+request+"/continue", fields{"session": session}, nil); status == http.StatusOK {
+			t.Errorf("%s: continued after all", app)
+		}
+		if app == "ledger" {
+			if status, next, _ := b.get(address); status != http.StatusBadRequest {
+				t.Errorf("the pushed request opens again: %d to %v", status, next)
+			}
+		}
+	}
+	request := b.begin()
+	b.open(request, session)
+	if status, _ := cancel(b, request); status == http.StatusOK {
+		t.Error("cancelled after signing in")
+	}
+	request = b.begin()
+	s.config.App("notes").RedirectURIs = []string{"https://new.example.com/"}
+	if status, next := cancel(b, request); status == http.StatusOK || next.Host != "" {
+		t.Errorf("an address that's no longer the app's: %d to %v", status, next)
+	}
+}
+
 func TestRequestStaysInItsBrowser(t *testing.T) {
 	s := start(t)
 	victim, key := s.member(t, "ada@example.com")

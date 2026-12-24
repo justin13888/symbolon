@@ -85,6 +85,17 @@ func (s *Store) Continue(ctx context.Context, browser, request, pushed string, s
 	})
 }
 
+// Cancel deletes a request that nobody has answered, and the pushed one it came from, if any.
+func (s *Store) Cancel(ctx context.Context, browser, request, pushed string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if err := one(tx.ExecContext(ctx, `DELETE FROM requests WHERE id = ? AND browser = ? AND "grant" IS NULL AND expires > ?`,
+			request, hash(browser), now())); err != nil || pushed == "" {
+			return err
+		}
+		return one(tx.ExecContext(ctx, "DELETE FROM pushed WHERE id = ? AND expires > ?", pushed, now()))
+	})
+}
+
 // SaveCode sets the request's code, once.
 func (s *Store) SaveCode(ctx context.Context, request, code string) error {
 	return one(s.db.ExecContext(ctx, `UPDATE requests SET code = ?, code_expires = ? WHERE id = ? AND "grant" IS NOT NULL AND code IS NULL`,

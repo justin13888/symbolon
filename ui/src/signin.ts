@@ -34,6 +34,11 @@ export async function loginPage() {
     await join();
     await leave(next);
   };
+  /** Goes back to the app without signing in. */
+  const cancel = button("Cancel", "quiet", async () => {
+    const { next } = await ok(api.POST("/api/requests/{id}/cancel", path));
+    await leave(next);
+  });
   /** Uses a passkey, then asks to go on as its owner. */
   const prompt = ahead(() => ok(api.POST("/api/requests/{id}/ask", path)));
   const usePasskeyThenShow = async () => show(await signIn(prompt(), id));
@@ -48,15 +53,15 @@ export async function loginPage() {
     if (chosen) {
       const go = button(`Continue to ${app}`, "primary", () => proceed(chosen));
       go.autofocus = true;
-      await showCard(`Continue as ${chosen.name}`, "joined", to, h("p", { className: "chosen" }, avatar(chosen.name), who(chosen)), go, another);
+      await showCard(`Continue as ${chosen.name}`, "joined", to, h("p", { className: "chosen" }, avatar(chosen.name), who(chosen)), go, another, cancel);
     } else if (accounts.length) {
       const list = accounts.map((account) => h("li", {}, button("", "", () => proceed(account),
         avatar(account.name), who(account), h("span", { className: "arrow", ariaHidden: "true" }, "→"))));
-      await showCard("Choose an account", "", to, h("ul", { className: "accounts" }, ...list), another);
+      await showCard("Choose an account", "", to, h("ul", { className: "accounts" }, ...list), another, cancel);
     } else {
       const use = button("Use your passkey", "primary", usePasskeyThenShow);
       use.autofocus = true;
-      await showCard("Sign in", "", to, use);
+      await showCard("Sign in", "", to, use, cancel);
     }
   }
   await show();

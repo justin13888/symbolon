@@ -121,7 +121,7 @@ allows.
 | 3.1.2.3 | MUST | [x] | Sign the person in before answering | `TestAuthorizeRefuses` |
 | 3.1.2.3 | MUST | [x] | Protect the sign-in from CSRF and clickjacking | `TestOtherSitesCantPost`, `internal/web/web.go` |
 | 3.1.2.4 | MUST | [x] | Get the person's decision before telling the app anything | `TestSignInToAnApp` |
-| 3.1.2.6 | – | [ ] | A person can refuse, and the app is told `access_denied` | – |
+| 3.1.2.6 | – | [x] | A person can refuse, and the app is told `access_denied` | `TestCancel` |
 | 3.1.2.6 | MUST | [x] | No redirect to a wrong `redirect_uri` | `TestAuthorizeRefuses` |
 | 3.1.3.2 | MUST | [x] | Redeem a code only for its app, with its `redirect_uri`, once | `TestTokenEndpointRefuses`, `TestReplayedCodeEndsItsTokens` |
 | 3.1.3.3 | MUST | [x] | An ID token beside the access token | `TestStrictApp` |
@@ -182,6 +182,14 @@ allows.
 | 4 | MUST | [x] | The document is at `/.well-known/openid-configuration` | `TestOnlyWhatIsNeededIsServed` |
 | 4.2 | MUST | [x] | It's JSON, without empty lists | `TestOnlyWhatIsNeededIsServed` |
 | 4.3 | MUST | [x] | `issuer` is the URL it was found under, and `iss` in ID tokens | `TestSignInToAnApp`, `TestOnlyWhatIsNeededIsServed` |
+
+## OpenID Connect RP-Initiated Logout 1.0
+
+[Text](https://openid.net/specs/openid-connect-rpinitiated-1_0.html). Apps can use `/end_session`, but not all of the standard is there.
+
+| Section | Level | | Requirement | Shown by |
+| --- | --- | --- | --- | --- |
+| 2, 3 | MUST, SHOULD | [ ] | All of it | – |
 
 ## RFC 6749: OAuth 2.0
 

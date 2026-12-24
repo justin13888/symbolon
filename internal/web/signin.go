@@ -51,6 +51,7 @@ func (s *Server) signInAPI(api huma.API) {
 	handle(s, api, http.MethodGet, "/api/requests/{id}", "request", s.describeRequest)
 	handle(s, api, http.MethodPost, "/api/requests/{id}/ask", "askRequest", s.askFor)
 	handle(s, api, http.MethodPost, "/api/requests/{id}/continue", "continue", s.continueTo)
+	handle(s, api, http.MethodPost, "/api/requests/{id}/cancel", "cancel", s.cancel)
 }
 
 // accounts lists each signed-in person once, by their newest session.
@@ -190,6 +191,19 @@ func (s *Server) continueTo(ctx context.Context, in *struct {
 		return nil, err
 	}
 	next, err := s.Provider.Continue(ctx, request, app, *session)
+	return &Next{next}, err
+}
+
+// cancel sends the browser back to the app that waits, without signing anyone in.
+func (s *Server) cancel(ctx context.Context, in *struct {
+	ID string `path:"id"`
+},
+) (*Next, error) {
+	request, app, err := s.request(ctx, in.ID)
+	if err != nil {
+		return nil, err
+	}
+	next, err := s.Provider.Cancel(ctx, request, app)
 	return &Next{next}, err
 }
 
