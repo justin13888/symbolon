@@ -106,16 +106,25 @@ func (p *Provider) renew(r *http.Request, app *config.App, sent *proof) (*oidc.A
 	if err := op.ValidateRefreshTokenScopes(strings.Fields(r.PostFormValue("scope")), request); err != nil {
 		return nil, err
 	}
-	if err := p.use(ctx, app, sent); err != nil {
-		return nil, err
-	}
 	expires := expiry(request.Grant)
-	access, next, err := p.storage.store.Renew(ctx, token, sent.thumbprint(), expires, !app.MustProve())
-	if errors.Is(err, store.ErrNotFound) { // used by another request since this one began
-		return nil, p.storage.reused(ctx, token, app)
+	var access, next string
+	renew := func() (err error) {
+		if err := p.use(ctx, app, sent); err != nil {
+			return err
+		}
+		access, next, err = p.storage.store.Renew(ctx, token, sent.thumbprint(), expires, !app.MustProve())
+		if errors.Is(err, store.ErrNotFound) { // used by another request since this one began
+			return p.storage.reused(ctx, token, app)
+		}
+		return p.storage.fault(ctx, err)
+	}
+	if sent != nil {
+		err = p.proving.take(request.Person, renew)
+	} else {
+		err = renew() // its token works once, so nobody can repeat this
 	}
 	if err != nil {
-		return nil, p.storage.fault(ctx, err)
+		return nil, err
 	}
 	return p.respond(ctx, app, request, sent, "", access, next, expires)
 }

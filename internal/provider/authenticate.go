@@ -39,7 +39,7 @@ func (p *Provider) refuse(w http.ResponseWriter, r *http.Request, err error) {
 	p.count(id, err)
 	var known *oidc.Error
 	if errors.Is(err, store.ErrBusy) {
-		http.Error(w, err.Error(), http.StatusTooManyRequests)
+		tooMany(w)
 		return
 	}
 	if errors.As(err, &known) && known.ErrorType == oidc.InvalidClient && r.Header.Get("Authorization") != "" {
@@ -49,6 +49,12 @@ func (p *Provider) refuse(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // readForm parses a form that an app posted. A parameter that's there twice could mean one thing here and another elsewhere,
+// tooMany asks an app to try again, with the same proof if it likes.
+func tooMany(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "1")
+	http.Error(w, store.ErrBusy.Error(), http.StatusTooManyRequests)
+}
+
 // and one in the address ends up in logs.
 func readForm(r *http.Request) error {
 	if err := r.ParseForm(); err != nil {

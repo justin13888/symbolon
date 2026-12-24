@@ -22,6 +22,7 @@ import (
 type Provider struct {
 	op      *op.Provider
 	storage *storage
+	proving queue
 }
 
 // browserKey is where a context keeps the browser's ID.
@@ -53,7 +54,7 @@ func New(c *config.Config, s *store.Store, events *telemetry.Recorder) (*Provide
 
 		AuthorizationResponseIssParameterSupported: true,
 	}, storage, op.StaticIssuer(c.Issuer), options...)
-	p := &Provider{provider, storage}
+	p := &Provider{op: provider, storage: storage}
 	p.declare()
 	return p, err
 }

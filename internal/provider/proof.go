@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
@@ -15,6 +16,7 @@ import (
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 
 	"github.com/justin13888/symbolon/internal/config"
+	"github.com/justin13888/symbolon/internal/store"
 )
 
 // proofAge is how old a proof may be. Someone who takes one before it gets here can use it for that long, and ahead on top if
@@ -99,6 +101,44 @@ func (p *Provider) use(ctx context.Context, app *config.App, sent *proof) error 
 	}
 	p.storage.events.Use(proofs(app, sent.algorithm))
 	return nil
+}
+
+// Of the requests that someone can repeat for as long as they hold a token, so many may wait to write at once, and so many of
+// one person's. They share the writer with sign-ins and with blocking someone.
+const (
+	mostProving = 8
+	eachProving = 2
+)
+
+// queue lets a few requests wait, and turns the rest away.
+type queue struct {
+	mu      sync.Mutex
+	waiting map[string]int
+	all     int
+}
+
+// take does the work for who, or returns ErrBusy at once.
+func (q *queue) take(who string, do func() error) error {
+	q.mu.Lock()
+	if q.all >= mostProving || q.waiting[who] >= eachProving {
+		q.mu.Unlock()
+		return store.ErrBusy
+	}
+	if q.waiting == nil {
+		q.waiting = map[string]int{}
+	}
+	q.waiting[who]++
+	q.all++
+	q.mu.Unlock()
+	defer func() {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		q.all--
+		if q.waiting[who]--; q.waiting[who] == 0 {
+			delete(q.waiting, who)
+		}
+	}()
+	return do()
 }
 
 // thumbprint returns the key that a proof binds a token to, or nothing.

@@ -59,7 +59,12 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err == nil {
-			err = p.use(ctx, app, sent)
+			err = p.proving.take(access.Person, func() error { return p.use(ctx, app, sent) })
+		}
+		if errors.Is(err, store.ErrBusy) {
+			p.count(access.App, err)
+			tooMany(w)
+			return
 		}
 		if err != nil {
 			var known *oidc.Error

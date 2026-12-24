@@ -6,6 +6,7 @@ import (
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 
 	"github.com/justin13888/symbolon/internal/config"
+	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
 )
 
@@ -130,6 +131,7 @@ const (
 	badRequest         reason = "invalid_request"
 	badGrant           reason = "invalid_grant"
 	badScope           reason = "invalid_scope"
+	busy               reason = "too_many_at_once"
 	other              reason = "other"
 )
 
@@ -137,7 +139,7 @@ const (
 var reasons = []reason{
 	wrongCredentials, twoMethods, assertionMalformed, assertionWrongKey, assertionClaims, assertionTime, assertionReplayed,
 	proofMissing, proofMalformed, proofElsewhere, proofTime, proofReplayed, proofWrongKey, notPushed, pushedEnded, noPKCE, repeated,
-	tokenEnded, tokenType, badRequest, badGrant, badScope, other,
+	tokenEnded, tokenType, badRequest, badGrant, badScope, busy, other,
 }
 
 // because gives an error its reason. Without an error, it's only to be counted.
@@ -162,6 +164,8 @@ func (p *Provider) count(id string, err error) {
 	why := other
 	switch {
 	case errors.As(err, &why):
+	case errors.Is(err, store.ErrBusy):
+		why = busy
 	case errors.As(err, &known):
 		switch known.ErrorType {
 		case oidc.InvalidRequest:
