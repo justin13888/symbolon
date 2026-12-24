@@ -1,0 +1,3 @@
+# Published standards, kept byte for byte.
+docs/standards/*.txt -text linguist-vendored
+docs/standards/*.html -text linguist-vendored

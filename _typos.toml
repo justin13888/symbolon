@@ -1,0 +1,6 @@
+[files]
+# Published standards, kept byte for byte.
+extend-exclude = ["docs/standards/*.txt", "docs/standards/*.html"]
+
+[default.extend-identifiers]
+COSEAlgorithmIdentifier = "COSEAlgorithmIdentifier"
