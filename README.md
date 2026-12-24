@@ -122,6 +122,7 @@ symbolon public --key own.key      # goes in the other server's configuration
 | `web` | The pages' API, on `huma` |
 
 `docs/standards` holds the standards as published. A test fails if one changes, or if `docs/standards.md` names a test that isn't there.
+[`docs/conformance.md`](docs/conformance.md) has the results of the OpenID Foundation's test suite, and how to run it.
 
 `ui` holds the pages: plain TypeScript, with types generated from the API's description.
 

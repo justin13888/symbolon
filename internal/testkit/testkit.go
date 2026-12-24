@@ -3,6 +3,7 @@ package testkit
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
@@ -29,11 +30,13 @@ import (
 
 // The servers, app and people in the configuration.
 const (
-	Issuer  = "https://auth.example.com"
 	Portal  = "https://account.example.com"
 	Replica = "https://auth2.example.com"
 	Secret  = "0123456789abcdef0123456789abcdef"
 )
+
+// Issuer is the sign-in server's address. The OpenID Foundation's suite needs one with a port.
+var Issuer = cmp.Or(os.Getenv("TEST_ISSUER"), "https://auth.example.com")
 
 // Accounts returns an admin who may use every app, a person with no app, and a machine whose secret is Secret.
 func Accounts() []accounts.Account {
