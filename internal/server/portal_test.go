@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -731,5 +732,93 @@ func TestMetrics(t *testing.T) {
 	// A whole word: a hash may hold the letters.
 	if name := regexp.MustCompile(`(?i)\bada\b`).FindString(w.Body.String()); name != "" {
 		t.Error("the metrics name a person")
+	}
+}
+
+// Moving the portal to another name under the RP ID changes nothing but where it answers.
+func TestPortalMoves(t *testing.T) {
+	const moved = "https://people.example.com"
+	c, replica, keys := testkit.Configs(t)
+	away := run(t, replica)
+	link := httptest.NewUnstartedServer(away.Sync.Handler)
+	link.TLS = away.Sync.TLSConfig
+	link.StartTLS()
+	defer link.Close()
+	c.Portal.Target.Address = link.Listener.Addr().String()
+	s := &site{run(t, c), c, keys}
+	s.seed(t)
+
+	b, passkey := s.member(t, "ada@example.com")
+	b.signIn(testkit.Portal, passkey)
+	_, session := b.signIn(testkit.Issuer, passkey)
+	notes := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+	mine := key()
+	_, strict := s.redeem(t, []string{prove(t, mine, "POST", "/oauth/token")}, s.ledger(t, b, session))
+	access, refresh := strict["access_token"].(string), strict["refresh_token"].(string)
+	had := b.keysOn()
+	old := s.line(t, line.AddPasskey, "ada@example.com")
+	before, err := s.store.State(t.Context())
+	if err != nil || len(had) != 1 {
+		t.Fatal(had, err)
+	}
+
+	config, portal := *c, *c.Portal
+	portal.URL, config.Portal = moved, &portal
+	after := run(t, &config)
+	b.client.Transport = after
+	if now, err := after.store.State(t.Context()); err != nil || !reflect.DeepEqual(now, before) {
+		t.Errorf("accounts, passkeys or blocks changed: %+v, %v", now, err)
+	}
+
+	// Apps notice nothing, and the browser is still signed in for them.
+	if status, _ := after.userinfo(t, notes.Access); status != http.StatusOK {
+		t.Errorf("an app's access token: %d", status)
+	}
+	if again := after.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", notes.Refresh); again.Access == "" {
+		t.Errorf("an app's refresh token: %+v", again)
+	}
+	if status, _, _ := after.person(t, "DPoP", access, prove(t, mine, "GET", "/userinfo", "ath", ath(access))); status != http.StatusOK {
+		t.Errorf("a strict app's access token: %d", status)
+	}
+	if _, got := after.call(t, "/oauth/token", []string{prove(t, mine, "POST", "/oauth/token")}, append(asLedger(t), "grant_type", "refresh_token", "refresh_token", refresh)...); got["access_token"] == nil {
+		t.Errorf("a strict app's refresh token: %v", got)
+	}
+	b.open(b.begin(), session)
+	time.Sleep(2 * time.Millisecond) // a later snapshot needs a later millisecond
+	if err := after.sender.Send(t.Context()); err != nil {
+		t.Errorf("the replica, whose configuration is as it was: %v", err)
+	}
+
+	// The old name is gone, with whatever was signed in or signed for there.
+	if status, _, _ := b.get(testkit.Portal + "/"); status != http.StatusMisdirectedRequest {
+		t.Errorf("the old address: %d", status)
+	}
+	b.visit(moved + "/")
+	if _, _, body := b.get(moved + "/api/portal"); strings.Contains(body, "ada@example.com") {
+		t.Errorf("still signed in to the portal: %s", body)
+	}
+	use := func(text string) int { return b.post(moved+"/api/lines/use", fields{"line": text}, nil) }
+	if status := use(old); status == http.StatusOK {
+		t.Error("a line for the old address works")
+	}
+	fresh, err := line.Sign(keys.Line, line.Line{Audience: moved, Purpose: line.AddPasskey, Who: "ada@example.com"}, time.Now(), 5*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := use(fresh); status != http.StatusOK {
+		t.Errorf("a line for the new address: %d", status)
+	}
+
+	// The passkey is the RP ID's, so it works there, but no longer from a page at the old name.
+	var p prompt
+	b.post(moved+"/api/sign-in/ask", nil, &p)
+	if status := b.post(moved+"/api/sign-in", fields{"id": p.ID, "answer": json.RawMessage(passkey.Answer(t, testkit.Portal, p.Options))}, nil); status != http.StatusForbidden {
+		t.Errorf("an answer from the old address: %d", status)
+	}
+	if status, _ := b.signIn(moved, passkey); status != http.StatusOK {
+		t.Errorf("the passkey at the new address: %d", status)
+	}
+	if _, _, body := b.get(moved + "/api/portal"); !strings.Contains(body, had[0]) {
+		t.Errorf("the portal lost the passkey: %s", body)
 	}
 }

@@ -135,6 +135,18 @@ symbolon check --without-keys --config FILE
 
 Upgrading from 0.4.0-rc.5 or before signs people out of the portal if they signed in there over 15 minutes ago.
 
+### Moving the portal to another name
+
+Change `portal.url` to any other name under `rp_id`. Point DNS and the proxy at the new one first.
+
+| Stays | Ends |
+| --- | --- |
+| Accounts, passkeys and blocks | Sign-ins to the portal. People sign in there again, with the same passkey |
+| Sign-ins and tokens of every app | Lines signed for the old name. Sign with `--portal` and the new one |
+| The replica's configuration, which doesn't name the portal | The old address: symbolon answers 421 there. The proxy can redirect it |
+
+Apps' `redirect_uris` don't change either: those are the apps' own, and the issuer keeps its name.
+
 ### From 0.4 to 0.5
 
 **Every app needs a decision,** or the server refuses to start and names the lines to add. To keep an app as it was:
