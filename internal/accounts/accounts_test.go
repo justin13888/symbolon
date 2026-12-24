@@ -9,7 +9,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-func TestCheck(t *testing.T) {
+func TestCheckAccount(t *testing.T) {
 	_, kept := NewSecret(time.Now().Add(time.Hour))
 	person := Account{ID: "1", Username: "ada", Name: "Ada", Email: "ada@example.com"}
 	machine := Account{ID: "2", Username: "backup", Name: "Backup", Machine: true, Secrets: []Secret{kept}}

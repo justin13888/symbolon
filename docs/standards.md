@@ -99,7 +99,7 @@ allows.
 | Section | Level | | Requirement | Shown by |
 | --- | --- | --- | --- | --- |
 | 2 | MUST | [x] | ID tokens hold `iss`, `sub`, `aud`, `exp` and `iat` | `TestSignInToAnApp`, `TestWhatTokensSay` |
-| 2 | MUST | [x] | `sub` is at most 255 ASCII characters | `TestCheck` |
+| 2 | MUST | [x] | `sub` is at most 255 ASCII characters | `TestCheckAccount` |
 | 2 | MUST | [x] | `auth_time` when `max_age` is asked for | `TestWhatTokensSay` |
 | 2 | MUST | [x] | `nonce` unchanged from the request | `TestSignInToAnApp` |
 | 2 | MUST | [x] | ID tokens are signed | `TestStrictApp` |
@@ -303,7 +303,7 @@ allows.
 
 | Section | Level | | Requirement | Shown by |
 | --- | --- | --- | --- | --- |
-| 2.1 | MUST | [x] | Ask the caller to authenticate | `TestAudience`, `TestAssertionsAreChecked` |
+| 2.1 | MUST | [x] | Ask the caller to authenticate | `TestAnswersSayHow`, `TestAppWithoutASecret` |
 | 2.2 | MUST | [x] | Only `"active": false` for a token that ended, or isn't the caller's to ask about | `TestAudience`, `TestWhatEndsAMachinesToken` |
 | 2.2 | OPTIONAL | [x] | `scope`, `client_id`, `username`, `exp`, `sub`, `aud` and `iss` | `TestAudience` |
 | 2.2 | OPTIONAL | [ ] | `iat`, `nbf` and `jti` | – |

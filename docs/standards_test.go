@@ -56,14 +56,14 @@ func TestStandardsAreUnchanged(t *testing.T) {
 
 // Every row that's checked names tests that exist. Every other row names nothing.
 func TestCheckedRowsAreShown(t *testing.T) {
-	tests := map[string]bool{}
+	tests := map[string]int{}
 	function := regexp.MustCompile(`(?m)^func (Test\w+)\(`)
 	err := filepath.WalkDir("..", func(path string, _ fs.DirEntry, err error) error {
 		if err == nil && strings.HasSuffix(path, "_test.go") {
 			var text []byte
 			text, err = os.ReadFile(path)
 			for _, match := range function.FindAllStringSubmatch(string(text), -1) {
-				tests[match[1]] = true
+				tests[match[1]]++
 			}
 		}
 		return err
@@ -91,8 +91,8 @@ func TestCheckedRowsAreShown(t *testing.T) {
 				t.Errorf("%q names no test: %q", requirement, item)
 				continue
 			}
-			if !tests[match[1]] {
-				t.Errorf("%q: there's no %s", requirement, match[1])
+			if tests[match[1]] != 1 {
+				t.Errorf("%q: there are %d tests called %s", requirement, tests[match[1]], match[1])
 			}
 		}
 	}

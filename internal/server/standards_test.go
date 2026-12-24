@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justin13888/symbolon/internal/line"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
@@ -225,6 +226,18 @@ func TestWhatTokensSay(t *testing.T) {
 			t.Errorf("for profile: %v", claims)
 		}
 	}
+	ada := testkit.Accounts()[0]
+	ada.Apps["notes"], ada.Attributes = nil, nil
+	s.use(t, line.Line{Purpose: line.SetAccount, Account: &ada})
+	answer, _, id = s.tell(t, b.open(b.begin("scope", "openid profile"), session))
+	_, info = s.userinfo(t, answer["access_token"].(string))
+	for _, claims := range []fields{id, info} {
+		for _, name := range []string{"groups", "attributes"} {
+			if value, there := claims[name]; there || claims["name"] != "Ada" {
+				t.Errorf("without any, %s is %v: %v", name, value, claims)
+			}
+		}
+	}
 }
 
 // Someone who is signed in still decides about each app, whatever it asks for.
@@ -238,6 +251,9 @@ func TestNothingWithoutADecision(t *testing.T) {
 		}
 		if _, _, body := b.get(testkit.Issuer + "/api/requests/" + request); !strings.Contains(body, "ada@example.com") {
 			t.Errorf("prompt=%s: no choice of account: %s", prompt, body)
+		}
+		if status, next, _ := b.get(testkit.Issuer + "/login?request=" + request); status != http.StatusOK || next != nil {
+			t.Errorf("prompt=%s: the page answers by itself: %d %v", prompt, status, next)
 		}
 		// Nor can another site's page decide.
 		r, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, testkit.Issuer+"/api/requests/"+request+"/continue", strings.NewReader(`{"session":"`+session+`"}`))

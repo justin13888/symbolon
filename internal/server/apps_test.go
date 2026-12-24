@@ -673,7 +673,14 @@ func TestNonsenseIsNotAFault(t *testing.T) {
 	code := b.open(b.begin(), session)
 	form := url.Values{"grant_type": {"authorization_code"}, "redirect_uri": {callback}, "code_verifier": {verifier}, "code": {code}, "client_id": {"notes"}, "client_secret": {testkit.Secret}}
 	if status := b.post(testkit.Issuer+"/oauth/token?"+form.Encode(), nil, nil); status != http.StatusBadRequest {
-		t.Errorf("a secret in the address: %d", status)
+		t.Errorf("everything in the address: %d", status)
+	}
+	secret := form.Get("client_secret")
+	form.Del("client_secret")
+	r, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, testkit.Issuer+"/oauth/token?client_secret="+secret, strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if response, _ := s.RoundTrip(r); response.StatusCode != http.StatusBadRequest {
+		t.Errorf("a secret in the address: %d", response.StatusCode)
 	}
 	got := s.token(t, testkit.Secret, "code", code)
 	if status, _, _ := b.get(testkit.Issuer + "/userinfo?access_token=" + got.Access); status != http.StatusBadRequest {

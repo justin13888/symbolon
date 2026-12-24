@@ -151,9 +151,9 @@ func (b *browser) enter(address string) string {
 }
 
 // ledger signs in to ledger with a pushed request, and returns the code.
-func (s *Server) ledger(t *testing.T, b *browser, session string, pairs ...string) string {
+func (s *Server) ledger(t *testing.T, b *browser, session string) string {
 	t.Helper()
-	return b.open(b.enter(s.push(t, nil, pairs...)), session)
+	return b.open(b.enter(s.push(t, nil)), session)
 }
 
 // redeem trades ledger's code.
@@ -446,6 +446,9 @@ func TestPushRefuses(t *testing.T) {
 		pairs []string
 		error string
 	}{
+		"a wrong secret": {[]string{
+			"client_id", "notes", "redirect_uri", callback, "client_assertion", "", "client_assertion_type", "", "client_secret", "wrong",
+		}, "invalid_client"},
 		"without proof of the app":  {[]string{"client_assertion", "", "client_assertion_type", ""}, "invalid_client"},
 		"another redirect URI":      {[]string{"redirect_uri", "https://evil.example.com/"}, "invalid_request"},
 		"no redirect URI":           {[]string{"redirect_uri", ""}, "invalid_request"},
