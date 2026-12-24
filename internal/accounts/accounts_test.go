@@ -1,9 +1,12 @@
 package accounts
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
 func TestCheck(t *testing.T) {
@@ -33,6 +36,58 @@ func TestCheck(t *testing.T) {
 		tt.change(&tt.account)
 		if err := tt.account.Check(); (err == nil) != tt.ok {
 			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
+
+func TestTOML(t *testing.T) {
+	expires := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	for want, a := range map[string]Account{
+		`id = "1"
+username = "ada"
+name = "Ada \"Countess\" Lovelace"
+email = "ada@example.com"
+admin = true
+
+[apps]
+mail = []
+notes = ["editor", "owner"]
+
+[attributes]
+matrix_id = "@ada:example.com"
+"odd key" = "=[x]"
+`: {
+			ID: "1", Username: "ada", Name: `Ada "Countess" Lovelace`, Email: "ada@example.com", Admin: true,
+			Apps:       map[string][]string{"notes": {"editor", "owner"}, "mail": {}},
+			Attributes: map[string]string{"matrix_id": "@ada:example.com", "odd key": "=[x]"},
+		},
+		`id = "2"
+username = "backup"
+name = "Backup"
+machine = true
+
+[[secrets]]
+hash = "aa"
+expires = 2027-01-01T00:00:00Z
+
+[[secrets]]
+hash = "bb"
+expires = 2027-01-01T00:00:00Z
+
+[apps]
+notes = ["reader"]
+`: {
+			ID: "2", Username: "backup", Name: "Backup", Machine: true, Secrets: []Secret{{"aa", expires}, {"bb", expires}},
+			Apps: map[string][]string{"notes": {"reader"}},
+		},
+	} {
+		got, err := a.TOML()
+		if err != nil || got != want {
+			t.Errorf("%v, got:\n%s\nwant:\n%s", err, got, want)
+		}
+		var back Account
+		if _, err := toml.Decode(got, &back); err != nil || !reflect.DeepEqual(back, a) {
+			t.Errorf("%v, read back as %+v, want %+v", err, back, a)
 		}
 	}
 }

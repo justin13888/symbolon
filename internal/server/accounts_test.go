@@ -5,16 +5,20 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/line"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
+	"github.com/justin13888/symbolon/internal/web"
 )
 
 // machine asks for a token as the machine account, and returns it with any error.
@@ -353,5 +357,35 @@ func TestOverwritingIsShown(t *testing.T) {
 	newBrowser(t, s.Server).post(testkit.Portal+"/api/lines/use", fields{"line": s.sign(t, line.Line{Purpose: line.SetAccount, Account: &eve}), "name": ""}, &out)
 	if want := "Saved account 2: Eve (eve, an admin). It was Ben (ben)."; out.Done != want {
 		t.Errorf("got %q, want %q", out.Done, want)
+	}
+}
+
+// What the portal copies must be the account it came from, once it's signed and pasted back.
+func TestCopiedAccountIsTheSame(t *testing.T) {
+	s := start(t)
+	ada, key := s.member(t, "ada@example.com")
+	ada.signIn(testkit.Portal, key)
+	before, err := s.store.Accounts(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, body := ada.get(testkit.Portal + "/api/portal")
+	var seen web.SignedIn
+	if err := json.Unmarshal([]byte(body), &seen); err != nil || len(seen.Portal.People) != len(before) {
+		t.Fatalf("%v in %s", err, body)
+	}
+	for i, person := range seen.Portal.People {
+		path := filepath.Join(t.TempDir(), "account.toml")
+		if err := os.WriteFile(path, []byte(person.Record), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var copied accounts.Account
+		if err := config.Decode(path, &copied); err != nil {
+			t.Fatal(err)
+		}
+		s.use(t, line.Line{Purpose: line.SetAccount, Account: &copied})
+		if after, err := s.store.Account(t.Context(), person.ID); err != nil || !reflect.DeepEqual(*after, before[i]) {
+			t.Errorf("%v, got %+v, want %+v", err, after, before[i])
+		}
 	}
 }

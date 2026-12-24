@@ -6,8 +6,6 @@ import (
 	"encoding/base64"
 	"slices"
 
-	"github.com/BurntSushi/toml"
-
 	"github.com/justin13888/symbolon/internal/store"
 )
 
@@ -113,13 +111,13 @@ func (s *Server) portal(ctx context.Context, me *account) (*Portal, error) {
 		if err != nil {
 			return nil, err
 		}
-		record, err := toml.Marshal(person)
+		record, err := person.TOML()
 		if err != nil {
 			return nil, err
 		}
 		row := Person{
 			ID: person.ID, Name: person.Name, Email: cmp.Or(person.Email, person.Username), Passkeys: len(passkeys),
-			Blocked: slices.Contains(blocked, person.ID), Self: person.ID == me.ID, Machine: person.Machine, Record: string(record), Sessions: []Session{},
+			Blocked: slices.Contains(blocked, person.ID), Self: person.ID == me.ID, Machine: person.Machine, Record: record, Sessions: []Session{},
 		}
 		if !row.Self {
 			row.Sessions = orEmpty(sessions[person.ID])
