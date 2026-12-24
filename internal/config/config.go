@@ -246,7 +246,38 @@ func decode(path, text string, into any) error {
 	if unknown := meta.Undecoded(); len(unknown) > 0 {
 		return fmt.Errorf("%s: unknown setting %s", path, unknown[0])
 	}
+	var tables map[string]any
+	if _, err := toml.Decode(text, &tables); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if name := twice(tables); name != "" {
+		return fmt.Errorf("%s: %s is there twice, in different case", path, name)
+	}
 	return nil
+}
+
+// twice returns a name that a table holds in two spellings, or nothing. The decoder ignores case, so one would silently win.
+func twice(value any) string {
+	switch value := value.(type) {
+	case []map[string]any:
+		for _, table := range value {
+			if name := twice(table); name != "" {
+				return name
+			}
+		}
+	case map[string]any:
+		seen := map[string]bool{}
+		for name, inside := range value {
+			if seen[strings.ToLower(name)] {
+				return strings.ToLower(name)
+			}
+			seen[strings.ToLower(name)] = true
+			if name := twice(inside); name != "" {
+				return name
+			}
+		}
+	}
+	return ""
 }
 
 // accent is how brand.accent must look.
@@ -496,9 +527,11 @@ func (c *Config) checkApps() error {
 		for _, uri := range append(app.RedirectURIs, app.PostLogoutRedirectURIs...) {
 			u, err := url.Parse(uri)
 			switch {
-			case err != nil || u.Fragment != "":
-			case u.Host != "" && (u.Scheme == "https" || isLocalhost(u.Hostname())):
+			case err != nil || strings.Contains(uri, "#"):
+			case u.Host != "" && u.Scheme == "https":
 				continue
+			case u.Scheme == "http" && isLocalhost(u.Hostname()) && (app.Public || c.Insecure()):
+				continue // the person's own device, or a server that only runs on this one
 			case app.Public && (strings.Contains(u.Scheme, ".") || u.Scheme == "http" && isLoopback(u.Hostname())):
 				continue // RFC 8252: a scheme named after a domain, or this device
 			}
