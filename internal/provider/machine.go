@@ -97,6 +97,10 @@ type Bound struct {
 // other token is worth nothing to it.
 func (p *Provider) introspect(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	if err := readForm(r); err != nil {
+		p.refuse(w, r, err)
+		return
+	}
 	asker, err := p.authenticate(r)
 	if err == nil && asker.Public {
 		err = oidc.ErrInvalidClient().WithDescription("a public app can't ask about tokens")

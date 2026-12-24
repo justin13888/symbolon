@@ -153,6 +153,10 @@ Then make apps strict one by one:
 | Changed | From | To |
 | --- | --- | --- |
 | New paths, if the proxy lists them | | `/oauth/par` and `/.well-known/oauth-authorization-server` |
+| `http://localhost` in `redirect_uris` | Any app | Only one with `public = true`, or if the issuer is on localhost too |
+| A setting written twice, in different case | One wins | The server doesn't start |
+| A parameter sent twice to `/oauth/introspect`, `/oauth/revoke`, `/userinfo` or `/end_session` | The first counts | 400 |
+| Many requests at once with one person's DPoP tokens | | 429 for some, with `Retry-After`. The same proof still works then |
 | `/userinfo` with a token that ended | 401 or 403 | 401, with `WWW-Authenticate` |
 | `symbolon keygen signing` | RSA | Ed25519, or RSA with `--algorithm RS256` |
 | Published algorithms | RS256 | Those of the keys in `signing_keys`. Some apps pick from this list, so check one that isn't strict after adding the first Ed25519 key |

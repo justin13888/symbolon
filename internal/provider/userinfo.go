@@ -19,6 +19,11 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "send the token in the header", http.StatusBadRequest) // an address ends up in logs
 		return
 	}
+	if err := r.ParseForm(); err != nil || once(r.PostForm) != nil {
+		p.count("", because(repeated, nil))
+		http.Error(w, "can't read the form, or a parameter is there more than once", http.StatusBadRequest)
+		return
+	}
 	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	if scheme == "" {
 		scheme, token = "Bearer", r.PostFormValue("access_token")

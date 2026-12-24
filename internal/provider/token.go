@@ -50,6 +50,10 @@ func (p *Provider) introspectPerson(ctx context.Context, token, app string) (abo
 // same for a token that's worth nothing. A machine's token only lasts minutes, so it's left to end.
 func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 	ctx, db := r.Context(), p.storage.store
+	if err := readForm(r); err != nil {
+		p.refuse(w, r, err)
+		return
+	}
 	app, err := p.authenticate(r)
 	if err != nil {
 		p.refuse(w, r, err)

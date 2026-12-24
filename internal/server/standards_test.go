@@ -108,3 +108,55 @@ func TestRenewedIDToken(t *testing.T) {
 		t.Errorf("renewed at %v with nonce %v", second["iat"], second["nonce"])
 	}
 }
+
+// A parameter that's there twice could mean one thing here and another to a proxy or the app. An empty one is no parameter.
+func TestParametersCount(t *testing.T) {
+	s, b, session := signedIn(t)
+	got := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+	send := func(method, path, query, form string) int {
+		r := httptest.NewRequestWithContext(t.Context(), method, testkit.Issuer+path+"?"+query, strings.NewReader(form))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response, _ := s.RoundTrip(r)
+		return response.StatusCode
+	}
+	asMail := "client_id=mail&client_secret=" + testkit.Secret
+	for path, good := range map[string]string{
+		"/oauth/token":      asMail + "&grant_type=refresh_token&refresh_token=x",
+		"/oauth/par":        asMail,
+		"/oauth/introspect": asMail + "&token=x",
+		"/oauth/revoke":     asMail + "&token=x",
+		"/userinfo":         "access_token=" + got.Access,
+	} {
+		name, _, _ := strings.Cut(good[strings.LastIndex(good, "&")+1:], "=")
+		for _, again := range []string{name, strings.ToUpper(name)} {
+			if status := send("POST", path, "", good+"&"+again+"=y"); status != http.StatusBadRequest {
+				t.Errorf("%s with %s twice: %d", path, again, status)
+			}
+		}
+	}
+	for _, path := range []string{"/oauth/introspect", "/oauth/revoke"} {
+		if status := send("POST", path, "", asMail+"&token=x"); status != http.StatusOK {
+			t.Errorf("%s: %d", path, status)
+		}
+	}
+	query := strings.TrimPrefix(authorize(), testkit.Issuer+"/authorize?")
+	for _, again := range []string{"&state=again", "&STATE=again"} {
+		if status := send("GET", "/authorize", query+again, ""); status != http.StatusBadRequest {
+			t.Errorf("authorize with %s: %d", again, status)
+		}
+		if status := send("GET", "/end_session", "client_id=notes&state=x"+again, ""); status != http.StatusBadRequest {
+			t.Errorf("end_session with %s: %d", again, status)
+		}
+	}
+	if status := send("GET", "/authorize", query+"&request_uri=&request=", ""); status != http.StatusFound {
+		t.Errorf("an empty request_uri at authorize: %d", status)
+	}
+	pairs := append(append(request(), asLedger(t)...), "x", "y")
+	form := url.Values{"request_uri": {""}, "request": {""}}
+	for i := 0; i < len(pairs); i += 2 {
+		form.Set(pairs[i], pairs[i+1])
+	}
+	if status := send("POST", "/oauth/par", "", form.Encode()); status != http.StatusCreated {
+		t.Errorf("an empty request_uri at par: %d", status)
+	}
+}

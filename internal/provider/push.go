@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -66,7 +65,7 @@ func (p *Provider) pushed(r *http.Request) (string, error) {
 	if app.Public {
 		return "", oidc.ErrInvalidClient().WithDescription("a public app can't push, since nothing proves the request is its own")
 	}
-	if form.Has("request_uri") || form.Has("request") {
+	if form.Get("request_uri") != "" || form.Get("request") != "" {
 		return "", oidc.ErrInvalidRequest().WithDescription("send the parameters themselves")
 	}
 	sent, err := p.readProof(r, "")
@@ -110,16 +109,14 @@ func (p *Provider) pushed(r *http.Request) (string, error) {
 // authorize starts a sign-in. With a request_uri, only what the app pushed counts, and nothing else in the address.
 func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	query, ctx := r.URL.Query(), r.Context()
-	for name, values := range query {
-		if len(values) > 1 {
-			p.count(query.Get("client_id"), because(repeated, nil))
-			http.Error(w, fmt.Sprintf("%.40q is there more than once", name), http.StatusBadRequest) // RFC 6749 section 3.1
-			return
-		}
+	if err := once(query); err != nil {
+		p.count(query.Get("client_id"), err)
+		http.Error(w, "a parameter is there more than once", http.StatusBadRequest)
+		return
 	}
 	app := query.Get("client_id")
 	about := &asked{Key: query.Get("dpop_jkt")}
-	if query.Has("request_uri") {
+	if query.Get("request_uri") != "" {
 		name, ours := strings.CutPrefix(query.Get("request_uri"), requestURI)
 		id, data, err := p.storage.store.Pushed(ctx, name, query.Get("client_id"))
 		if err = p.storage.fault(ctx, err); err != nil || !ours {

@@ -76,7 +76,13 @@ func (p *Provider) Handle(mux *http.ServeMux) {
 			handler(w, r.WithContext(op.ContextWithIssuer(r.Context(), p.storage.config.Issuer)))
 		}))
 	}
-	endSession := func(w http.ResponseWriter, r *http.Request) { op.EndSession(w, r, p.op) }
+	endSession := func(w http.ResponseWriter, r *http.Request) {
+		if err := once(r.URL.Query()); err != nil {
+			p.refuse(w, r, err)
+			return
+		}
+		op.EndSession(w, r, p.op)
+	}
 	handle("GET "+oidc.DiscoveryEndpoint, p.discovery)
 	handle("GET /.well-known/oauth-authorization-server", p.discovery) // the same, where RFC 8414 looks for it
 	handle("GET /keys", func(w http.ResponseWriter, r *http.Request) { op.Keys(w, r, p.storage) })

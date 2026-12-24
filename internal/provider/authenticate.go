@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
@@ -48,13 +49,13 @@ func (p *Provider) refuse(w http.ResponseWriter, r *http.Request, err error) {
 	op.RequestError(w, r, err, nil)
 }
 
-// readForm parses a form that an app posted. A parameter that's there twice could mean one thing here and another elsewhere,
 // tooMany asks an app to try again, with the same proof if it likes.
 func tooMany(w http.ResponseWriter) {
 	w.Header().Set("Retry-After", "1")
 	http.Error(w, store.ErrBusy.Error(), http.StatusTooManyRequests)
 }
 
+// readForm parses a form that an app posted. A parameter that's there twice could mean one thing here and another elsewhere,
 // and one in the address ends up in logs.
 func readForm(r *http.Request) error {
 	if err := r.ParseForm(); err != nil {
@@ -63,10 +64,18 @@ func readForm(r *http.Request) error {
 	if r.URL.RawQuery != "" {
 		return oidc.ErrInvalidRequest().WithDescription("send everything in the form, not in the address")
 	}
-	for name, values := range r.PostForm {
-		if len(values) > 1 {
+	return once(r.PostForm)
+}
+
+// once refuses a parameter that's there twice (RFC 6749 section 3.1), also in another case, since the library ignores that.
+func once(sent url.Values) error {
+	seen := map[string]bool{}
+	for name, values := range sent {
+		lower := strings.ToLower(name)
+		if len(values) > 1 || seen[lower] {
 			return because(repeated, oidc.ErrInvalidRequest().WithDescription("%.40q is there more than once", name))
 		}
+		seen[lower] = true
 	}
 	return nil
 }
