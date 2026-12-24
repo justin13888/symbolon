@@ -5,7 +5,7 @@ of its plans against symbolon. This isn't a certification.
 
 ## Last run
 
-Suite v5.3.6 on c1d6a1d, 2026-12-24.
+Suite v5.3.6 on 008bdee, 2026-12-24.
 
 | Plan | Modules | Passed | Warnings | Skipped | For review | Failed |
 | --- | --- | --- | --- | --- | --- | --- |
