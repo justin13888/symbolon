@@ -157,7 +157,7 @@ Then make apps strict one by one:
 | `symbolon keygen signing` | RSA | Ed25519, or RSA with `--algorithm RS256` |
 | Published algorithms | RS256 | Those of the keys in `signing_keys`. Some apps pick from this list, so check one that isn't strict after adding the first Ed25519 key |
 
-**After a rollback to 0.4,** a refresh token that was bound to a key works without it.
+**After a rollback to 0.4,** a refresh token that was bound to a key is refused, so whoever uses that app signs in to it again.
 
 ### From 0.3 to 0.4
 

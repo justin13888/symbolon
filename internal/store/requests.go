@@ -111,11 +111,11 @@ func (s *Store) Redeem(ctx context.Context, code string) (id, data string, grant
 }
 
 // grant returns the unexpired grant that a fixed condition finds.
-func (s *Store) grant(ctx context.Context, where string, arg any) (*Grant, error) {
+func (s *Store) grant(ctx context.Context, where string, args ...any) (*Grant, error) {
 	var g Grant
 	var scopes string
-	err := s.read.QueryRowContext(ctx, "SELECT id, person, app, scopes, created, expires, key FROM grants WHERE "+where+" AND expires > ?", arg, now()). //nolint:gosec // fixed conditions
-																				Scan(&g.ID, &g.Person, &g.App, &scopes, &g.Created, &g.Expires, &g.Key)
+	err := s.read.QueryRowContext(ctx, "SELECT id, person, app, scopes, created, expires, key FROM grants WHERE "+where+" AND expires > ?", append(args, now())...). //nolint:gosec // fixed conditions
+																						Scan(&g.ID, &g.Person, &g.App, &scopes, &g.Created, &g.Expires, &g.Key)
 	g.Scopes = strings.Fields(scopes)
 	return &g, notFound(err)
 }
@@ -127,34 +127,48 @@ func (s *Store) HasGrant(ctx context.Context, session, app string) (has bool, er
 	return has, err
 }
 
+// refreshes returns the two ways a refresh token may be stored. One that needs a key has a byte in front of its hash. Version 0.4
+// looks only for the plain hash, so after a rollback it refuses such a token instead of taking it without its key.
+func refreshes(token string) (plain, bound []byte) {
+	plain = hash(token)
+	return plain, append([]byte{1}, plain...)
+}
+
 // CreateRefresh gives a grant its refresh token, which works only with key if that isn't empty.
 func (s *Store) CreateRefresh(ctx context.Context, grant, key string) (string, error) {
 	token := NewToken()
-	return token, one(s.db.ExecContext(ctx, "UPDATE grants SET refresh = ?, key = ? WHERE id = ?", hash(token), key, grant))
+	stored, bound := refreshes(token)
+	if key != "" {
+		stored = bound
+	}
+	return token, one(s.db.ExecContext(ctx, "UPDATE grants SET refresh = ?, key = ? WHERE id = ?", stored, key, grant))
 }
 
 // ByRefresh returns the grant a refresh token belongs to.
 func (s *Store) ByRefresh(ctx context.Context, token string) (*Grant, error) {
-	return s.grant(ctx, "refresh = ?", hash(token))
+	plain, bound := refreshes(token)
+	return s.grant(ctx, "refresh IN (?, ?)", plain, bound)
 }
 
 // Renew records a new access token for a refresh token. With rotate it also replaces the refresh token, and does both or
 // neither, so that after a fault the app can try again. It returns ErrNotFound if the token isn't its grant's current one.
 func (s *Store) Renew(ctx context.Context, token, key string, expires time.Time, rotate bool) (access, next string, err error) {
 	access, next = NewToken(), NewToken()
+	plain, bound := refreshes(token)
+	nextPlain, nextBound := refreshes(next)
 	type step struct {
 		query string
 		args  []any
 	}
 	steps := []step{
-		{`INSERT INTO tokens (id, "grant", expires, key) SELECT ?, id, ?, ? FROM grants WHERE refresh = ?`, []any{tokenKey(access), expires.UnixMilli(), key, hash(token)}},
-		{`UPDATE sessions SET used = ? WHERE id = (SELECT session FROM grants WHERE refresh = ?)`, []any{now(), hash(token)}},
+		{`INSERT INTO tokens (id, "grant", expires, key) SELECT ?, id, ?, ? FROM grants WHERE refresh IN (?, ?)`, []any{tokenKey(access), expires.UnixMilli(), key, plain, bound}},
+		{`UPDATE sessions SET used = ? WHERE id = (SELECT session FROM grants WHERE refresh IN (?, ?))`, []any{now(), plain, bound}},
 	}
 	if rotate {
 		steps = append(
 			steps,
-			step{`INSERT INTO used_refreshes (token, "grant") SELECT refresh, id FROM grants WHERE refresh = ?`, []any{hash(token)}},
-			step{"UPDATE grants SET refresh = ? WHERE refresh = ?", []any{hash(next), hash(token)}},
+			step{`INSERT INTO used_refreshes (token, "grant") SELECT refresh, id FROM grants WHERE refresh IN (?, ?)`, []any{plain, bound}},
+			step{"UPDATE grants SET refresh = CASE key WHEN '' THEN ? ELSE ? END WHERE refresh IN (?, ?)", []any{nextPlain, nextBound, plain, bound}},
 		)
 	} else {
 		next = ""
@@ -172,8 +186,9 @@ func (s *Store) Renew(ctx context.Context, token, key string, expires time.Time,
 // EndReused ends the app's grant of a refresh token that was already used, and returns whose it was. It returns
 // ErrNotFound for any other token, and for another app's.
 func (s *Store) EndReused(ctx context.Context, token, app string) (person string, err error) {
-	err = s.db.QueryRowContext(ctx, `DELETE FROM grants WHERE id = (SELECT "grant" FROM used_refreshes WHERE token = ?) AND app = ?
-		RETURNING person`, hash(token), app).Scan(&person)
+	plain, bound := refreshes(token)
+	err = s.db.QueryRowContext(ctx, `DELETE FROM grants WHERE id = (SELECT "grant" FROM used_refreshes WHERE token IN (?, ?)) AND app = ?
+		RETURNING person`, plain, bound, app).Scan(&person)
 	return person, notFound(err)
 }
 
