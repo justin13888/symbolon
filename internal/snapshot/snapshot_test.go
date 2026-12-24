@@ -81,7 +81,7 @@ func TestSend(t *testing.T) {
 	if got := status(); !got.Reachable || got.InStep {
 		t.Errorf("with a change to send: %+v", got)
 	}
-	if _, err := away.CreateSession(t.Context(), "browser", "1", []byte("a"), "Firefox", false, time.Hour); err != nil {
+	if _, err := away.CreateSession(t.Context(), "browser", "1", []byte("a"), "Firefox", false, "", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Millisecond) // a later snapshot needs a later millisecond

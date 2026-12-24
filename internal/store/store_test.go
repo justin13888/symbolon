@@ -79,7 +79,7 @@ func addPasskeys(t *testing.T, s *Store, person string, ids ...string) {
 func signIn(t *testing.T, s *Store, person, passkey string) (session, code string) {
 	t.Helper()
 	ctx := t.Context()
-	id := must[string](t)(s.CreateSession(ctx, browser, person, []byte(passkey), "agent", false, hour))
+	id := must[string](t)(s.CreateSession(ctx, browser, person, []byte(passkey), "agent", false, "", hour))
 	request := must[string](t)(s.CreateRequest(ctx, browser, "data"))
 	live := Session{ID: id, Person: person, Created: now()}
 	check(t, s.Continue(ctx, browser, request, live, "notes", []string{"openid"}, hour), nil)
@@ -109,7 +109,7 @@ func TestNewPasskeyNeedsItsSession(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a", "b", "stolen")
 	addPasskeys(t, s, "2", "c")
-	session := must[string](t)(s.CreateSession(ctx, browser, "1", []byte("stolen"), "", true, hour))
+	session := must[string](t)(s.CreateSession(ctx, browser, "1", []byte("stolen"), "", true, "", hour))
 	add := func(id, person string) error {
 		return s.AddPasskey(ctx, Passkey{ID: []byte(id), Person: person}, Permit{Session: session})
 	}
@@ -181,10 +181,10 @@ func TestOldestSessionsMakeRoom(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
 	addPasskeys(t, s, "2", "b")
-	other := must[string](t)(s.CreateSession(ctx, browser, "2", []byte("b"), "", false, hour))
-	first := must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
+	other := must[string](t)(s.CreateSession(ctx, browser, "2", []byte("b"), "", false, "", hour))
+	first := must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
 	for range maxSessions {
-		must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
+		must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
 	}
 	var ids []string
 	for _, session := range must[[]Session](t)(s.Sessions(ctx)) {
@@ -262,11 +262,11 @@ func TestBlockedPersonCantReturn(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
 	check(t, s.Block(ctx, "1"), nil)
-	_, err := s.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour)
+	_, err := s.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour)
 	check(t, err, ErrBlocked)
 	check(t, s.AddPasskey(ctx, Passkey{ID: []byte("b"), Person: "1"}, Permit{Line: signed("line")}), ErrBlocked)
 	check(t, s.Unblock(ctx, "1", signed("line")), nil)
-	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
+	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
 	check(t, s.Unblock(ctx, "1", signed("line")), ErrUsed)
 }
 
@@ -363,7 +363,7 @@ func TestRequestBelongsToItsBrowser(t *testing.T) {
 	request := must[string](t)(s.CreateRequest(ctx, "attacker", "data"))
 	_, _, err := s.Request(ctx, browser, request)
 	check(t, err, ErrNotFound)
-	id := must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
+	id := must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
 	check(t, s.Continue(ctx, browser, request, Session{ID: id, Person: "1", Created: now()}, "notes", nil, hour), ErrNotFound)
 }
 
@@ -380,8 +380,8 @@ func TestCeremony(t *testing.T) {
 func TestPurgeKeepsWhatIsLive(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
-	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "old", false, -hour))
-	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "live", false, hour))
+	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "old", false, "", -hour))
+	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "live", false, "", hour))
 	check(t, s.Purge(ctx), nil)
 	if got := must[[]Session](t)(s.Sessions(ctx)); len(got) != 1 || got[0].Agent != "live" {
 		t.Errorf("got %+v", got)
@@ -427,8 +427,8 @@ func TestShortBlockReachesTheReplica(t *testing.T) {
 	addPasskeys(t, home, "2", "b")
 	issued := now()
 	check(t, replica.Apply(ctx, must[State](t)(home.State(ctx)), issued), nil)
-	must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
-	kept := must[string](t)(replica.CreateSession(ctx, browser, "2", []byte("b"), "", false, hour))
+	must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
+	kept := must[string](t)(replica.CreateSession(ctx, browser, "2", []byte("b"), "", false, "", hour))
 	secret := testkit.Accounts()[2].Secrets[0].Hash
 	token := must[string](t)(replica.CreateMachineToken(ctx, "3", secret, "notes", hour))
 	// The replica's clock is ahead.
@@ -448,7 +448,7 @@ func TestShortBlockReachesTheReplica(t *testing.T) {
 		t.Errorf("the machine's token: %v", err)
 	}
 	// What they start afterwards stays, also when the replica's clock is behind.
-	must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
+	must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
 	_, err = replica.db.ExecContext(ctx, "UPDATE sessions SET created = created - 90000")
 	check(t, err, nil)
 	check(t, replica.Apply(ctx, state, issued+2), nil)
@@ -466,7 +466,7 @@ func TestPasskeyAddedAgain(t *testing.T) {
 	addPasskeys(t, home, "1", "a")
 	issued := now()
 	check(t, replica.Apply(ctx, must[State](t)(home.State(ctx)), issued), nil)
-	must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
+	must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
 	_, err := home.db.ExecContext(ctx, "UPDATE passkeys SET created = created + 1")
 	check(t, err, nil)
 	state := must[State](t)(home.State(ctx))
@@ -491,10 +491,10 @@ func TestReplication(t *testing.T) {
 		t.Error("the replica's hash differs after applying")
 	}
 
-	kept := must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
-	ended := must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, hour))
-	must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("b"), "", false, hour))
-	must[string](t)(replica.CreateSession(ctx, browser, "2", []byte("d"), "", false, hour))
+	kept := must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
+	ended := must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
+	must[string](t)(replica.CreateSession(ctx, browser, "1", []byte("b"), "", false, "", hour))
+	must[string](t)(replica.CreateSession(ctx, browser, "2", []byte("d"), "", false, "", hour))
 	late := must[State](t)(home.State(ctx))
 	check(t, home.Delivered(ctx, late, issued, late.Hash(), must[[]Session](t)(replica.Sessions(ctx))), nil)
 

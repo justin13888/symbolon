@@ -40,22 +40,6 @@
         ],
         "type": "object"
       },
-      "Answered": {
-        "additionalProperties": false,
-        "properties": {
-          "answer": {
-            "description": "What the browser's passkey API returned, as JSON."
-          },
-          "id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "answer"
-        ],
-        "type": "object"
-      },
       "AuthenticationExtensions": {
         "additionalProperties": false,
         "properties": {
@@ -821,6 +805,26 @@
         ],
         "type": "object"
       },
+      "SignInAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "description": "What the browser's passkey API returned, as JSON."
+          },
+          "id": {
+            "type": "string"
+          },
+          "request": {
+            "description": "The app's request that the prompt was for, if any. It must be that one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "answer"
+        ],
+        "type": "object"
+      },
       "SignInRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1289,6 +1293,43 @@
         }
       }
     },
+    "/api/requests/{id}/ask": {
+      "post": {
+        "operationId": "askRequest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Question"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/api/requests/{id}/continue": {
       "post": {
         "operationId": "continue",
@@ -1380,7 +1421,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Answered"
+                "$ref": "#/components/schemas/SignInAnswer"
               }
             }
           },

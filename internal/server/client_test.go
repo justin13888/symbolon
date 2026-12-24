@@ -174,6 +174,20 @@ func (b *browser) signIn(origin string, key *testkit.Passkey) (int, string) {
 	return status, out.Session
 }
 
+// signInFor uses a passkey to answer one app's request, as the sign-in page does, and returns the session.
+func (b *browser) signInFor(request string, key *testkit.Passkey) string {
+	b.t.Helper()
+	var p prompt
+	if status := b.post(testkit.Issuer+"/api/requests/"+request+"/ask", nil, &p); status != http.StatusOK {
+		b.t.Fatalf("asking for a passkey: %d", status)
+	}
+	var out struct{ Session string }
+	if status := b.post(testkit.Issuer+"/api/sign-in", fields{"request": request, "id": p.ID, "answer": json.RawMessage(key.Answer(b.t, testkit.Issuer, p.Options))}, &out); status != http.StatusOK {
+		b.t.Fatalf("signing in: %d", status)
+	}
+	return out.Session
+}
+
 // recover uses a signed line to register a new passkey.
 func (b *browser) recover(line string) (int, *testkit.Passkey) {
 	b.t.Helper()

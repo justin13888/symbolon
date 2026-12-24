@@ -110,6 +110,7 @@ ever adds to the database, so an older one can use it.
 | Upgrade | What people notice |
 | --- | --- |
 | 0.3 to 0.4 | Access tokens from the other version don't work, so a sign-in during the swap may need a second try. Portal sign-ins over 15 minutes old end; apps stay signed in |
+| 0.4.0 to 0.4.1 | An app that asks for a fresh passkey (`prompt=login` or `max_age`) may ask for it twice during the swap |
 
 Upgrading from 0.4.0-rc.5 or before signs people out of the portal if they signed in there over 15 minutes ago.
 

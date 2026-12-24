@@ -61,7 +61,7 @@ func (s *Server) sharedAPI(api huma.API, portal bool) {
 	})
 	handle(s, api, http.MethodPost, "/api/sign-in", "signIn", func(ctx context.Context, in *struct {
 		Agent string `header:"User-Agent" hidden:"true"`
-		Body  Answered
+		Body  SignInAnswer
 	},
 	) (*Opened, error) {
 		return s.startSession(ctx, in.Body, in.Agent, portal)
@@ -77,6 +77,12 @@ type Answered struct {
 	Answer json.RawMessage `json:"answer" doc:"What the browser's passkey API returned, as JSON."`
 }
 
+// SignInAnswer is an answer to a prompt for signing in.
+type SignInAnswer struct {
+	Answered
+	Request string `json:"request,omitempty" doc:"The app's request that the prompt was for, if any. It must be that one."`
+}
+
 // OfSession names a session.
 type OfSession struct {
 	Session string `json:"session"`
@@ -86,11 +92,11 @@ type OfSession struct {
 type Opened = OfSession
 
 // startSession checks a sign-in answer and starts a session with it.
-func (s *Server) startSession(ctx context.Context, in Answered, agent string, portal bool) (*Opened, error) {
+func (s *Server) startSession(ctx context.Context, in SignInAnswer, agent string, portal bool) (*Opened, error) {
 	if err := s.Provider.Fresh(ctx); err != nil {
 		return nil, err
 	}
-	person, key, err := s.Passkeys.Check(ctx, browser(ctx), signIn, in.ID, in.Answer)
+	person, key, err := s.Passkeys.Check(ctx, browser(ctx), signInFor(in.Request), in.ID, in.Answer)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +104,7 @@ func (s *Server) startSession(ctx context.Context, in Answered, agent string, po
 	if err != nil {
 		return nil, err
 	}
-	id, err := s.Store.CreateSession(ctx, renewed, person.ID, key, agentName(agent), portal, time.Duration(s.Config.Session))
+	id, err := s.Store.CreateSession(ctx, renewed, person.ID, key, agentName(agent), portal, in.Request, time.Duration(s.Config.Session))
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,6 @@
 import { api, ok, type Schemas } from "./api";
 import { ask, button, h, join, leave, say, showCard, showSections } from "./page";
-import { ahead, createPasskey, usePasskey } from "./passkey";
+import { ahead, createPasskey, usePasskey, type Answered } from "./passkey";
 import { avatar, signIn, signOut } from "./signin";
 
 type Session = Schemas["Session"];
@@ -217,7 +217,7 @@ async function endTheirs({ name }: Schemas["Person"], theirs: Session) {
 }
 
 /** Ends a session. Someone else's needs proof. */
-async function endSession({ id }: Session, proof?: Schemas["Answered"]) {
+async function endSession({ id }: Session, proof?: Answered) {
   await ok(api.POST("/api/sessions/end", { body: { session: id, ...proof } }));
   await portalPage();
 }

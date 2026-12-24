@@ -11,6 +11,7 @@ import (
 
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
+	"github.com/justin13888/symbolon/internal/passkey"
 	"github.com/justin13888/symbolon/internal/provider"
 	"github.com/justin13888/symbolon/internal/store"
 )
@@ -48,6 +49,7 @@ func (s *Server) signInPages() http.Handler {
 func (s *Server) signInAPI(api huma.API) {
 	handle(s, api, http.MethodGet, "/api/accounts", "accounts", s.signedInHere)
 	handle(s, api, http.MethodGet, "/api/requests/{id}", "request", s.describeRequest)
+	handle(s, api, http.MethodPost, "/api/requests/{id}/ask", "askRequest", s.askFor)
 	handle(s, api, http.MethodPost, "/api/requests/{id}/continue", "continue", s.continueTo)
 }
 
@@ -147,6 +149,25 @@ func (s *Server) describeRequest(ctx context.Context, in *struct {
 	}
 	list, err := s.accounts(ctx, s.Provider.Usable(request, app, sessions))
 	return &SignInRequest{app.Name, views(list)}, err
+}
+
+// signInFor is the purpose of a prompt for one app's request, or for none if it's empty.
+func signInFor(request string) string {
+	if request == "" {
+		return signIn
+	}
+	return signIn + " " + request
+}
+
+// askFor prompts for a passkey to answer one app's request. Only its answer counts for an app that wants a fresh sign-in.
+func (s *Server) askFor(ctx context.Context, in *struct {
+	ID string `path:"id"`
+},
+) (*passkey.Question, error) {
+	if _, _, err := s.request(ctx, in.ID); err != nil {
+		return nil, err
+	}
+	return s.Passkeys.Ask(ctx, browser(ctx), "", signInFor(in.ID))
 }
 
 // Next is where the browser goes now.

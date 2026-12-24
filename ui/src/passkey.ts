@@ -1,5 +1,8 @@
 import type { Schemas } from "./api";
 
+/** A passkey's answer to a prompt. */
+export type Answered = Omit<Schemas["SignInAnswer"], "request">;
+
 // The browser's own JSON helpers are missing in older versions, and broken by some password managers.
 
 /** Decodes base64url. */
@@ -48,7 +51,7 @@ export function ahead(fetch: () => Promise<Schemas["Question"]>) {
 }
 
 /** Asks for a passkey the person has. Given a prompt, not a promise of one, it calls the browser at once. */
-export async function usePasskey(question: Schemas["Question"] | Promise<Schemas["Question"]>): Promise<Schemas["Answered"]> {
+export async function usePasskey(question: Schemas["Question"] | Promise<Schemas["Question"]>): Promise<Answered> {
   const { id, options } = question instanceof Promise ? await question : question;
   const credential = (await navigator.credentials.get({
     publicKey: {
@@ -72,7 +75,7 @@ export async function usePasskey(question: Schemas["Question"] | Promise<Schemas
 }
 
 /** Makes a new passkey on a device the person chooses. */
-export async function createPasskey({ id, options }: Schemas["Creation"]): Promise<Schemas["Answered"]> {
+export async function createPasskey({ id, options }: Schemas["Creation"]): Promise<Answered> {
   const credential = (await navigator.credentials.create({
     publicKey: {
       rp: options.rp,

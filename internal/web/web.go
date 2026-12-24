@@ -27,7 +27,7 @@ import (
 const (
 	// maxBody bounds every request body, in bytes.
 	maxBody = 64 << 10
-	// signIn is the purpose of a passkey prompt that starts a session.
+	// signIn is the purpose of a passkey prompt that starts a session. One for an app's request names that too.
 	signIn = "sign-in"
 )
 

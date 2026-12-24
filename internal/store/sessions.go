@@ -20,7 +20,9 @@ type Session struct {
 	// Used is when it was last used, at most a minute behind.
 	Used int64 `json:"used"`
 	// Passkey is the PasskeyHash of the passkey it began with.
-	Passkey  string   `json:"passkey"`
+	Passkey string `json:"passkey"`
+	// Request is the app's request whose own prompt the passkey answered, or empty.
+	Request  string   `json:"-"`
 	Reusable int64    `json:"reusable"`
 	Expires  int64    `json:"expires"`
 	Apps     []string `json:"apps"`
@@ -46,8 +48,8 @@ func (s *Store) RenewBrowser(ctx context.Context, old string) (string, error) {
 	})
 }
 
-// CreateSession records that person used a passkey in a browser.
-func (s *Store) CreateSession(ctx context.Context, browser, person string, passkey []byte, agent string, portal bool, length time.Duration) (string, error) {
+// CreateSession records that person used a passkey in a browser. request is the one whose prompt they answered, or empty.
+func (s *Store) CreateSession(ctx context.Context, browser, person string, passkey []byte, agent string, portal bool, request string, length time.Duration) (string, error) {
 	id, created := rand.Text(), now()
 	expires := created + length.Milliseconds()
 	err := s.tx(ctx, func(tx *sql.Tx) error {
@@ -57,9 +59,9 @@ func (s *Store) CreateSession(ctx context.Context, browser, person string, passk
 		}
 		// Elsewhere, signing in again replaces nothing: apps keep the older session.
 		err := one(tx.ExecContext(ctx, `INSERT INTO sessions
-			(id, browser, portal, person, passkey, agent, created, used, reusable, expires) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			(id, browser, portal, person, passkey, agent, created, used, reusable, expires, request) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 			WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE person = ?)`,
-			id, hash(browser), portal, person, passkey, agent, created, created, expires, expires, person))
+			id, hash(browser), portal, person, passkey, agent, created, created, expires, expires, request, person))
 		if errors.Is(err, ErrNotFound) {
 			return ErrBlocked
 		}
@@ -77,14 +79,14 @@ func (s *Store) CreateSession(ctx context.Context, browser, person string, passk
 }
 
 // selectSessions selects what Session holds.
-const selectSessions = `SELECT id, person, agent, portal, created, max(used, created), passkey, reusable, expires,
+const selectSessions = `SELECT id, person, agent, portal, created, max(used, created), passkey, reusable, expires, request,
 	(SELECT coalesce(group_concat(DISTINCT app), '') FROM grants WHERE session = sessions.id) FROM sessions `
 
 // scanSession reads a row of selectSessions.
 func scanSession(rows *sql.Rows, s *Session) error {
 	var apps string
 	var passkey []byte
-	err := rows.Scan(&s.ID, &s.Person, &s.Agent, &s.Portal, &s.Created, &s.Used, &passkey, &s.Reusable, &s.Expires, &apps)
+	err := rows.Scan(&s.ID, &s.Person, &s.Agent, &s.Portal, &s.Created, &s.Used, &passkey, &s.Reusable, &s.Expires, &s.Request, &apps)
 	s.Passkey = PasskeyHash(passkey)
 	if apps != "" {
 		s.Apps = strings.Split(apps, ",")

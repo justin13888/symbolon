@@ -266,9 +266,126 @@ func TestAgeIsCheckedWhenAnswered(t *testing.T) {
 	if status := ada.post(testkit.Issuer+"/api/requests/"+request+"/continue", fields{"session": old}, nil); status != http.StatusConflict {
 		t.Errorf("a sign-in that got too old: %d", status)
 	}
-	_, fresh := ada.signIn(testkit.Issuer, key)
+	// Its own prompt counts for longer, so that the person has time to continue. Another's counts for as long as the app allows.
+	_, other := ada.signIn(testkit.Issuer, key)
+	ada.open(ada.begin("max_age", "60"), other)
+	fresh := ada.signInFor(request, key)
 	time.Sleep(1100 * time.Millisecond)
+	if status := ada.post(testkit.Issuer+"/api/requests/"+request+"/continue", fields{"session": other}, nil); status != http.StatusConflict {
+		t.Errorf("a sign-in since the request began that got too old: %d", status)
+	}
 	ada.open(request, fresh)
+}
+
+// Someone leaves a request waiting in an admin's open browser, and the admin then uses a passkey for something else. That
+// mustn't answer an app that wants a fresh one.
+func TestAnotherSignInIsNotFresh(t *testing.T) {
+	for _, wants := range [][]string{{"max_age", "0"}, {"prompt", "login"}, {"prompt", "login", "max_age", "3600"}} {
+		t.Run(strings.Join(wants, " "), func(t *testing.T) {
+			s := start(t)
+			ada, key := s.member(t, "ada@example.com")
+			waiting := ada.begin(wants...)
+			time.Sleep(5 * time.Millisecond)
+			_, session := ada.signIn(testkit.Issuer, key)
+			ada.open(ada.begin(), session)
+			ada.signIn(testkit.Portal, key)
+			if _, _, body := ada.get(testkit.Issuer + "/api/requests/" + waiting); strings.Contains(body, "ada@example.com") {
+				t.Error("the waiting page offers the account")
+			}
+			if status := ada.post(testkit.Issuer+"/api/requests/"+waiting+"/continue", fields{"session": session}, nil); status != http.StatusConflict {
+				t.Errorf("the waiting request was answered without a passkey: %d", status)
+			}
+		})
+	}
+}
+
+// Whoever answers a prompt and leaves without pressing Continue mustn't leave that to the next person at the browser.
+func TestOwnPromptGoesStale(t *testing.T) {
+	s := start(t)
+	ada, key := s.member(t, "ada@example.com")
+	db, err := sql.Open("sqlite", s.config.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close() //nolint:errcheck // a test
+	for _, tt := range []struct {
+		age    time.Duration
+		maxAge string
+		want   int
+	}{
+		{110 * time.Second, "0", http.StatusOK},
+		{2 * time.Minute, "0", http.StatusConflict},
+		{2 * time.Minute, "3600", http.StatusOK}, // any sign-in this young will do
+		{-time.Minute, "0", http.StatusConflict}, // the clock was wrong, so its age is unknown
+	} {
+		request := ada.begin("max_age", tt.maxAge)
+		session := ada.signInFor(request, key)
+		if _, err := db.ExecContext(t.Context(), "UPDATE sessions SET created = ? WHERE id = ?", time.Now().Add(-tt.age).UnixMilli(), session); err != nil {
+			t.Fatal(err)
+		}
+		if status := ada.post(testkit.Issuer+"/api/requests/"+request+"/continue", fields{"session": session}, nil); status != tt.want {
+			t.Errorf("%s old with max_age=%s: got %d, want %d", tt.age, tt.maxAge, status, tt.want)
+		}
+		if tt.want != http.StatusOK { // another prompt helps
+			ada.open(request, ada.signInFor(request, key))
+		}
+	}
+}
+
+// Only the answer to a request's own prompt is fresh for it, once, in its own browser.
+func TestFreshSignInIsForOneRequest(t *testing.T) {
+	s := start(t)
+	ada, key := s.member(t, "ada@example.com")
+	first, second := ada.begin("max_age", "0"), ada.begin("prompt", "login")
+	proceed := func(request, session string) int {
+		return ada.post(testkit.Issuer+"/api/requests/"+request+"/continue", fields{"session": session}, nil)
+	}
+	ask := func() fields {
+		var p prompt
+		if status := ada.post(testkit.Issuer+"/api/requests/"+first+"/ask", nil, &p); status != http.StatusOK {
+			t.Fatalf("asking: %d", status)
+		}
+		return fields{"id": p.ID, "answer": json.RawMessage(key.Answer(t, testkit.Issuer, p.Options))}
+	}
+	// An answer can't be passed off as one to another prompt.
+	for name, request := range map[string]string{"another request's": second, "no request's": ""} {
+		answer := ask()
+		answer["request"] = request
+		if status := ada.post(testkit.Issuer+"/api/sign-in", answer, nil); status != http.StatusForbidden {
+			t.Errorf("as %s: %d", name, status)
+		}
+	}
+	plain := ada.prove(testkit.Issuer, "", "", key)
+	plain["request"] = first
+	if status := ada.post(testkit.Issuer+"/api/sign-in", plain, nil); status != http.StatusForbidden {
+		t.Errorf("a prompt for no request: %d", status)
+	}
+	if status := newBrowser(t, s.Server).post(testkit.Issuer+"/api/requests/"+first+"/ask", nil, nil); status != http.StatusBadRequest {
+		t.Errorf("a prompt in another browser: %d", status)
+	}
+
+	ask() // a prompt that's cancelled keeps nobody from the next
+	session := ada.signInFor(first, key)
+	if status := proceed(second, session); status != http.StatusConflict {
+		t.Errorf("the other waiting request: %d", status)
+	}
+	// Signing in to the other one in between renews the browser's cookie, and a reload still finds the account.
+	other := ada.signInFor(second, key)
+	if _, _, body := ada.get(testkit.Issuer + "/api/requests/" + first); strings.Count(body, `"session"`) != 1 || !strings.Contains(body, session) {
+		t.Errorf("after a reload: %s", body)
+	}
+	ada.open(first, session)
+	ada.open(second, other)
+	if status := proceed(first, session); status != http.StatusConflict {
+		t.Errorf("the same request again: %d", status)
+	}
+	if status := ada.post(testkit.Issuer+"/api/requests/"+first+"/ask", nil, nil); status != http.StatusConflict {
+		t.Errorf("a prompt for a finished request: %d", status)
+	}
+	if status := proceed(ada.begin("max_age", "0"), session); status != http.StatusConflict {
+		t.Errorf("a later request: %d", status)
+	}
+	ada.open(ada.begin(), session) // an app that asks for nothing fresh takes it
 }
 
 func TestFinishedRequest(t *testing.T) {

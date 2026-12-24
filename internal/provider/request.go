@@ -22,9 +22,11 @@ type Request struct {
 	Challenge   string   `json:"challenge"`
 	// Silent means the app wants an answer without showing a page.
 	Silent bool `json:"silent"`
-	// Created is when the request arrived, in Unix milliseconds.
+	// Created is when the request arrived, in Unix milliseconds. Only version 0.4 and older read it: without it, they'd take
+	// any sign-in for a fresh one, during a swap or after a rollback.
 	Created int64 `json:"created"`
-	// MaxAge is how many seconds ago the passkey may have been used, if it was before the request.
+	// MaxAge is how many seconds ago the passkey may have been used, unless it was for this very request. The library makes
+	// it 0 for prompt=login.
 	MaxAge *uint `json:"max_age"`
 	// Person is the only one the app accepts, if it named someone.
 	Person string `json:"person"`
@@ -33,10 +35,18 @@ type Request struct {
 	person *accounts.Account
 }
 
-// accepts reports whether a session can answer the request without another passkey prompt.
+// ownPrompt is how long the answer to a request's own prompt counts as fresh for it. It's time to press Continue, not to
+// leave the browser and have someone else press it.
+const ownPrompt = 2 * time.Minute
+
+// accepts reports whether a session can answer the request without another passkey prompt. With a MaxAge, the passkey must
+// have answered this request's own prompt within ownPrompt of now, or have been used within MaxAge of now, whatever for.
+// So a MaxAge of 0 leaves only its own prompt. That a passkey was used since the request began proves nothing: someone
+// else may have left the request waiting in this browser, for its owner to sign in to another app.
 func (r *Request) accepts(app *config.App, s store.Session) bool {
 	age := time.Now().UnixMilli() - s.Created
-	recent := r.MaxAge == nil || s.Created > r.Created || age/1000 < int64(min(*r.MaxAge, 1<<31)) //nolint:gosec // bounded
+	recent := r.MaxAge == nil || age >= 0 &&
+		(s.Request == r.ID && age < ownPrompt.Milliseconds() || age/1000 < int64(min(*r.MaxAge, 1<<31))) //nolint:gosec // bounded
 	return recent && age < app.SessionLength().Milliseconds() && (r.Person == "" || r.Person == s.Person)
 }
 

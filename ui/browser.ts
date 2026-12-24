@@ -208,6 +208,13 @@ try {
   await page.goto(request);
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Continue as Ada Lovelace");
+  // One that wants a fresh passkey takes only the answer to its own prompt, which a reload doesn't lose.
+  await page.goto(`${request}&prompt=login`);
+  await page.click("text=Use your passkey");
+  await page.waitForSelector("text=Continue as Ada Lovelace");
+  await page.reload();
+  await page.click("li >> text=Ada Lovelace");
+  await arrived();
   await page.goto(`${auth}/`);
   await page.click("text=Sign out");
   await page.waitForSelector("text=Open an app to sign in");
