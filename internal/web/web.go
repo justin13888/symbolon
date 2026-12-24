@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -110,6 +111,11 @@ func (s *Server) headers(next http.Handler) http.Handler {
 		}
 		if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
 			http.Error(w, "can't read the address", http.StatusBadRequest)
+			return
+		}
+		// The mux would send it on to the clean path with a 307, which repeats what was posted, such as a secret.
+		if r.Method != http.MethodGet && path.Clean(r.URL.Path) != r.URL.Path {
+			http.NotFound(w, r)
 			return
 		}
 		// Another site can't read an answer, but asking would keep an idle portal signed in.
