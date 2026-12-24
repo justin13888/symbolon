@@ -84,7 +84,8 @@ try {
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
   const problems: string[] = [];
-  page.on("pageerror", (error) => problems.push(error.message));
+  // A busy browser may skip the motion from one page to the next, and reports that as an error.
+  page.on("pageerror", (error) => error.message.includes("ViewTransition opt-in disabled") || problems.push(error.message));
   // Safari offers its own passkeys only to a call made while the click or key press is still being handled.
   await page.addInitScript(() => {
     const { credentials } = navigator;
