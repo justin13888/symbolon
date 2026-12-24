@@ -40,7 +40,7 @@ const (
 )
 
 // migrations are applied in order. Only ever append, and only ever add to the schema.
-var migrations = []string{schema, accountsSchema, refreshesSchema, usedSchema, boundSchema}
+var migrations = []string{schema, accountsSchema, refreshesSchema, usedSchema, boundSchema, proofsSchema}
 
 // schema is the first migration.
 //
@@ -66,6 +66,11 @@ var usedSchema string
 //
 //go:embed bound.sql
 var boundSchema string
+
+// proofsSchema is the sixth.
+//
+//go:embed proofs.sql
+var proofsSchema string
 
 // Store is the database. Its methods are safe for concurrent use, also by another process.
 type Store struct {
@@ -177,7 +182,7 @@ func within(ctx context.Context, db *sql.DB, options *sql.TxOptions, do func(*sq
 // Purge deletes everything that has expired, and portal sessions left idle.
 func (s *Store) Purge(ctx context.Context) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		for _, table := range []string{"tokens", "machine_tokens", "requests", "grants", "sessions", "ceremonies", "lines"} {
+		for _, table := range []string{"tokens", "machine_tokens", "requests", "grants", "sessions", "ceremonies", "lines", "pushed", "proofs"} {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE expires <= ?", now()); err != nil { //nolint:gosec // fixed names
 				return err
 			}

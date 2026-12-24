@@ -2,6 +2,8 @@
 package testkit
 
 import (
+	"bytes"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/descope/virtualwebauthn"
+	"github.com/go-jose/go-jose/v4"
 
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
@@ -38,7 +41,7 @@ func Accounts() []accounts.Account {
 	return []accounts.Account{
 		{
 			ID: "1", Username: "ada", Name: "Ada", Email: "ada@example.com", Admin: true,
-			Apps: map[string][]string{"notes": {"editor"}, "short": {}, "mail": {"owner"}, "phone": {}, "elsewhere": {}}, Attributes: map[string]string{"team": "engines"},
+			Apps: map[string][]string{"notes": {"editor"}, "short": {}, "mail": {"owner"}, "phone": {}, "elsewhere": {}, "ledger": {"owner"}, "tablet": {}}, Attributes: map[string]string{"team": "engines"},
 		},
 		{ID: "2", Username: "ben", Name: "Ben", Email: "ben@example.com"},
 		{
@@ -58,17 +61,40 @@ func Seed(t *testing.T, save func(a accounts.Account, line string) error) {
 	}
 }
 
-// signing is one RSA key for all tests, since making one is slow.
-var signing = sync.OnceValue(func() []byte {
-	key, err := rsa.GenerateKey(rand.Reader, 3072)
+// AppKey is the private key of the app "ledger", which has every strict default.
+var AppKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
+
+// JWK returns a public key as the configuration wants it.
+func JWK(key ed25519.PublicKey) string {
+	text, err := jose.JSONWebKey{Key: key}.MarshalJSON()
 	if err != nil {
 		panic(err)
 	}
+	return string(text)
+}
+
+// SigningKey returns a new Ed25519 key as PEM.
+func SigningKey() string {
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	return encode(key)
+}
+
+// encode returns a private key as PEM.
+func encode(key any) string {
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		panic(err)
 	}
-	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+// signing is one RSA key for all tests, since making one is slow.
+var signing = sync.OnceValue(func() string {
+	key, err := rsa.GenerateKey(rand.Reader, 3072)
+	if err != nil {
+		panic(err)
+	}
+	return encode(key)
 })
 
 // Keys are the private halves of what the configurations trust.
@@ -102,14 +128,17 @@ func Configs(t *testing.T) (portal, replica *config.Config, keys Keys) {
 	common := fmt.Sprintf(`
 rp_id = "example.com"
 session = "12h"
-signing_keys = [%q]
-`, write("signing.pem", string(signing())))
+signing_keys = [%q, %q]
+`, write("signing.pem", SigningKey()), write("rsa.pem", signing()))
 	apps := fmt.Sprintf(`
 [brand]
 name = "Example"
 [[app]]
 id = "notes"
 name = "Notes"
+legacy_without_par = true
+legacy_without_dpop = true
+id_token_algorithm = "RS256"
 secret_sha256 = %q
 redirect_uris = ["https://notes.example.com/callback"]
 post_logout_redirect_uris = ["https://notes.example.com/"]
@@ -118,21 +147,42 @@ id = "short"
 name = "Short"
 secret_sha256 = %q
 session = "1ms"
+legacy_without_par = true
+legacy_without_dpop = true
+id_token_algorithm = "EdDSA"
 legacy_without_pkce = true
 redirect_uris = ["https://short.example.com/callback"]
 [[app]]
 id = "mail"
 name = "Mail"
+legacy_without_par = false
+legacy_without_dpop = false
+id_token_algorithm = "EdDSA"
 secret_sha256 = %q
 redirect_uris = ["https://mail.example.com/callback"]
 [[app]]
 id = "phone"
 name = "Phone"
 public = true
+legacy_without_dpop = true
+id_token_algorithm = "RS256"
 audience = ["mail"]
 tell_apps = true
 redirect_uris = ["http://127.0.0.1/", "com.example.phone:/callback"]
-`, secret, secret, secret)
+[[app]]
+id = "ledger"
+name = "Ledger"
+keys = ['%s']
+audience = ["mail"]
+redirect_uris = ["https://ledger.example.com/callback"]
+[[app]]
+id = "tablet"
+name = "Tablet"
+public = true
+legacy_without_dpop = false
+id_token_algorithm = "EdDSA"
+redirect_uris = ["http://127.0.0.1/"]
+`, secret, secret, secret, JWK(AppKey.Public().(ed25519.PublicKey)))
 	load := func(name, issuer, role string) *config.Config {
 		c, err := config.Load(write(name+".toml", fmt.Sprintf("issuer = %q\ndatabase = %q\n", issuer, filepath.Join(dir, name+".db"))+common+apps+role))
 		if err != nil {

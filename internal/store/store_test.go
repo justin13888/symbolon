@@ -82,7 +82,7 @@ func signIn(t *testing.T, s *Store, person, passkey string) (session, code strin
 	id := must[string](t)(s.CreateSession(ctx, browser, person, []byte(passkey), "agent", false, "", hour))
 	request := must[string](t)(s.CreateRequest(ctx, browser, "data"))
 	live := Session{ID: id, Person: person, Created: now()}
-	check(t, s.Continue(ctx, browser, request, live, "notes", []string{"openid"}, hour), nil)
+	check(t, s.Continue(ctx, browser, request, "", live, "notes", []string{"openid"}, hour), nil)
 	check(t, s.SaveCode(ctx, request, "code-"+id), nil)
 	return id, "code-" + id
 }
@@ -218,10 +218,10 @@ func TestWhatEndsAccess(t *testing.T) {
 			session, code := signIn(t, s, "1", "a")
 			_, _, grant, err := s.Redeem(ctx, code)
 			check(t, err, nil)
-			refresh := must[string](t)(s.CreateRefresh(ctx, grant.ID))
-			token := must[string](t)(s.CreateToken(ctx, grant.ID, time.Now().Add(hour)))
+			refresh := must[string](t)(s.CreateRefresh(ctx, grant.ID, ""))
+			token := must[string](t)(s.CreateToken(ctx, grant.ID, "", time.Now().Add(hour)))
 			must[*Grant](t)(s.ByRefresh(ctx, refresh))
-			must[*Grant](t)(s.ByToken(ctx, token))
+			must[*Access](t)(s.ByToken(ctx, token))
 
 			check(t, end(ctx, s, session), nil)
 			_, err = s.ByRefresh(ctx, refresh)
@@ -276,7 +276,7 @@ func TestCodeReplayEndsTheGrant(t *testing.T) {
 	_, code := signIn(t, s, "1", "a")
 	_, _, grant, err := s.Redeem(ctx, code)
 	check(t, err, nil)
-	refresh := must[string](t)(s.CreateRefresh(ctx, grant.ID))
+	refresh := must[string](t)(s.CreateRefresh(ctx, grant.ID, ""))
 	_, _, _, err = s.Redeem(ctx, code)
 	check(t, err, ErrUsed)
 	_, err = s.ByRefresh(ctx, refresh)
@@ -290,8 +290,8 @@ func TestTokenIDIsHashed(t *testing.T) {
 	_, code := signIn(t, s, "1", "a")
 	_, _, grant, err := s.Redeem(ctx, code)
 	check(t, err, nil)
-	id := must[string](t)(s.CreateToken(ctx, grant.ID, time.Now().Add(hour)))
-	must[*Grant](t)(s.ByToken(ctx, id))
+	id := must[string](t)(s.CreateToken(ctx, grant.ID, "", time.Now().Add(hour)))
+	must[*Access](t)(s.ByToken(ctx, id))
 	var stored string
 	check(t, s.read.QueryRowContext(ctx, "SELECT id FROM tokens").Scan(&stored), nil)
 	if stored == id {
@@ -310,12 +310,12 @@ func TestRefreshUsedOnceByTwoProcesses(t *testing.T) {
 	_, code := signIn(t, first, "2", "b")
 	_, _, grant, err := first.Redeem(ctx, code)
 	check(t, err, nil)
-	token := must[string](t)(first.CreateRefresh(ctx, grant.ID))
+	token := must[string](t)(first.CreateRefresh(ctx, grant.ID, ""))
 	var wait sync.WaitGroup
 	var won atomic.Int32
 	for i := range 20 {
 		wait.Go(func() {
-			if _, _, err := []*Store{first, second}[i%2].Renew(ctx, token, time.Now().Add(hour)); err == nil {
+			if _, _, err := []*Store{first, second}[i%2].Renew(ctx, token, "", time.Now().Add(hour), true); err == nil {
 				won.Add(1)
 			} else if !errors.Is(err, ErrNotFound) {
 				t.Error(err)
@@ -364,7 +364,7 @@ func TestRequestBelongsToItsBrowser(t *testing.T) {
 	_, _, err := s.Request(ctx, browser, request)
 	check(t, err, ErrNotFound)
 	id := must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
-	check(t, s.Continue(ctx, browser, request, Session{ID: id, Person: "1", Created: now()}, "notes", nil, hour), ErrNotFound)
+	check(t, s.Continue(ctx, browser, request, "", Session{ID: id, Person: "1", Created: now()}, "notes", nil, hour), ErrNotFound)
 }
 
 func TestCeremony(t *testing.T) {
@@ -641,16 +641,16 @@ func TestSessionsSayWhenTheyWereUsed(t *testing.T) {
 	}
 	_, _, grant, err := s.Redeem(ctx, code)
 	check(t, err, nil)
-	refresh := must[string](t)(s.CreateRefresh(ctx, grant.ID))
+	refresh := must[string](t)(s.CreateRefresh(ctx, grant.ID, ""))
 	before := ago(hour)
-	_, _, err = s.Renew(ctx, refresh, time.Now().Add(hour))
+	_, _, err = s.Renew(ctx, refresh, "", time.Now().Add(hour), true)
 	check(t, err, nil)
 	if session().Used <= before {
 		t.Error("a renewal isn't noted")
 	}
 	before = ago(hour)
 	request := must[string](t)(s.CreateRequest(ctx, browser, "data"))
-	check(t, s.Continue(ctx, browser, request, Session{ID: id, Person: "1", Created: now()}, "notes", nil, hour), nil)
+	check(t, s.Continue(ctx, browser, request, "", Session{ID: id, Person: "1", Created: now()}, "notes", nil, hour), nil)
 	if session().Used <= before {
 		t.Error("opening an app isn't noted")
 	}
@@ -670,4 +670,32 @@ func TestSessionsSayWhenTheyWereUsed(t *testing.T) {
 	if got := session(); got.Used != got.Created {
 		t.Errorf("an older version's session: %+v", got)
 	}
+}
+
+func TestPushedRequestExpires(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	name := must[string](t)(s.Push(ctx, "notes", "scope=openid"))
+	if _, data, err := s.Pushed(ctx, name, "notes"); err != nil || data != "scope=openid" {
+		t.Errorf("got %q, %v", data, err)
+	}
+	if _, _, err := s.Pushed(ctx, name, "mail"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another app's: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE pushed SET opens = ?", now()-1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Pushed(ctx, name, "notes"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("expired: %v", err)
+	}
+}
+
+// A proof is forgotten once its age refuses it, and never before.
+func TestProofsAreForgotten(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	check(t, s.UseProof(ctx, "live", time.Now().Add(time.Minute)), nil)
+	check(t, s.UseProof(ctx, "old", time.Now().Add(-time.Second)), nil)
+	check(t, s.UseProof(ctx, "old", time.Now()), ErrUsed)
+	check(t, s.Purge(ctx), nil)
+	check(t, s.UseProof(ctx, "live", time.Now().Add(time.Minute)), ErrUsed)
+	check(t, s.UseProof(ctx, "old", time.Now()), nil)
 }

@@ -27,6 +27,8 @@ type Grant struct {
 	Scopes  []string
 	Created int64
 	Expires int64
+	// Key is the thumbprint of the key that the refresh token needs, or empty.
+	Key string
 }
 
 // CreateRequest stores an app's sign-in request for one browser. The oldest make room for new ones, so that a flood
@@ -60,8 +62,9 @@ func (s *Store) Request(ctx context.Context, browser, id string) (data string, g
 	return data, grant, err
 }
 
-// Continue signs a session in to the app that made the request. It works once per request.
-func (s *Store) Continue(ctx context.Context, browser, request string, session Session, app string, scopes []string, length time.Duration) error {
+// Continue signs a session in to the app that made the request. It works once per request, and once for all the requests that
+// came from the same pushed one, if any.
+func (s *Store) Continue(ctx context.Context, browser, request, pushed string, session Session, app string, scopes []string, length time.Duration) error {
 	id, expires := rand.Text(), session.Created+length.Milliseconds()
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		if err := one(tx.ExecContext(ctx, "UPDATE sessions SET expires = max(expires, ?), used = ? WHERE id = ? AND browser = ?",
@@ -71,6 +74,11 @@ func (s *Store) Continue(ctx context.Context, browser, request string, session S
 		if _, err := tx.ExecContext(ctx, "INSERT INTO grants (id, session, person, app, scopes, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?)",
 			id, session.ID, session.Person, app, strings.Join(scopes, " "), session.Created, expires); err != nil {
 			return err
+		}
+		if pushed != "" {
+			if err := one(tx.ExecContext(ctx, "DELETE FROM pushed WHERE id = ? AND expires > ?", pushed, now())); err != nil {
+				return err
+			}
 		}
 		return one(tx.ExecContext(ctx, `UPDATE requests SET "grant" = ? WHERE id = ? AND browser = ? AND "grant" IS NULL AND expires > ?`,
 			id, request, hash(browser), now()))
@@ -106,8 +114,8 @@ func (s *Store) Redeem(ctx context.Context, code string) (id, data string, grant
 func (s *Store) grant(ctx context.Context, where string, arg any) (*Grant, error) {
 	var g Grant
 	var scopes string
-	err := s.read.QueryRowContext(ctx, "SELECT id, person, app, scopes, created, expires FROM grants WHERE "+where+" AND expires > ?", arg, now()). //nolint:gosec // fixed conditions
-																			Scan(&g.ID, &g.Person, &g.App, &scopes, &g.Created, &g.Expires)
+	err := s.read.QueryRowContext(ctx, "SELECT id, person, app, scopes, created, expires, key FROM grants WHERE "+where+" AND expires > ?", arg, now()). //nolint:gosec // fixed conditions
+																				Scan(&g.ID, &g.Person, &g.App, &scopes, &g.Created, &g.Expires, &g.Key)
 	g.Scopes = strings.Fields(scopes)
 	return &g, notFound(err)
 }
@@ -119,10 +127,10 @@ func (s *Store) HasGrant(ctx context.Context, session, app string) (has bool, er
 	return has, err
 }
 
-// CreateRefresh gives a grant its refresh token.
-func (s *Store) CreateRefresh(ctx context.Context, grant string) (string, error) {
-	token := rand.Text()
-	return token, one(s.db.ExecContext(ctx, "UPDATE grants SET refresh = ? WHERE id = ?", hash(token), grant))
+// CreateRefresh gives a grant its refresh token, which works only with key if that isn't empty.
+func (s *Store) CreateRefresh(ctx context.Context, grant, key string) (string, error) {
+	token := NewToken()
+	return token, one(s.db.ExecContext(ctx, "UPDATE grants SET refresh = ?, key = ? WHERE id = ?", hash(token), key, grant))
 }
 
 // ByRefresh returns the grant a refresh token belongs to.
@@ -130,20 +138,29 @@ func (s *Store) ByRefresh(ctx context.Context, token string) (*Grant, error) {
 	return s.grant(ctx, "refresh = ?", hash(token))
 }
 
-// Renew replaces a refresh token and records a new access token, whose ID it returns. It does both or neither, so that
-// after a fault the app can try again. It returns ErrNotFound if the token isn't its grant's current one.
-func (s *Store) Renew(ctx context.Context, token string, expires time.Time) (id, next string, err error) {
-	id, next = rand.Text(), rand.Text()
-	return id, next, s.tx(ctx, func(tx *sql.Tx) error {
-		for _, step := range []struct {
-			query string
-			args  []any
-		}{
-			{`INSERT INTO used_refreshes (token, "grant") SELECT refresh, id FROM grants WHERE refresh = ?`, []any{hash(token)}},
-			{`INSERT INTO tokens (id, "grant", expires) SELECT ?, id, ? FROM grants WHERE refresh = ?`, []any{tokenKey(id), expires.UnixMilli(), hash(token)}},
-			{`UPDATE sessions SET used = ? WHERE id = (SELECT session FROM grants WHERE refresh = ?)`, []any{now(), hash(token)}},
-			{"UPDATE grants SET refresh = ? WHERE refresh = ?", []any{hash(next), hash(token)}},
-		} {
+// Renew records a new access token for a refresh token. With rotate it also replaces the refresh token, and does both or
+// neither, so that after a fault the app can try again. It returns ErrNotFound if the token isn't its grant's current one.
+func (s *Store) Renew(ctx context.Context, token, key string, expires time.Time, rotate bool) (access, next string, err error) {
+	access, next = NewToken(), NewToken()
+	type step struct {
+		query string
+		args  []any
+	}
+	steps := []step{
+		{`INSERT INTO tokens (id, "grant", expires, key) SELECT ?, id, ?, ? FROM grants WHERE refresh = ?`, []any{tokenKey(access), expires.UnixMilli(), key, hash(token)}},
+		{`UPDATE sessions SET used = ? WHERE id = (SELECT session FROM grants WHERE refresh = ?)`, []any{now(), hash(token)}},
+	}
+	if rotate {
+		steps = append(
+			steps,
+			step{`INSERT INTO used_refreshes (token, "grant") SELECT refresh, id FROM grants WHERE refresh = ?`, []any{hash(token)}},
+			step{"UPDATE grants SET refresh = ? WHERE refresh = ?", []any{hash(next), hash(token)}},
+		)
+	} else {
+		next = ""
+	}
+	return access, next, s.tx(ctx, func(tx *sql.Tx) error {
+		for _, step := range steps {
 			if err := one(tx.ExecContext(ctx, step.query, step.args...)); err != nil {
 				return err
 			}
@@ -160,25 +177,38 @@ func (s *Store) EndReused(ctx context.Context, token, app string) (person string
 	return person, notFound(err)
 }
 
-// tokenKey is how the ID inside an access token is stored.
-func tokenKey(id string) string { return hex.EncodeToString(hash(id)) }
+// NewToken returns a name that lets in whoever holds it. It has 260 random bits: RFC 6749 section 10.10 asks for 160.
+func NewToken() string { return rand.Text() + rand.Text() }
 
-// CreateToken records an access token, and returns the ID inside it, or ErrNotFound if the grant has ended.
-func (s *Store) CreateToken(ctx context.Context, grant string, expires time.Time) (string, error) {
-	id := rand.Text()
-	return id, one(s.db.ExecContext(ctx, `INSERT INTO tokens (id, "grant", expires) SELECT ?, id, ? FROM grants WHERE id = ?`,
-		tokenKey(id), expires.UnixMilli(), grant))
+// tokenKey is how a token is stored where the column holds text.
+func tokenKey(token string) string { return hex.EncodeToString(hash(token)) }
+
+// CreateToken makes an access token, which works only with key if that isn't empty. It returns ErrNotFound if the grant has ended.
+func (s *Store) CreateToken(ctx context.Context, grant, key string, expires time.Time) (string, error) {
+	token := NewToken()
+	return token, one(s.db.ExecContext(ctx, `INSERT INTO tokens (id, "grant", expires, key) SELECT ?, id, ?, ? FROM grants WHERE id = ?`,
+		tokenKey(token), expires.UnixMilli(), key, grant))
 }
 
-// ByToken returns the grant a live access token belongs to.
-func (s *Store) ByToken(ctx context.Context, id string) (*Grant, error) {
-	return s.grant(ctx, `id = (SELECT "grant" FROM tokens WHERE id = ? AND expires > unixepoch('subsec') * 1000)`, tokenKey(id))
+// Access is what's known of a live access token.
+type Access struct {
+	*Grant
+	// Key is the thumbprint of the key it needs, or empty. It hides the grant's own, which is the refresh token's.
+	Key     string
+	Expires int64
 }
 
-// TokenExpiry returns when an access token ends.
-func (s *Store) TokenExpiry(ctx context.Context, id string) (expires int64, err error) {
-	err = s.read.QueryRowContext(ctx, "SELECT expires FROM tokens WHERE id = ?", tokenKey(id)).Scan(&expires)
-	return expires, notFound(err)
+// ByToken returns what a live access token gives access to.
+func (s *Store) ByToken(ctx context.Context, token string) (*Access, error) {
+	var a Access
+	var grant string
+	if err := s.read.QueryRowContext(ctx, `SELECT "grant", key, expires FROM tokens WHERE id = ? AND expires > ?`,
+		tokenKey(token), now()).Scan(&grant, &a.Key, &a.Expires); err != nil {
+		return nil, notFound(err)
+	}
+	var err error
+	a.Grant, err = s.grant(ctx, "id = ?", grant)
+	return &a, err
 }
 
 // EndGrant ends one app's access, and every token of it.

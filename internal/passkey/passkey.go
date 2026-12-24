@@ -14,6 +14,7 @@ import (
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/telemetry"
 )
 
 // ErrRefused is returned for any answer that isn't a valid use of a known passkey.
@@ -30,10 +31,11 @@ const (
 type Service struct {
 	webauthn *webauthn.WebAuthn
 	store    *store.Store
+	events   *telemetry.Recorder
 }
 
 // New accepts passkeys used on the server's own pages only.
-func New(c *config.Config, s *store.Store) (*Service, error) {
+func New(c *config.Config, s *store.Store, events *telemetry.Recorder) (*Service, error) {
 	origins := []string{c.Issuer}
 	if c.Portal != nil {
 		origins = append(origins, c.Portal.URL)
@@ -48,7 +50,10 @@ func New(c *config.Config, s *store.Store) (*Service, error) {
 			UserVerification: protocol.VerificationRequired,
 		},
 	})
-	return &Service{w, s}, err
+	for _, algorithm := range Algorithms {
+		events.Declare(uses(algorithm))
+	}
+	return &Service{w, s, events}, err
 }
 
 // Question is what the browser needs to ask for a passkey.
@@ -89,6 +94,7 @@ func (s *Service) Check(ctx context.Context, browser, purpose, id string, answer
 	if err != nil {
 		return nil, nil, refused(err)
 	}
+	s.events.Use(uses(algorithm(credential.PublicKey)))
 	return found.(*user).Account, credential.ID, nil
 }
 

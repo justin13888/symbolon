@@ -20,6 +20,9 @@ type Request struct {
 	Nonce       string   `json:"nonce"`
 	Scopes      []string `json:"scopes"`
 	Challenge   string   `json:"challenge"`
+	// Pushed and Key are asked's.
+	Pushed string `json:"pushed,omitempty"`
+	Key    string `json:"key,omitempty"`
 	// Silent means the app wants an answer without showing a page.
 	Silent bool `json:"silent"`
 	// Created is when the request arrived, in Unix milliseconds. Only version 0.4 and older read it: without it, they'd take

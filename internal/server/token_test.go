@@ -54,7 +54,7 @@ func TestAppWithoutASecret(t *testing.T) {
 		return id
 	}
 	id := claims(got.ID)
-	if want := []any{"elsewhere", "mail", "notes", "phone", "short"}; !reflect.DeepEqual(id["apps"], want) || !reflect.DeepEqual(id["aud"], []any{"phone"}) {
+	if want := []any{"elsewhere", "ledger", "mail", "notes", "phone", "short", "tablet"}; !reflect.DeepEqual(id["apps"], want) || !reflect.DeepEqual(id["aud"], []any{"phone"}) {
 		t.Errorf("wrong ID token: %v", id)
 	}
 	if _, info := s.userinfo(t, got.Access); info["sub"] != "1" || info["apps"] != nil {

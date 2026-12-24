@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -104,7 +103,7 @@ func (s *Store) RemoveAccount(ctx context.Context, id string, line Line) error {
 
 // CreateMachineToken records that a machine proved a secret, to use one app.
 func (s *Store) CreateMachineToken(ctx context.Context, account, secret, app string, length time.Duration) (string, error) {
-	token := rand.Text()
+	token := NewToken()
 	err := s.machines.take(func() error {
 		return one(s.db.ExecContext(ctx, `INSERT INTO machine_tokens (id, account, secret, app, expires)
 			SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE person = ?)`,

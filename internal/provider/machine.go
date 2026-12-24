@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -20,28 +19,13 @@ import (
 // introspection is where an app asks what a token is worth (RFC 7662).
 const introspection = "/oauth/introspect"
 
-// credentials returns the ID and secret a client sent, in the header or the form but not both.
-func credentials(r *http.Request) (id, secret string, err error) {
-	id, secret, basic := r.BasicAuth()
-	if !basic {
-		return r.PostFormValue("client_id"), r.PostFormValue("client_secret"), nil
-	}
-	if r.PostFormValue("client_secret") != "" {
-		return "", "", oidc.ErrInvalidRequest().WithDescription("client authentication must not use more than one method")
-	}
-	// RFC 6749 section 2.3.1 has both encoded as in a form.
-	id, idErr := url.QueryUnescape(id)
-	secret, secretErr := url.QueryUnescape(secret)
-	return id, secret, errors.Join(idErr, secretErr)
-}
-
 // machineToken gives a machine access to one app for a short time, in return for its secret.
 func (p *Provider) machineToken(w http.ResponseWriter, r *http.Request) {
 	ctx, db := r.Context(), p.storage.store
-	refuse := func(err error) { op.RequestError(w, r, err, nil) }
+	refuse := func(err error) { p.refuse(w, r, err) }
 	username, text, err := credentials(r)
 	if err != nil {
-		refuse(oidc.ErrInvalidRequest().WithParent(err))
+		refuse(err)
 		return
 	}
 	machine, err := db.FindAccount(ctx, username)
@@ -71,7 +55,7 @@ func (p *Provider) machineToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errors.Is(err, store.ErrBusy) {
-		http.Error(w, err.Error(), http.StatusTooManyRequests)
+		refuse(err)
 		return
 	}
 	if err != nil {
@@ -99,20 +83,29 @@ type Introspection struct {
 	// Client and Scope are set for a person's token: the app they signed in to, and what it asked for.
 	Client string `json:"client_id,omitempty"`
 	Scope  string `json:"scope,omitempty"`
+	// Type and Bound are set if the token works only with a key. The app that asks must check the proof that came with it.
+	Type  string `json:"token_type,omitempty"`
+	Bound *Bound `json:"cnf,omitempty"`
+}
+
+// Bound names the key that a token works with, by its thumbprint (RFC 9449 section 6.2).
+type Bound struct {
+	Key string `json:"jkt"`
 }
 
 // introspect answers an app about a machine's token for it, or a person's from an app that has it as an audience. Any
 // other token is worth nothing to it.
 func (p *Provider) introspect(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	app, secret, err := credentials(r)
-	if err == nil {
-		err = p.storage.AuthorizeClientIDSecret(ctx, app, secret)
+	asker, err := p.authenticate(r)
+	if err == nil && asker.Public {
+		err = oidc.ErrInvalidClient().WithDescription("a public app can't ask about tokens")
 	}
 	if err != nil {
-		op.RequestError(w, r, oidc.ErrInvalidClient().WithParent(err), nil)
+		p.refuse(w, r, err)
 		return
 	}
+	app := asker.ID
 	token := strings.TrimSpace(r.PostFormValue("token"))
 	machine, expires, err := p.storage.store.MachineToken(ctx, token, app)
 	if errors.Is(err, store.ErrNotFound) {

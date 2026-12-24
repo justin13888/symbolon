@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/alecthomas/kong"
+	"github.com/go-jose/go-jose/v4"
 
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
@@ -67,15 +69,25 @@ func (c *serve) Run() error {
 
 // check is the command that checks a configuration.
 type check struct {
-	Config string `required:"" type:"existingfile" placeholder:"FILE" help:"Configuration file."`
+	Config      string `required:"" type:"existingfile" placeholder:"FILE" help:"Configuration file."`
+	WithoutKeys bool   `help:"Don't read the key files, for a check where they aren't. Prints which signing keys the apps need."`
 }
 
 // Run loads the configuration and reports every problem, then every setting that's weaker than the default. Those are
 // someone's choice, so they're no failure.
 func (c *check) Run() error {
-	loaded, err := config.Load(c.Config)
+	load := config.Load
+	if c.WithoutKeys {
+		load = config.LoadWithoutKeys
+	}
+	loaded, err := load(c.Config)
 	if err != nil {
 		return err
+	}
+	if c.WithoutKeys {
+		for _, needed := range loaded.NeedsKeys() {
+			fmt.Printf("not checked: signing_keys must hold an %s key, for app %q\n", needed.Type, needed.App)
+		}
 	}
 	for _, warning := range loaded.Warnings() {
 		fmt.Println("warning:", warning)
@@ -114,23 +126,55 @@ func (c *endSessions) Run() error {
 type keygen struct {
 	Signing signingKey `cmd:"" help:"A key for signing_keys."`
 	Hybrid  hybridKey  `cmd:"" help:"A key for signed lines, or for a replica."`
-	Secret  newSecret  `cmd:"" help:"A secret for an app or a machine, and the hash of it to configure."`
+	App     appKey     `cmd:"" help:"A key for an app to prove itself with, and the public half to configure."`
+	Secret  newSecret  `cmd:"" help:"A secret for a machine, or for an app that can't use a key, and the hash of it to configure."`
 }
 
 // signingKey is the command that makes a key for signing ID tokens.
-type signingKey struct{}
+type signingKey struct {
+	Algorithm string `enum:"EdDSA,RS256" default:"EdDSA" help:"What it signs with: EdDSA, or RS256 for apps that need it."`
+}
 
-// Run prints an RSA key as PEM.
-func (signingKey) Run() error {
-	key, err := rsa.GenerateKey(rand.Reader, 3072)
+// Run prints a key as PEM.
+func (c *signingKey) Run() error {
+	if c.Algorithm == "RS256" {
+		key, err := rsa.GenerateKey(rand.Reader, 3072)
+		if err != nil {
+			return err
+		}
+		return printKey(key)
+	}
+	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return err
 	}
+	return printKey(key)
+}
+
+// printKey prints a private key as PKCS #8 in PEM.
+func printKey(key any) error {
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		return err
 	}
 	return pem.Encode(os.Stdout, &pem.Block{Type: "PRIVATE KEY", Bytes: der})
+}
+
+// appKey is the command that makes a key for an app.
+type appKey struct{}
+
+// Run prints the private key alone on standard output, and what this server keeps of it on standard error.
+func (appKey) Run() error {
+	public, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	jwk, err := jose.JSONWebKey{Key: public}.MarshalJSON()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "# In the configuration:\nkeys = ['%s']\n", jwk)
+	return printKey(key)
 }
 
 // hybridKey is the command that makes a key for signed lines or replicas.

@@ -3,22 +3,24 @@
 package config
 
 import (
-	"crypto/rsa"
+	"cmp"
+	"crypto/ed25519"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/hex"
-	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/go-jose/go-jose/v4"
 
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/hybrid"
@@ -44,8 +46,11 @@ type Config struct {
 
 	// Hash is the file's SHA-256 in hex, as sha256sum prints it.
 	Hash string `toml:"-"`
-	// SigningKeys sign ID tokens: the first signs, all are published.
-	SigningKeys []*rsa.PrivateKey `toml:"-"`
+	// SigningKeys sign ID tokens: the first for each algorithm signs, all are published.
+	SigningKeys []*SigningKey `toml:"-"`
+
+	// withoutKeys leaves the key files alone.
+	withoutKeys bool
 }
 
 // Brand is how the pages look.
@@ -92,6 +97,8 @@ type Replica struct {
 type App struct {
 	ID   string `toml:"id"`
 	Name string `toml:"name"`
+	// KeyTexts are the public halves of the keys the app proves itself with, each as a JSON Web Key.
+	KeyTexts []string `toml:"keys"`
 	// SecretText is the SHA-256 of the app's secret in hex. A hash this fast protects only a secret that's random.
 	SecretText             string   `toml:"secret_sha256"`
 	RedirectURIs           []string `toml:"redirect_uris"`
@@ -102,6 +109,14 @@ type App struct {
 	AllowLongSession bool `toml:"allow_long_session"`
 	// LegacyWithoutPKCE accepts an app that can't send a code challenge.
 	LegacyWithoutPKCE bool `toml:"legacy_without_pkce"`
+	// LegacyWithoutPAR accepts sign-in requests that the browser brings, which anyone could have written. This and the next
+	// are nil if the file doesn't say, which only an app with keys may leave open.
+	LegacyWithoutPAR *bool `toml:"legacy_without_par"`
+	// LegacyWithoutDPoP gives tokens that work for whoever holds them, unless the app proves a key anyway.
+	LegacyWithoutDPoP *bool `toml:"legacy_without_dpop"`
+	// IDTokenAlgorithm is what the app's ID tokens are signed with, by its name in JOSE. It's empty for the default. Neither a
+	// request nor a token chooses it, so nobody can talk the server into a weaker one.
+	IDTokenAlgorithm jose.SignatureAlgorithm `toml:"id_token_algorithm"`
 	// Public is for an app on people's own devices, which can't keep a secret. Anything there can claim to be it.
 	Public bool `toml:"public"`
 	// Audience are the other apps that take this one's access tokens, and may ask about them.
@@ -109,7 +124,22 @@ type App struct {
 	// TellApps tells the app every app in the person's account.
 	TellApps bool `toml:"tell_apps"`
 
-	SecretHash [sha256.Size]byte `toml:"-"`
+	Keys       []ed25519.PublicKey `toml:"-"`
+	SecretHash [sha256.Size]byte   `toml:"-"`
+}
+
+// chosen reports whether a setting is there and true.
+func chosen(setting *bool) bool { return setting != nil && *setting }
+
+// MustPush reports whether the app has to send its requests ahead (RFC 9126). A public app can't, since nothing proves they're its own.
+func (a *App) MustPush() bool { return !a.Public && !chosen(a.LegacyWithoutPAR) }
+
+// MustProve reports whether the app has to bind its tokens to a key (RFC 9449).
+func (a *App) MustProve() bool { return !chosen(a.LegacyWithoutDPoP) }
+
+// Algorithm is what the app's ID tokens are signed with.
+func (a *App) Algorithm() jose.SignatureAlgorithm {
+	return cmp.Or(a.IDTokenAlgorithm, jose.EdDSA)
 }
 
 // SessionLength is how long after a passkey was used the app may stay signed in.
@@ -155,6 +185,18 @@ func (c *Config) Warnings() []string {
 		if app.LegacyWithoutPKCE {
 			all = append(all, fmt.Sprintf("app %q: legacy_without_pkce accepts sign-ins without a PKCE challenge", app.ID))
 		}
+		if app.SecretText != "" {
+			all = append(all, fmt.Sprintf("app %q: secret_sha256 is for a secret that's sent each time, so whoever sees it once can be the app", app.ID))
+		}
+		if chosen(app.LegacyWithoutPAR) {
+			all = append(all, fmt.Sprintf("app %q: legacy_without_par accepts sign-in requests that anyone could have written or changed", app.ID))
+		}
+		if chosen(app.LegacyWithoutDPoP) {
+			all = append(all, fmt.Sprintf("app %q: legacy_without_dpop gives tokens that work for whoever steals them", app.ID))
+		}
+		if app.Algorithm() == jose.RS256 {
+			all = append(all, fmt.Sprintf("app %q: id_token_algorithm = \"RS256\" signs ID tokens with an older algorithm", app.ID))
+		}
 		if app.Public {
 			all = append(all, fmt.Sprintf("app %q: public has no secret, so any program on a person's device can claim to be it", app.ID))
 		}
@@ -163,8 +205,14 @@ func (c *Config) Warnings() []string {
 }
 
 // Load reads the file at path and everything it names, and reports every problem at once.
-func Load(path string) (*Config, error) {
-	c := &Config{Listen: ":8080", InternalListen: ":9090"}
+func Load(path string) (*Config, error) { return load(path, false) }
+
+// LoadWithoutKeys is Load for where the key files aren't, such as in a test before a deploy.
+func LoadWithoutKeys(path string) (*Config, error) { return load(path, true) }
+
+// load does the work of both.
+func load(path string, withoutKeys bool) (*Config, error) {
+	c := &Config{Listen: ":8080", InternalListen: ":9090", withoutKeys: withoutKeys}
 	text, err := os.ReadFile(path) //nolint:gosec // the path is the deploy's own setting
 	if err != nil {
 		return nil, err
@@ -290,18 +338,31 @@ func (c *Config) checkKeys() error {
 		errs = append(errs, errors.New("signing_keys is required"))
 	}
 	for _, path := range c.SigningFiles {
-		key, err := loadRSA(path)
+		if c.withoutKeys {
+			break
+		}
+		key, err := loadSigningKey(path)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("signing key %s: %w", path, err))
+			continue
+		}
+		if slices.ContainsFunc(c.SigningKeys, func(k *SigningKey) bool { return k.ID == key.ID }) {
+			errs = append(errs, fmt.Errorf("signing key %s: is there twice", path))
 		}
 		c.SigningKeys = append(c.SigningKeys, key)
+	}
+	loaded := len(errs) == 0 && !c.withoutKeys
+	for algorithm, kind := range c.NeedsKeys() {
+		if loaded && c.SigningKey(algorithm) == nil {
+			errs = append(errs, fmt.Errorf("signing_keys has no %s key, which app %q needs", kind.Type, kind.App))
+		}
 	}
 	var err error
 	if r := c.Replica; r != nil {
 		if r.Listen == "" {
 			r.Listen = ":9443"
 		}
-		if r.Key, r.PortalKey, err = loadPair(r.KeyFile, r.PortalKeyText); err != nil {
+		if r.Key, r.PortalKey, err = c.loadPair(r.KeyFile, r.PortalKeyText); err != nil {
 			errs = append(errs, fmt.Errorf("replica.key and portal_key: %w", err))
 		}
 	}
@@ -318,9 +379,9 @@ func (c *Config) checkKeys() error {
 			if host, port, err := net.SplitHostPort(t.Address); err != nil || host == "" || port == "" {
 				errs = append(errs, errors.New("portal.replica.address must be a host and port"))
 			}
-			if t.Key, t.ReplicaKey, err = loadPair(t.KeyFile, t.ReplicaKeyText); err != nil {
+			if t.Key, t.ReplicaKey, err = c.loadPair(t.KeyFile, t.ReplicaKeyText); err != nil {
 				errs = append(errs, fmt.Errorf("portal.replica.key and replica_key: %w", err))
-			} else if lineKey := strings.TrimSpace(c.Portal.LineKeyText); lineKey == t.Key.Public().String() || lineKey == t.ReplicaKey.String() {
+			} else if lineKey := strings.TrimSpace(c.Portal.LineKeyText); (!c.withoutKeys && lineKey == t.Key.Public().String()) || lineKey == t.ReplicaKey.String() {
 				errs = append(errs, errors.New("portal.replica: neither key may be the line key"))
 			}
 		}
@@ -328,10 +389,31 @@ func (c *Config) checkKeys() error {
 	return errors.Join(errs...)
 }
 
+// NeededKey is a kind of signing key, and the first app that needs it.
+type NeededKey struct{ Type, App string }
+
+// NeedsKeys returns what signing_keys must hold for the apps.
+func (c *Config) NeedsKeys() map[jose.SignatureAlgorithm]NeededKey {
+	needed := map[jose.SignatureAlgorithm]NeededKey{}
+	for _, app := range c.Apps {
+		if _, known := needed[app.Algorithm()]; !known && (app.IDTokenAlgorithm != "" || len(app.KeyTexts) > 0) { // checkApps asks the others
+			needed[app.Algorithm()] = NeededKey{keyTypes[app.Algorithm()], app.ID}
+		}
+	}
+	return needed
+}
+
 // loadPair loads this server's private key from a file, and the other server's public key.
-func loadPair(file, other string) (*hybrid.PrivateKey, *hybrid.PublicKey, error) {
+func (c *Config) loadPair(file, other string) (*hybrid.PrivateKey, *hybrid.PublicKey, error) {
 	if strings.HasPrefix(file, "symbolon-") {
 		return nil, nil, errors.New("key must be a file, not the key itself") // which an error must not repeat
+	}
+	if c.withoutKeys {
+		if file == "" {
+			return nil, nil, errors.New("key is required")
+		}
+		public, err := hybrid.ParsePublicKey(other)
+		return nil, public, err
 	}
 	text, err := os.ReadFile(file) //nolint:gosec // the path is the deploy's own setting
 	if err != nil {
@@ -349,33 +431,6 @@ func loadPair(file, other string) (*hybrid.PrivateKey, *hybrid.PublicKey, error)
 		return nil, nil, errors.New("the other server's public key is this server's own")
 	}
 	return own, public, nil
-}
-
-// loadRSA reads a signing key, and refuses a weak one.
-func loadRSA(path string) (*rsa.PrivateKey, error) {
-	text, err := os.ReadFile(path) //nolint:gosec // the path is the deploy's own setting
-	if err != nil {
-		return nil, err
-	}
-	block, _ := pem.Decode(text)
-	if block == nil || block.Type != "PRIVATE KEY" {
-		return nil, errors.New("not a PKCS #8 PEM file")
-	}
-	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	if err != nil {
-		return nil, err
-	}
-	key, ok := parsed.(*rsa.PrivateKey)
-	if !ok || key.N.BitLen() < 3072 {
-		return nil, errors.New("must be RSA with at least 3072 bits")
-	}
-	return key, nil
-}
-
-// KeyID names a signing key by its public half.
-func KeyID(key *rsa.PrivateKey) string {
-	sum := sha256.Sum256(x509.MarshalPKCS1PublicKey(&key.PublicKey))
-	return hex.EncodeToString(sum[:8])
 }
 
 // checkApps reads each app's secret hash, and refuses settings that would weaken its sign-in.
@@ -398,14 +453,37 @@ func (c *Config) checkApps() error {
 		} else if err := tooLong(app.Session, app.AllowLongSession); err != nil {
 			fail("%w", err)
 		}
-		if app.Public {
-			if app.SecretText != "" || app.LegacyWithoutPKCE {
-				fail("a public app has no secret_sha256, and always needs PKCE")
+		for _, text := range app.KeyTexts {
+			key, err := parseAppKey(text)
+			if err != nil {
+				fail("keys: %w", err)
 			}
-		} else if sum, err := hex.DecodeString(app.SecretText); err != nil || len(sum) != sha256.Size {
-			fail("secret_sha256 must be the hash that `symbolon keygen secret` prints") // not repeated: it may be the secret
-		} else {
+			app.Keys = append(app.Keys, key)
+		}
+		switch {
+		case app.Public:
+			if app.KeyTexts != nil || app.SecretText != "" || app.LegacyWithoutPKCE || app.LegacyWithoutPAR != nil {
+				fail("a public app has no keys, secret_sha256 or legacy_without_par, and always needs PKCE")
+			}
+		case len(app.KeyTexts) > 0:
+			if app.SecretText != "" {
+				fail("set keys or secret_sha256, not both: a secret beside the keys would let in whoever sees it")
+			}
+		case app.SecretText == "":
+			fail("keys is required, from `symbolon keygen app`. For an app that can't sign, set secret_sha256 or public")
+		default:
+			sum, err := hex.DecodeString(app.SecretText)
+			if err != nil || len(sum) != sha256.Size {
+				fail("secret_sha256 must be the hash that `symbolon keygen secret` prints") // not repeated: it may be the secret
+				break
+			}
 			app.SecretHash = [sha256.Size]byte(sum)
+		}
+		if missing := app.undecided(); (app.Public || app.SecretText != "") && len(missing) > 0 {
+			fail("an app without keys must say what else it can't do. If it can do none of it, add:\n%s", strings.Join(missing, "\n"))
+		}
+		if keyTypes[app.Algorithm()] == "" {
+			fail("id_token_algorithm must be one of %q", slices.Sorted(maps.Keys(keyTypes)))
 		}
 		for _, id := range app.Audience {
 			if other := c.App(id); other == nil || other.Public {
@@ -438,4 +516,22 @@ func (c *Config) App(id string) *App {
 		}
 	}
 	return nil
+}
+
+// undecided returns a line for each strict default that the file neither accepts nor turns off. An app without keys is seldom
+// able to do the rest, and one configured before these settings existed would stop working without a word.
+func (a *App) undecided() []string {
+	var lines []string
+	for _, setting := range []struct {
+		name  string
+		value *bool
+	}{{"legacy_without_par", a.LegacyWithoutPAR}, {"legacy_without_dpop", a.LegacyWithoutDPoP}} {
+		if setting.value == nil && (!a.Public || setting.name != "legacy_without_par") {
+			lines = append(lines, setting.name+" = true")
+		}
+	}
+	if a.IDTokenAlgorithm == "" {
+		lines = append(lines, `id_token_algorithm = "RS256"`)
+	}
+	return lines
 }

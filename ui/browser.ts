@@ -64,6 +64,9 @@ replica_key = "${publicKey(replicaKey)}"
 id = "notes"
 name = "Notes"
 secret_sha256 = "${"a1".repeat(32)}"
+legacy_without_par = true
+legacy_without_dpop = true
+id_token_algorithm = "EdDSA"
 redirect_uris = ["${app}"]
 legacy_without_pkce = true
 `);

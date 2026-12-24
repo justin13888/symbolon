@@ -10,6 +10,7 @@ import (
 
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/telemetry"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
@@ -26,7 +27,7 @@ func setup(t *testing.T) *Service {
 	testkit.Seed(t, func(a accounts.Account, line string) error {
 		return s.SetAccount(t.Context(), a, store.Line{ID: line, Created: time.Now().Add(-time.Hour).UnixMilli()})
 	})
-	service, err := New(c, s)
+	service, err := New(c, s, &telemetry.Recorder{})
 	if err != nil {
 		t.Fatal(err)
 	}

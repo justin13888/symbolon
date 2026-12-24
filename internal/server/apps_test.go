@@ -67,30 +67,36 @@ func TestTokenEndpointRefuses(t *testing.T) {
 	_, session := b.signIn(testkit.Issuer, key)
 	code := func() string { return b.open(b.begin(), session) }
 	good := s.token(t, testkit.Secret, "code", code())
+	s.config.App("notes").LegacyWithoutPKCE = true
 
 	for name, tt := range map[string]struct {
 		secret string
 		pairs  []string
 	}{
-		"wrong secret":          {"wrong", []string{"code", code()}},
-		"wrong verifier":        {testkit.Secret, []string{"code", code(), "code_verifier", strings.Repeat("x", 43)}},
-		"wrong redirect URI":    {testkit.Secret, []string{"code", code(), "redirect_uri", "https://notes.example.com/other"}},
-		"another app's code":    {testkit.Secret, []string{"code", code(), "client", "short"}},
-		"made-up code":          {testkit.Secret, []string{"code", "x"}},
-		"refresh, wrong secret": {"wrong", []string{"grant_type", "refresh_token", "refresh_token", good.Refresh}},
-		"refresh, another app":  {testkit.Secret, []string{"grant_type", "refresh_token", "refresh_token", good.Refresh, "client", "short"}},
-		"refresh, access token": {testkit.Secret, []string{"grant_type", "refresh_token", "refresh_token", good.Access}},
-		"refresh, more scopes":  {testkit.Secret, []string{"grant_type", "refresh_token", "refresh_token", good.Refresh, "scope", "openid admin"}},
-		"client credentials":    {testkit.Secret, []string{"grant_type", "client_credentials"}},
-		"token exchange":        {testkit.Secret, []string{"grant_type", "urn:ietf:params:oauth:grant-type:token-exchange", "subject_token", good.Access}},
-		"JWT bearer":            {testkit.Secret, []string{"grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion", good.ID}},
-		"a client assertion":    {testkit.Secret, []string{"code", code(), "client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", "client_assertion", good.ID}},
+		"wrong secret":           {"wrong", []string{"code", code()}},
+		"wrong verifier":         {testkit.Secret, []string{"code", code(), "code_verifier", strings.Repeat("x", 43)}},
+		"wrong redirect URI":     {testkit.Secret, []string{"code", code(), "redirect_uri", "https://notes.example.com/other"}},
+		"another app's code":     {testkit.Secret, []string{"code", code(), "client", "short"}},
+		"verifier, no challenge": {testkit.Secret, []string{"code", b.open(b.begin("code_challenge", "", "code_challenge_method", ""), session)}},
+		"made-up code":           {testkit.Secret, []string{"code", "x"}},
+		"refresh, wrong secret":  {"wrong", []string{"grant_type", "refresh_token", "refresh_token", good.Refresh}},
+		"refresh, another app":   {testkit.Secret, []string{"grant_type", "refresh_token", "refresh_token", good.Refresh, "client", "short"}},
+		"refresh, access token":  {testkit.Secret, []string{"grant_type", "refresh_token", "refresh_token", good.Access}},
+		"refresh, more scopes":   {testkit.Secret, []string{"grant_type", "refresh_token", "refresh_token", good.Refresh, "scope", "openid admin"}},
+		"password":               {testkit.Secret, []string{"grant_type", "password", "username", "ada", "password", "x"}},
+		"client credentials":     {testkit.Secret, []string{"grant_type", "client_credentials"}},
+		"token exchange":         {testkit.Secret, []string{"grant_type", "urn:ietf:params:oauth:grant-type:token-exchange", "subject_token", good.Access}},
+		"JWT bearer":             {testkit.Secret, []string{"grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion", good.ID}},
+		"a client assertion":     {testkit.Secret, []string{"code", code(), "client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", "client_assertion", good.ID}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := s.token(t, tt.secret, tt.pairs...); got.Error == "" || got.Access != "" || got.ID != "" {
 				t.Errorf("got %+v", got)
 			}
 		})
+	}
+	if got := s.token(t, testkit.Secret, "code", code(), "code_verifier", ""); got.Error != "invalid_grant" {
+		t.Errorf("no verifier: got %+v", got)
 	}
 	if status, _ := s.userinfo(t, good.Access); status != http.StatusOK {
 		t.Errorf("the good token stopped working: %d", status)
@@ -190,6 +196,9 @@ func TestAuthorizeRefuses(t *testing.T) {
 			}
 			// Flows that answer in the fragment get their errors there too.
 			fragment, _ := url.ParseQuery(next.Fragment)
+			if fragment.Get("error") == "" && (next.Query().Get("iss") != testkit.Issuer || next.Query().Get("state") != "state") {
+				t.Errorf("the error doesn't say whose it is: %v", next)
+			}
 			if got := next.Query().Get("error") + fragment.Get("error"); got != tt.error {
 				t.Errorf("got %q, want %q", got, tt.error)
 			}
@@ -547,7 +556,13 @@ func TestDatabaseHoldsNoSecret(t *testing.T) {
 	secrets["second access token"], secrets["refresh token"] = second.Access, second.Refresh
 	secrets["machine token"] = s.machine(t, "backup", testkit.Secret, "notes").Access
 
-	if len(secrets) != 13 {
+	address, _ := url.Parse(s.push(t, nil))
+	secrets["pushed request"] = strings.TrimPrefix(address.Query().Get("request_uri"), "urn:ietf:params:oauth:request_uri:")
+	code := s.ledger(t, b, session)
+	_, bound := s.redeem(t, []string{prove(t, testkit.AppKey, "POST", "/oauth/token")}, code)
+	secrets["bound access token"], secrets["bound refresh token"] = bound["access_token"].(string), bound["refresh_token"].(string)
+
+	if len(secrets) != 16 {
 		t.Errorf("only %d secrets", len(secrets))
 	}
 	for _, file := range []string{s.config.Database, s.config.Database + "-wal"} {
@@ -633,12 +648,22 @@ func TestOnlyWhatIsNeededIsServed(t *testing.T) {
 	}
 	for name, want := range (fields{
 		"issuer": testkit.Issuer, "response_types_supported": []any{"code"}, "grant_types_supported": []any{"authorization_code", "refresh_token", "client_credentials"},
-		"code_challenge_methods_supported": []any{"S256"}, "token_endpoint_auth_methods_supported": []any{"client_secret_basic", "client_secret_post", "none"}, "id_token_signing_alg_values_supported": []any{"RS256"},
+		"code_challenge_methods_supported": []any{"S256"}, "token_endpoint_auth_methods_supported": []any{"private_key_jwt", "client_secret_basic", "client_secret_post", "none"}, "id_token_signing_alg_values_supported": []any{"EdDSA", "RS256"},
+		"pushed_authorization_request_endpoint": testkit.Issuer + "/oauth/par", "require_pushed_authorization_requests": false, "request_uri_parameter_supported": false,
+		"dpop_signing_alg_values_supported": []any{"EdDSA"}, "token_endpoint_auth_signing_alg_values_supported": []any{"EdDSA"}, "authorization_response_iss_parameter_supported": true,
 		"introspection_endpoint": testkit.Issuer + "/oauth/introspect", "revocation_endpoint": testkit.Issuer + "/oauth/revoke", "device_authorization_endpoint": nil, "registration_endpoint": nil,
 	}) {
 		if !reflect.DeepEqual(discovery[name], want) {
 			t.Errorf("%s: got %v, want %v", name, discovery[name], want)
 		}
+	}
+	for name, value := range discovery {
+		if list, ok := value.([]any); ok && len(list) == 0 {
+			t.Errorf("%s is empty", name)
+		}
+	}
+	if _, _, same := b.get(testkit.Issuer + "/.well-known/oauth-authorization-server"); same != body {
+		t.Errorf("RFC 8414's address says something else: %s", same)
 	}
 	for _, path := range []string{"/revoke", "/device_authorization", "/metrics", "/snapshot", "/healthz", "/recover"} {
 		if status, _, _ := b.get(testkit.Issuer + path); status != http.StatusNotFound {

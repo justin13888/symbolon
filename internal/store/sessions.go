@@ -140,7 +140,7 @@ func (s *Store) EndEverything(ctx context.Context) (sessions int64, err error) {
 		if err != nil {
 			return err
 		}
-		for _, end := range []string{"DELETE FROM machine_tokens", "DELETE FROM requests", "DELETE FROM ceremonies"} {
+		for _, end := range []string{"DELETE FROM machine_tokens", "DELETE FROM requests", "DELETE FROM pushed", "DELETE FROM ceremonies"} {
 			if _, err := tx.ExecContext(ctx, end); err != nil {
 				return err
 			}

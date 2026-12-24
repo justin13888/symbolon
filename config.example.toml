@@ -10,8 +10,9 @@ session = "12h"
 # Needed for a session over 24h, here and for an app. `symbolon check` warns about it, as about every weaker choice.
 allow_long_session = false
 database = "/data/symbolon.db"
-# `symbolon keygen signing`. The first signs; the others are still accepted, for rotation.
-signing_keys = ["/etc/symbolon/signing.pem"]
+# `symbolon keygen signing` makes an Ed25519 key, and with `--algorithm RS256` an RSA key for the apps with id_token_algorithm = "RS256". The first
+# of each kind signs. Apps still accept what the others signed, for rotation.
+signing_keys = ["/etc/symbolon/signing.pem", "/etc/symbolon/signing-rsa.pem"]
 listen = ":8080"
 # Health and metrics. Never expose it.
 internal_listen = ":9090"
@@ -49,29 +50,38 @@ replica_key = "symbolon-public-v1.…"
 # still get in. Without it, the replica works from its last copy for as long as the portal is gone.
 # max_staleness = "72h"
 
+# An app with every protection: it signs in with a key, pushes its requests, and binds its tokens to a key (DPoP).
 [[app]]
 id = "notes"
 name = "Notes"
-# The SHA-256 of the app's secret. `symbolon keygen secret` prints both. Never choose a secret yourself: this hash is fast
-# to try guesses against, so only a random one of 32 bytes or more is safe behind it.
-secret_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+# The public half of each key it may sign with. `symbolon keygen app` prints both halves. Two at once let it change over.
+keys = ['{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}']
 redirect_uris = ["https://notes.example.com/callback"]
 post_logout_redirect_uris = ["https://notes.example.com/"]
 session = "720h"
 allow_long_session = true
-# For an app that can't send a PKCE challenge.
-legacy_without_pkce = false
-# Other apps that take this one's access tokens, each with a secret of its own to ask about them at `/oauth/introspect`.
-# The person needs access to both. To any other app that asks there, such a token is worth nothing. But whoever holds one
+# Other apps that take this one's access tokens, each with a key or secret of its own to ask about them at `/oauth/introspect`.
+# The person needs access to both. To any other app that asks there, such a token is worth nothing. But whoever can use one
 # can read `/userinfo` with it.
 audience = ["mail"]
 # Tells the app, in the ID token's claim `apps`, every app in the person's account.
 tell_apps = false
 
+# An app that can't do that. It must say what it goes without, each in its own line. docs/deployment.md says what each costs.
 [[app]]
 id = "mail"
 name = "Mail"
+# The SHA-256 of the app's secret. `symbolon keygen secret` prints both. Never choose a secret yourself: this hash is fast
+# to try guesses against, so only a random one of 32 bytes or more is safe behind it.
 secret_sha256 = "1111111111111111111111111111111111111111111111111111111111111111"
+# It sends its sign-in requests through the browser, not ahead of it.
+legacy_without_par = true
+# Its tokens work for whoever holds them. It gets a new refresh token each time instead, and using one twice ends its access.
+legacy_without_dpop = true
+# It needs ID tokens signed with RS256, not EdDSA.
+id_token_algorithm = "RS256"
+# It can't send a PKCE challenge. Unlike the others, this may be left out.
+legacy_without_pkce = false
 redirect_uris = ["https://mail.example.com/callback"]
 
 # An app on people's own devices, such as a mail client. It can't keep a secret, so any program there can claim to be it, and
@@ -80,6 +90,8 @@ redirect_uris = ["https://mail.example.com/callback"]
 id = "mail-client"
 name = "Mail client"
 public = true
+legacy_without_dpop = true
+id_token_algorithm = "RS256"
 audience = ["mail"]
 # Any port of an address on the device matches. A scheme must be named after a domain.
 redirect_uris = ["http://127.0.0.1/", "com.example.mail:/callback"]

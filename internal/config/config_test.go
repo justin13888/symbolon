@@ -1,6 +1,7 @@
 package config
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-jose/go-jose/v4"
 
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/hybrid"
@@ -29,10 +32,23 @@ func TestLoad(t *testing.T) {
 	key, _ := rsa.GenerateKey(rand.Reader, 3072)
 	der, _ := x509.MarshalPKCS8PrivateKey(key)
 	signing := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	_, edKey, _ := ed25519.GenerateKey(rand.Reader)
+	der, _ = x509.MarshalPKCS8PrivateKey(edKey)
+	ed := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	weakKey, _ := rsa.GenerateKey(rand.Reader, 2048)
+	der, _ = x509.MarshalPKCS8PrivateKey(weakKey)
+	weak := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 	recovery, _ := hybrid.GenerateKey()
 	sync, _ := hybrid.GenerateKey()
 	replica, _ := hybrid.GenerateKey()
 
+	const undecided = "legacy_without_par = true\nlegacy_without_dpop = true\nid_token_algorithm = \"RS256\"\n"
+	const public = "public = true\nlegacy_without_dpop = false\nid_token_algorithm = \"RS256\"\n"
+	app, appKey, _ := ed25519.GenerateKey(rand.Reader)
+	jwk := func(key any) string {
+		text, _ := jose.JSONWebKey{Key: key}.MarshalJSON()
+		return "keys = ['" + string(text) + "']\n"
+	}
 	valid := `
 issuer = "https://auth.example.com"
 rp_id = "example.com"
@@ -52,11 +68,11 @@ replica_key = "` + replica.Public().String() + `"
 [[app]]
 id = "notes"
 name = "Notes"
-secret_sha256 = "` + strings.Repeat("a1", 32) + `"
+` + undecided + `secret_sha256 = "` + strings.Repeat("a1", 32) + `"
 redirect_uris = ["https://notes.example.com/callback"]
 `
 	portalTable := valid[strings.Index(valid, "[portal]"):strings.Index(valid, "[[app]]")]
-	proof := valid[strings.Index(valid, "secret_sha256"):]
+	proof := valid[strings.Index(valid, "legacy_without_par"):]
 	tests := []struct {
 		name, old, new, want string
 	}{
@@ -75,14 +91,27 @@ redirect_uris = ["https://notes.example.com/callback"]
 		{"portal and replica", "[[app]]", "[replica]\nkey = \"\"\n[[app]]", "exactly one"},
 		{"bad accent", `name = "Example"`, "name = \"Example\"\naccent = \"red;\"", "brand.accent"},
 		{"http redirect", "https://notes", "http://notes", "must be an https URL"},
-		{"a public app", proof, "public = true\nredirect_uris = [\"http://[::1]/\", \"com.example.notes:/x\"]", ""},
-		{"a public app with a secret", "secret_sha256", "public = true\nsecret_sha256", "has no secret_sha256"},
-		{"a public app without PKCE", "secret_sha256", "public = true\nlegacy_without_pkce = true\n#", "always needs PKCE"},
-		{"a public app elsewhere over http", proof, "public = true\nredirect_uris = [\"http://192.0.2.1/\"]", "must be an https URL"},
-		{"a scheme anyone could pick", proof, "public = true\nredirect_uris = [\"notes:/x\"]", "must be an https URL"},
+		{"a public app", proof, public + "redirect_uris = [\"http://[::1]/\", \"com.example.notes:/x\"]", ""},
+		{"a public app with a secret", undecided + "secret_sha256", public + "secret_sha256", "has no keys, secret_sha256"},
+		{"an app from before", undecided, "", "it can do none of it, add:\n" + strings.TrimSpace(undecided)},
+		{"an app that says half", "legacy_without_par = true\n", "", "add:\nlegacy_without_par = true"},
+		{"a public app from before", proof, "public = true\nredirect_uris = [\"http://[::1]/\"]", "add:\nlegacy_without_dpop = true\nid_token_algorithm = \"RS256\""},
+		{"a public app that would push", proof, public + "legacy_without_par = false\nredirect_uris = [\"http://[::1]/\"]", "has no keys, secret_sha256 or legacy_without_par"},
+		{"a strict app", proof, jwk(app) + "redirect_uris = [\"https://notes.example.com/callback\"]", "signing_keys has no Ed25519 key, which app \"notes\" needs"},
+		{"a strict app with RSA", proof, jwk(app) + "id_token_algorithm = \"RS256\"\nredirect_uris = [\"https://notes.example.com/callback\"]", ""},
+		{"a signing key twice", "signing.pem\"]", "signing.pem\", \"{dir}/signing.pem\"]", "is there twice"},
+		{"a weak signing key", "signing.pem\"]", "weak.pem\"]", "at least 3072 bits"},
+		{"a strict app and a signing key", "signing.pem\"]", "signing.pem\", \"{dir}/new.pem\"]\n#", ""},
+		{"an app's private key", proof, jwk(appKey) + "id_token_algorithm = \"RS256\"\n", "keys: must be the public half"},
+		{"an app's RSA key", proof, jwk(&key.PublicKey) + "id_token_algorithm = \"RS256\"\n", "keys: must be the public half of an Ed25519 key"},
+		{"an app with a key and a secret", undecided, jwk(app) + undecided, "not both"},
+		{"an app with nothing", proof, "redirect_uris = [\"https://notes.example.com/callback\"]", "keys is required"},
+		{"a public app without PKCE", undecided + "secret_sha256", public + "legacy_without_pkce = true\n#", "always needs PKCE"},
+		{"a public app elsewhere over http", proof, public + "redirect_uris = [\"http://192.0.2.1/\"]", "must be an https URL"},
+		{"a scheme anyone could pick", proof, public + "redirect_uris = [\"notes:/x\"]", "must be an https URL"},
 		{"a device's address with a secret", "https://notes.example.com/callback", "http://127.0.0.1/", "must be an https URL"},
 		{"an unknown audience", "secret_sha256", "audience = [\"mail\"]\nsecret_sha256", "must be another app"},
-		{"no secret", "secret_sha256", "# secret_sha256", "secret_sha256 must be"},
+		{"no secret", "secret_sha256", "# secret_sha256", "keys is required"},
 		{"a secret instead of its hash", strings.Repeat("a1", 32), "a secret of at least 32 characters", "secret_sha256 must be"},
 		{"a short hash", strings.Repeat("a1", 32), strings.Repeat("a1", 31), "secret_sha256 must be"},
 		{"a secret's file", "secret_sha256", "secret", "unknown setting app.secret"},
@@ -104,6 +133,8 @@ redirect_uris = ["https://notes.example.com/callback"]
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			write(t, dir, "signing.pem", signing)
+			write(t, dir, "new.pem", ed)
+			write(t, dir, "weak.pem", weak)
 			write(t, dir, "sync.key", sync.Encode())
 			write(t, dir, "line.key", recovery.Encode())
 			write(t, dir, "config.toml", strings.ReplaceAll(strings.Replace(valid, tt.old, tt.new, 1), "{dir}", dir))
@@ -112,7 +143,7 @@ redirect_uris = ["https://notes.example.com/callback"]
 				if err == nil || !strings.Contains(err.Error(), tt.want) {
 					t.Fatalf("got %v, want an error with %q", err, tt.want)
 				}
-				if strings.Contains(err.Error(), sync.Encode()) || strings.Contains(err.Error(), "a secret of") {
+				if strings.Contains(err.Error(), sync.Encode()) || strings.Contains(err.Error(), "a secret of") || strings.Contains(err.Error(), `"d":`) {
 					t.Error("the error holds a secret")
 				}
 				return
@@ -131,6 +162,54 @@ redirect_uris = ["https://notes.example.com/callback"]
 	}
 }
 
+// A deploy's own tests have the file, but not the keys.
+func TestLoadWithoutKeys(t *testing.T) {
+	own, _ := hybrid.GenerateKey()
+	other, _ := hybrid.GenerateKey()
+	text := `
+issuer = "https://auth.example.com"
+rp_id = "example.com"
+session = "12h"
+database = "symbolon.db"
+signing_keys = ["/nowhere/signing.pem"]
+[brand]
+name = "Example"
+[replica]
+key = "/nowhere/replica.key"
+portal_key = "` + other.Public().String() + `"
+[[app]]
+id = "notes"
+name = "Notes"
+legacy_without_par = true
+legacy_without_dpop = true
+id_token_algorithm = "RS256"
+secret_sha256 = "` + strings.Repeat("a1", 32) + `"
+redirect_uris = ["https://notes.example.com/callback"]
+`
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	write(t, dir, "config.toml", text)
+	c, err := LoadWithoutKeys(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if needed := c.NeedsKeys(); len(needed) != 1 || needed[jose.RS256] != (NeededKey{"RSA", "notes"}) {
+		t.Errorf("needs %v", needed)
+	}
+	if _, err := Load(path); err == nil {
+		t.Error("a server could start without its keys")
+	}
+	for name, broken := range map[string]string{
+		"a missing line": strings.Replace(text, "id_token_algorithm = \"RS256\"\n", "", 1),
+		"a private key":  strings.Replace(text, other.Public().String(), own.Encode(), 1),
+	} {
+		write(t, dir, "config.toml", broken)
+		if _, err := LoadWithoutKeys(path); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 func TestWarnings(t *testing.T) {
 	long := Duration(25 * time.Hour)
 	c := Config{Session: Duration(24 * time.Hour), Apps: []*App{{ID: "a", Session: Duration(24 * time.Hour)}}}
@@ -139,6 +218,11 @@ func TestWarnings(t *testing.T) {
 	}
 	c.Apps = append(c.Apps, &App{ID: "b", Session: long}, &App{ID: "c", Session: 1, LegacyWithoutPKCE: true}, &App{ID: "d", Session: 1, Public: true})
 	if got := strings.Join(c.Warnings(), "\n"); strings.Count(got, "\n") != 2 || !strings.Contains(got, `"d": public`) || !strings.Contains(got, `"b": session`) || !strings.Contains(got, `"c": legacy_without_pkce`) {
+		t.Errorf("got %q", got)
+	}
+	yes := true
+	weak := Config{Apps: []*App{{ID: "e", SecretText: "x", LegacyWithoutPAR: &yes, LegacyWithoutDPoP: &yes, IDTokenAlgorithm: jose.RS256}}}
+	if got := strings.Join(weak.Warnings(), "\n"); strings.Count(got, `app "e": `) != 4 || !strings.Contains(got, "secret_sha256") || !strings.Contains(got, "without_par") || !strings.Contains(got, "without_dpop") || !strings.Contains(got, "RS256") {
 		t.Errorf("got %q", got)
 	}
 	c.Session = long

@@ -59,7 +59,7 @@ func (s *Server) prepare() error {
 		target = s.config.Portal.Target
 	}
 	s.sender = snapshot.NewSender(target, s.store, s.events)
-	passkeys, err := passkey.New(s.config, s.store)
+	passkeys, err := passkey.New(s.config, s.store, s.events)
 	if err != nil {
 		return err
 	}
@@ -115,8 +115,11 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 				gauges[fmt.Sprintf("symbolon_machine_secret_expires_timestamp_seconds{account=%q}", a.ID)] = float64(max(last.Unix(), 0))
 			}
 		}
+		for algorithm, count := range passkey.Count(state.Passkeys) {
+			gauges[telemetry.Series("symbolon_passkeys", "alg", algorithm)] = float64(count)
+		}
 		for _, key := range s.config.SigningKeys {
-			gauges[fmt.Sprintf("symbolon_signing_key_info{kid=%q}", config.KeyID(key))] = 1
+			gauges[telemetry.Series("symbolon_signing_key_info", "kid", key.ID, "alg", string(key.Algorithm))] = 1
 		}
 		if s.config.Portal != nil && s.config.Portal.Target != nil {
 			attempted, last := s.sender.Last()

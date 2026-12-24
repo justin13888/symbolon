@@ -4,13 +4,12 @@ package provider
 
 import (
 	"context"
-	"crypto/hkdf"
-	"crypto/sha256"
-	"crypto/x509"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
+	"github.com/go-jose/go-jose/v4"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 	"github.com/zitadel/oidc/v3/pkg/op"
 
@@ -41,30 +40,33 @@ func Browser(ctx context.Context) string {
 
 // New returns the provider for the configured issuer and apps.
 func New(c *config.Config, s *store.Store, events *telemetry.Recorder) (*Provider, error) {
-	// Access tokens are encrypted only to make their ID unguessable, so their key needs no separate secret.
-	secret, err := hkdf.Key(sha256.New, x509.MarshalPKCS1PrivateKey(c.SigningKeys[0]), nil, "symbolon access token", 32)
-	if err != nil {
-		return nil, err
-	}
-	var options []op.Option
+	storage := &storage{c, s, events}
+	options := []op.Option{op.WithCrypto(unguessable{}), op.WithIDTokenHintVerifierOpts(op.WithSupportedIDTokenHintSigningAlgorithms(storage.algorithms()...))}
 	if c.Insecure() {
 		options = append(options, op.WithAllowInsecure())
 	}
-	storage := &storage{c, s, events}
 	provider, err := op.NewProvider(&op.Config{
-		CryptoKey:                [32]byte(secret),
-		CryptoKeyId:              config.KeyID(c.SigningKeys[0]),
 		DefaultLogoutRedirectURI: c.Issuer + "/",
 		CodeMethodS256:           true,
-		AuthMethodPost:           true,
-		GrantTypeRefreshToken:    true,
 		SupportedScopes:          []string{oidc.ScopeOpenID, oidc.ScopeProfile, oidc.ScopeEmail, oidc.ScopeOfflineAccess},
 		SupportedClaims:          []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "amr", "name", "preferred_username", "email", "email_verified", "groups", "attributes", "apps"},
 
 		AuthorizationResponseIssParameterSupported: true,
 	}, storage, op.StaticIssuer(c.Issuer), options...)
-	return &Provider{provider, storage}, err
+	p := &Provider{provider, storage}
+	p.declare()
+	return p, err
 }
+
+// unguessable makes codes for the library. The store finds a code by its hash, so there's nothing in it to encrypt, and no key
+// whose rotation would end it.
+type unguessable struct{}
+
+// Encrypt returns a random text, whatever it's for.
+func (unguessable) Encrypt(string) (string, error) { return store.NewToken(), nil }
+
+// Decrypt has nothing to find in a random text.
+func (unguessable) Decrypt(string) (string, error) { return "", errUnsupported }
 
 // Handle adds the protocol's endpoints to mux. The library's own router also serves flows this server doesn't have.
 func (p *Provider) Handle(mux *http.ServeMux) {
@@ -73,26 +75,19 @@ func (p *Provider) Handle(mux *http.ServeMux) {
 			handler(w, r.WithContext(op.ContextWithIssuer(r.Context(), p.storage.config.Issuer)))
 		}))
 	}
-	authorize := func(w http.ResponseWriter, r *http.Request) { op.Authorize(w, r, p.op) }
 	endSession := func(w http.ResponseWriter, r *http.Request) { op.EndSession(w, r, p.op) }
-	userinfo := func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Has("access_token") {
-			http.Error(w, "send the token in the header", http.StatusBadRequest) // an address ends up in logs
-			return
-		}
-		op.Userinfo(w, r, p.op)
-	}
-
 	handle("GET "+oidc.DiscoveryEndpoint, p.discovery)
+	handle("GET /.well-known/oauth-authorization-server", p.discovery) // the same, where RFC 8414 looks for it
 	handle("GET /keys", func(w http.ResponseWriter, r *http.Request) { op.Keys(w, r, p.storage) })
-	handle("GET /authorize", authorize)
+	handle("GET /authorize", p.authorize)
 	handle("POST /authorize", asGet)
 	handle("GET /authorize/callback", func(w http.ResponseWriter, r *http.Request) { op.AuthorizeCallback(w, r, p.op) })
+	handle("POST "+pushing, p.push)
 	handle("POST /oauth/token", p.token)
 	handle("POST "+introspection, p.introspect)
 	handle("POST "+revocation, p.revoke)
-	handle("GET /userinfo", userinfo)
-	handle("POST /userinfo", userinfo)
+	handle("GET /userinfo", p.userinfo)
+	handle("POST /userinfo", p.userinfo)
 	handle("GET /end_session", endSession)
 	handle("POST /end_session", asGet)
 }
@@ -106,33 +101,41 @@ func asGet(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, r.URL.Path+"?"+r.Form.Encode(), http.StatusSeeOther) //nolint:gosec // the mux matched this exact path
 }
 
+// metadata is what the library's description of a server leaves out.
+type metadata struct {
+	*oidc.DiscoveryConfiguration
+	Pushing     string                    `json:"pushed_authorization_request_endpoint"`
+	MustPush    bool                      `json:"require_pushed_authorization_requests"`
+	ProofSigned []jose.SignatureAlgorithm `json:"dpop_signing_alg_values_supported"`
+}
+
 // discovery describes this server to apps. It leaves out what the library could do but this server doesn't.
 func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 	d := op.CreateDiscoveryConfig(r.Context(), p.op, p.storage)
 	d.ResponseTypesSupported = []string{string(oidc.ResponseTypeCode)}
+	d.ResponseModesSupported = []string{string(oidc.ResponseModeQuery)}
 	d.GrantTypesSupported = []oidc.GrantType{oidc.GrantTypeCode, oidc.GrantTypeRefreshToken, oidc.GrantTypeClientCredentials}
 	d.DeviceAuthorizationEndpoint = ""
 	d.RevocationEndpoint = p.storage.config.Issuer + revocation
-	d.RevocationEndpointAuthMethodsSupported = []oidc.AuthMethod{oidc.AuthMethodBasic, oidc.AuthMethodPost, oidc.AuthMethodNone}
 	d.IntrospectionEndpoint = p.storage.config.Issuer + introspection
-	d.IntrospectionEndpointAuthMethodsSupported = []oidc.AuthMethod{oidc.AuthMethodBasic, oidc.AuthMethodPost}
-	d.IntrospectionEndpointAuthSigningAlgValuesSupported, d.RevocationEndpointAuthSigningAlgValuesSupported = nil, nil
-	d.TokenEndpointAuthMethodsSupported = []oidc.AuthMethod{oidc.AuthMethodBasic, oidc.AuthMethodPost, oidc.AuthMethodNone}
-	answer(w, r, d)
+	proving := []oidc.AuthMethod{oidc.AuthMethodPrivateKeyJWT, oidc.AuthMethodBasic, oidc.AuthMethodPost}
+	d.IntrospectionEndpointAuthMethodsSupported = proving
+	d.TokenEndpointAuthMethodsSupported = append(slices.Clone(proving), oidc.AuthMethodNone)
+	d.RevocationEndpointAuthMethodsSupported = d.TokenEndpointAuthMethodsSupported
+	signed := []string{string(jose.EdDSA)}
+	d.TokenEndpointAuthSigningAlgValuesSupported = signed
+	d.IntrospectionEndpointAuthSigningAlgValuesSupported, d.RevocationEndpointAuthSigningAlgValuesSupported = signed, signed
+	exempt := slices.ContainsFunc(p.storage.config.Apps, func(app *config.App) bool { return !app.MustPush() })
+	answer(w, r, metadata{d, p.storage.config.Issuer + pushing, !exempt, algorithms})
 }
-
-// asking is the context key of a *string: the app that a token request is from, once the library has asked for it. The
-// library looks a refresh token up before it compares the two, and it alone knows how it read the app's ID.
-type asking struct{}
 
 // token trades a code, a refresh token or a machine's secret for tokens, and refuses every other grant.
 func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
-	// An address ends up in logs, and the library fails on an assertion it has no key for.
-	if r.URL.RawQuery != "" || r.PostFormValue("client_assertion_type") != "" {
-		op.RequestError(w, r, oidc.ErrInvalidRequest().WithDescription("send the client's ID and secret in the header or the form"), nil)
+	if err := readForm(r); err != nil {
+		p.refuse(w, r, err)
 		return
 	}
-	grant := oidc.GrantType(r.FormValue("grant_type"))
+	grant := oidc.GrantType(r.PostFormValue("grant_type"))
 	if grant == oidc.GrantTypeRefreshToken || grant == oidc.GrantTypeClientCredentials {
 		err := p.Fresh(r.Context())
 		if errors.Is(err, ErrStale) {
@@ -140,17 +143,24 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			op.RequestError(w, r, oidc.ErrServerError().WithParent(err), nil)
+			p.refuse(w, r, oidc.ErrServerError().WithParent(err))
 			return
 		}
 	}
 	switch grant {
-	case oidc.GrantTypeRefreshToken, oidc.GrantTypeCode:
-		op.Exchange(w, r.WithContext(context.WithValue(r.Context(), asking{}, new(string))), p.op)
+	case oidc.GrantTypeCode, oidc.GrantTypeRefreshToken:
+		tokens, err := p.trade(r, grant)
+		if err != nil {
+			p.refuse(w, r, err)
+			return
+		}
+		answer(w, r, tokens)
 	case oidc.GrantTypeClientCredentials:
 		p.machineToken(w, r)
+	case "":
+		p.refuse(w, r, oidc.ErrInvalidRequest().WithDescription("grant_type is required"))
 	default:
-		op.RequestError(w, r, oidc.ErrUnsupportedGrantType().WithDescription("%s not supported", grant), nil)
+		p.refuse(w, r, oidc.ErrUnsupportedGrantType().WithDescription("%s not supported", grant))
 	}
 }
 
@@ -223,7 +233,7 @@ func (p *Provider) Continue(ctx context.Context, r *Request, app *config.App, s 
 	if !r.accepts(app, s) {
 		return "", ErrTooOld
 	}
-	if err := p.storage.store.Continue(ctx, Browser(ctx), r.ID, s, app.ID, r.Scopes, app.SessionLength()); err != nil {
+	if err := p.storage.store.Continue(ctx, Browser(ctx), r.ID, r.Pushed, s, app.ID, r.Scopes, app.SessionLength()); err != nil {
 		return "", err
 	}
 	p.storage.events.Record(ctx, telemetry.AppOpened, "person", s.Person, "app", app.ID)
