@@ -268,10 +268,11 @@ func twice(value any) string {
 	case map[string]any:
 		seen := map[string]bool{}
 		for name, inside := range value {
-			if seen[strings.ToLower(name)] {
-				return strings.ToLower(name)
+			folded := strings.ToLower(strings.ToUpper(name)) // both, since the decoder takes ſ for s
+			if seen[folded] {
+				return folded
 			}
-			seen[strings.ToLower(name)] = true
+			seen[folded] = true
 			if name := twice(inside); name != "" {
 				return name
 			}

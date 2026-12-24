@@ -133,7 +133,7 @@ func TestParametersCount(t *testing.T) {
 		"/userinfo":         "access_token=" + got.Access,
 	} {
 		name, _, _ := strings.Cut(good[strings.LastIndex(good, "&")+1:], "=")
-		for _, again := range []string{name, strings.ToUpper(name)} {
+		for _, again := range []string{name, strings.ToUpper(name), strings.Replace(name, "s", "ſ", 1)} {
 			if status := send("POST", path, "", good+"&"+again+"=y"); status != http.StatusBadRequest {
 				t.Errorf("%s with %s twice: %d", path, again, status)
 			}
@@ -145,7 +145,7 @@ func TestParametersCount(t *testing.T) {
 		}
 	}
 	query := strings.TrimPrefix(authorize(), testkit.Issuer+"/authorize?")
-	for _, again := range []string{"&state=again", "&STATE=again"} {
+	for _, again := range []string{"&state=again", "&STATE=again", "&ſtate=again"} {
 		if status := send("GET", "/authorize", query+again, ""); status != http.StatusBadRequest {
 			t.Errorf("authorize with %s: %d", again, status)
 		}

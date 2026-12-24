@@ -98,6 +98,7 @@ redirect_uris = ["https://notes.example.com/callback"]
 		{"no redirect", "[\"https://notes.example.com/callback\"]", "[]", "redirect_uris"},
 		{"an empty fragment", "https://notes.example.com/callback", "https://notes.example.com/callback#", "without a fragment"},
 		{"a setting in two spellings", "legacy_without_dpop = true", "legacy_without_dpop = false\nLegacy_Without_Dpop = true", "legacy_without_dpop is there twice"},
+		{"a setting with an old letter", "secret_sha256", "\"ſecret_sha256\" = \"x\"\nsecret_sha256", "secret_sha256 is there twice"},
 		{"a public app", proof, public + "redirect_uris = [\"http://[::1]/\", \"http://localhost/x\", \"com.example.notes:/x\"]", ""},
 		{"a public app over FTP", proof, public + "redirect_uris = [\"ftp://localhost/x\"]", "must be an https URL"},
 		{"a public app with a secret", undecided + "secret_sha256", public + "secret_sha256", "has no keys, secret_sha256"},

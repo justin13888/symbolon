@@ -71,7 +71,7 @@ func readForm(r *http.Request) error {
 func once(sent url.Values) error {
 	seen := map[string]bool{}
 	for name, values := range sent {
-		lower := strings.ToLower(name)
+		lower := strings.ToLower(strings.ToUpper(name)) // both, since the library takes ſ for s
 		if len(values) > 1 || seen[lower] {
 			return because(repeated, oidc.ErrInvalidRequest().WithDescription("%.40q is there more than once", name))
 		}
