@@ -5,6 +5,7 @@ package peers
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,11 +14,13 @@ import (
 	"log"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/justin13888/symbolon/internal/accounts"
@@ -32,8 +35,19 @@ const (
 	interval = time.Minute
 	// firstWait is how long a server that starts waits for what it missed.
 	firstWait = 10 * time.Second
-	// maxSize bounds a message, in bytes. Every fact of a few hundred people fits.
-	maxSize = 8 << 20
+	// maxSize bounds a message, in bytes. A signed line has about 6 kB, most of it the signature, so 340 fit: an account and two
+	// passkeys each for over 100 people. After a baseline, which is one line for all of them, it's about 700.
+	maxSize = 2 << 20
+	// maxCommas bounds how many things are in one, since a few bytes of JSON can take hundreds in memory. A refusal has two or three
+	// commas and a session about ten, so 500 sessions leave room for 10,000 refusals.
+	maxCommas = 40_000
+	// maxHash bounds the name of a server's facts, which is kept.
+	maxHash = 2 * sha256.Size
+	// maxLinks bounds the connections to this server, most of which come from strangers if there are many.
+	maxLinks = 64
+	// rest is how many times as long as a message took its sender waits for the next, for at most maxRest. So one peer gets a fifth
+	// of a processor.
+	rest, maxRest = 4, 2 * time.Second
 	// A peer may be hostile, so what's kept of its answer is bounded, and checked.
 	maxSessions = 500
 	// maxID bounds the ID of a session.
@@ -42,43 +56,41 @@ const (
 
 // message is what a server says of its facts. Lines and Refusals are absent while the other one's Hash isn't known to differ.
 type message struct {
-	Hash     string              `json:"hash"`
-	Lines    list[string]        `json:"lines,omitempty"`
-	Refusals list[facts.Refusal] `json:"refusals,omitempty"`
+	Hash     string          `json:"hash"`
+	Lines    []string        `json:"lines,omitempty"`
+	Refusals []facts.Refusal `json:"refusals,omitempty"`
 	// Told reports whether Lines and Refusals are all there is.
 	Told bool `json:"told,omitempty"`
 	// End are the other server's sessions to end. Only the caller asks, and only if it has a portal, where someone would.
-	End list[string] `json:"end,omitempty"`
+	End []string `json:"end,omitempty"`
 	// Sessions are its own. Only the one that was called says, and only to one with a portal, which shows them.
-	Sessions list[store.Session] `json:"sessions,omitempty"`
+	Sessions []store.Session `json:"sessions,omitempty"`
 	// Wait is the ID of its wait for a baseline, or empty. The approver needs it for a server without a portal.
 	Wait string `json:"wait,omitempty"`
 }
 
-// maxItems is how many of one thing a message may have. A few bytes of JSON can take hundreds in memory.
-const maxItems = 100_000
-
-// list is a slice that stops reading at maxItems.
-type list[T any] []T
-
-// UnmarshalJSON reads one item after the other.
-func (l *list[T]) UnmarshalJSON(raw []byte) error {
-	in := json.NewDecoder(bytes.NewReader(raw))
-	if start, err := in.Token(); err != nil || start != json.Delim('[') {
-		return errMessage
-	}
-	for *l = nil; in.More(); {
-		var one T
-		if len(*l) == maxItems || in.Decode(&one) != nil {
-			return errMessage
-		}
-		*l = append(*l, one)
-	}
-	return nil
-}
-
 // errMessage is all that's said of a message without sense, since an error of the decoder's quotes it into the log.
 var errMessage = errors.New("the peer's message can't be read, or has too much in it")
+
+// encode returns a message as it's sent, if a peer would take it.
+func encode(m message) ([]byte, error) {
+	raw, err := json.Marshal(m)
+	if commas := bytes.Count(raw, []byte(",")); err == nil && (len(raw) > maxSize || commas > maxCommas) {
+		return nil, fmt.Errorf("%w: %d bytes and %d commas, and a peer takes %d and %d", errOutgrown, len(raw), commas, maxSize, maxCommas)
+	}
+	return raw, err
+}
+
+// decode reads a message. It counts before it makes anything of what's there.
+func decode(raw []byte) (m message, err error) {
+	if bytes.Count(raw, []byte(",")) > maxCommas || json.Unmarshal(raw, &m) != nil || len(m.Hash) > maxHash {
+		return message{}, errMessage
+	}
+	return m, nil
+}
+
+// errOutgrown means that this server has more to say than fits. A new baseline makes it less.
+var errOutgrown = errors.New("this server's facts no longer fit in a message, so sign a new baseline")
 
 // Result is how talking to a peer went, so that a monitor can tell a server that can't be reached from one that's wrong.
 type Result string
@@ -238,21 +250,15 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 	}
 	header := http.Header{callerHeader: {p.config.Issuer}, proofHeader: {base64.StdEncoding.EncodeToString(proof)}}
 	exchange := func() (answer message, err error) {
-		raw, err := json.Marshal(ask)
+		raw, err := encode(ask)
 		if err != nil {
 			return answer, err
-		}
-		if len(raw) > maxSize {
-			return answer, fmt.Errorf("the facts have %d bytes, more than a peer takes", len(raw))
 		}
 		body, err := link.exchange(ctx, http.MethodPost, header, raw)
 		if err != nil {
 			return answer, err
 		}
-		if json.Unmarshal(body, &answer) != nil {
-			return answer, errMessage
-		}
-		return answer, nil
+		return decode(body)
 	}
 	answer, err := exchange()
 	if err != nil {
@@ -287,8 +293,8 @@ func tell(known facts.Set) message {
 	return m
 }
 
-// learn checks every line that's new here, and stores what holds. A line that doesn't is dropped by itself, so that a peer with
-// another line key can still say whom to keep out.
+// learn checks every line that's new here, and stores what holds. It stops at one that doesn't, since an honest server has none, or
+// has another line key and so no other kind. Refusals count anyway, so that such a one can still say whom to keep out.
 func (p *Peers) learn(ctx context.Context, from *peer, m message) error {
 	known, _, _, err := p.store.Facts(ctx)
 	if err != nil {
@@ -310,8 +316,9 @@ func (p *Peers) learn(ctx context.Context, from *peer, m message) error {
 		}
 		if err != nil {
 			refused = err
-			continue
+			break
 		}
+		have[text] = true
 		fresh = append(fresh, *l)
 	}
 	if refused != nil {
@@ -408,9 +415,20 @@ func (p *Peers) Server() (*http.Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /facts", p.prove)
 	mux.HandleFunc("POST /facts", p.receive)
+	var open atomic.Int64
+	count := func(conn net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			if open.Add(1) > maxLinks {
+				_ = conn.Close()
+			}
+		case http.StateClosed:
+			open.Add(-1)
+		}
+	}
 	var plain http.Protocols // HTTP/2 would let one connection send many requests at once
 	plain.SetHTTP1(true)
-	return &http.Server{Protocols: &plain, Addr: p.config.Link.Listen, Handler: mux, TLSConfig: secure, ReadHeaderTimeout: linkTimeout, ErrorLog: log.New(quiet{}, "", 0)}, err
+	return &http.Server{Protocols: &plain, Addr: p.config.Link.Listen, Handler: mux, TLSConfig: secure, ReadHeaderTimeout: linkTimeout, ConnState: count, ErrorLog: log.New(quiet{}, "", 0)}, err
 }
 
 // prove signs the connection, so that the caller knows who is at this end.
@@ -441,7 +459,6 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 	// One at a time from each, so that many can't fill the memory together.
 	select {
 	case from.serving <- struct{}{}:
-		defer func() { <-from.serving }()
 	case <-time.After(turnTimeout):
 		p.events.Record(ctx, telemetry.PeerRefused, "peer", from.Name(), "error", "an earlier message of its isn't done")
 		http.Error(w, "busy", http.StatusServiceUnavailable)
@@ -449,24 +466,28 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 	}
 	var said message
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSize))
+	began := time.Now()
+	defer func() { time.AfterFunc(min(rest*time.Since(began), maxRest), func() { <-from.serving }) }()
 	if err == nil {
-		if json.Unmarshal(body, &said) != nil {
-			err = errMessage
-		}
+		said, err = decode(body)
 	}
 	if err != nil {
 		p.events.Record(ctx, telemetry.PeerRefused, "peer", from.Name(), "error", err)
 		http.Error(w, "can't read that", http.StatusBadRequest)
 		return
 	}
+	var raw []byte
 	answer, err := p.answer(ctx, from, said)
+	if err == nil {
+		raw, err = encode(answer)
+	}
 	if err != nil {
 		slog.ErrorContext(ctx, "answering a peer", "peer", from.Name(), "error", err)
 		http.Error(w, "can't answer", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(answer); err != nil {
+	if _, err := w.Write(raw); err != nil {
 		slog.WarnContext(ctx, "answering a peer", "peer", from.Name(), "error", err)
 	}
 }

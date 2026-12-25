@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/testkit"
@@ -158,6 +159,42 @@ func TestHandshakesStayOutOfTheLog(t *testing.T) {
 	}
 	if _, _ = (quiet{}).Write([]byte("http: panic serving")); !strings.Contains(logged.String(), "panic") {
 		t.Error("a fault of its own isn't logged")
+	}
+}
+
+// TestTooManyLinks has strangers hold as many connections as they like. More are closed at once, and those that end make room.
+func TestTooManyLinks(t *testing.T) {
+	first, second := testkit.Configs(t)
+	home := prepare(t, first)
+	server, err := home.Server()
+	check(t, err)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	check(t, err)
+	go func() { _ = server.ServeTLS(listener, "", "") }()
+	defer server.Close() //nolint:errcheck // a test
+	var held []net.Conn
+	for range maxLinks {
+		conn, err := tls.Dial("tcp", listener.Addr().String(), &tls.Config{InsecureSkipVerify: true})
+		check(t, err)
+		held = append(held, conn)
+	}
+	reach := func() error {
+		link, err := dial(t.Context(), listener.Addr().String(), second.Peers[0].Key)
+		if err == nil {
+			_ = link.conn.Close()
+		}
+		return err
+	}
+	if reach() == nil {
+		t.Error("one more is let in")
+	}
+	for _, conn := range held {
+		_ = conn.Close()
+	}
+	for began := time.Now(); reach() != nil; time.Sleep(10 * time.Millisecond) {
+		if time.Since(began) > 5*time.Second {
+			t.Fatal("those that ended make no room")
+		}
 	}
 }
 

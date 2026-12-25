@@ -28,6 +28,8 @@ import (
 const (
 	// maxBody bounds every request body, in bytes.
 	maxBody = 64 << 10
+	// maxCommas bounds how many things are in one, since a few bytes of JSON can take hundreds in memory. An account can't have as many.
+	maxCommas = 4 << 10
 	// signIn is the purpose of a passkey prompt that starts a session. One for an app's request names that too.
 	signIn = "sign-in"
 )
@@ -127,7 +129,7 @@ func (s *Server) headers(next http.Handler) http.Handler {
 		// Read it here, or Huma reports a connection that broke as the server's own failure.
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			body, err := io.ReadAll(r.Body)
-			if err != nil {
+			if err != nil || bytes.Count(body, []byte(",")) > maxCommas {
 				http.Error(w, "can't read the request", http.StatusBadRequest)
 				return
 			}

@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -25,6 +27,10 @@ var Version = "dev"
 
 // drain is how long to keep answering after being told to stop, while the new version takes over.
 const drain = 5 * time.Second
+
+// heap is from how much memory on Go collects garbage at once, not at twice what's in use, unless GOMEMLIMIT says otherwise. In use are
+// about 10 MiB, and the rest is what requests leave behind.
+const heap = 64 << 20
 
 // Server is one configured server.
 type Server struct {
@@ -152,6 +158,9 @@ func later(a, b time.Time) time.Time {
 
 // Run serves until ctx ends, then finishes what's in progress.
 func (s *Server) Run(ctx context.Context) error {
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(heap)
+	}
 	work, stop := context.WithCancel(context.WithoutCancel(ctx))
 	var wait sync.WaitGroup
 	s.peers.First(ctx) // before anyone can sign in who was kept out meanwhile

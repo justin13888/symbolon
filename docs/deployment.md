@@ -76,6 +76,7 @@ A server that starts asks the others first, for up to 10 seconds. Alert on a ser
   of 32 bytes or more.
 - **Correct clocks, also at apps.** What an app signs is refused if it's more than 30 seconds ahead, or a proof if it's over a minute old. A line
   signed over a minute ahead of a server's clock is refused there. Between servers, no clock decides anything.
+- **128 MiB of memory,** which is enough also under a flood from another server. symbolon sets Go's soft limit to 64 MiB for that; `GOMEMLIMIT` replaces it.
 - **A local disk.** SQLite isn't safe on a network file system. One server uses one file, except during a swap.
 - **Backups** of the database and the key files. Copy the database with a file system snapshot or SQLite's own backup, not
   file by file: the newest changes are in the `-wal` file beside it.
@@ -275,7 +276,7 @@ Scrape `/metrics` on the internal port.
 | `unreachable` | The network, the firewall, or whether that server runs |
 | `unproven` | The address and `key` of that `[[peer]]`. If both are right, something else is answering for it |
 | `refused` | The other server's log: this one's key or issuer |
-| `failed` | This server's log |
+| `failed` | This server's log. If the facts no longer fit in a message, sign a new `baseline` ([docs/peers.md](peers.md#how-servers-talk)). The other server then says `refused` |
 
 Alert on any increase of these events:
 
@@ -285,7 +286,7 @@ Alert on any increase of these events:
 | `code_replayed` | A code was used twice |
 | `proof_replayed` | Something an app signed, to prove itself or a key, arrived twice: it was copied, or the app sends the same one again |
 | `line_refused` | Someone tried a whole line that's expired, used, forged or out of order. Text that isn't a line counts as `line_malformed`, which needs no alert: anyone can send it |
-| `peer_refused` | Something that isn't one of the other servers talks to this one as if it were |
+| `peer_refused` | Something that isn't one of the other servers talks to this one as if it were, or one of them sends what no honest one would |
 | `internal_error` | A fault of symbolon's or of its disk |
 
 ### What is really used

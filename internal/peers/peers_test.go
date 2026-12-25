@@ -212,7 +212,8 @@ func TestPeerIsNotTrusted(t *testing.T) {
 		"a number in place of a list": `{"hash":"x","lines":"CALL-THIS-NUMBER"}`,
 		"a word in place of JSON":     `CALL-THIS-NUMBER`,
 		"a time that isn't one":       `{"sessions":[{"created":"CALL-THIS-NUMBER"}]}`,
-		"too many":                    `{"refusals":[` + strings.Repeat("{},", maxItems) + `{}]}`,
+		"a long name for its facts":   `{"hash":"` + strings.Repeat("x", maxHash+1) + `"}`,
+		"too many":                    `{"refusals":[` + strings.Repeat("{},", maxCommas+1) + `{}]}`,
 	} {
 		answer = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(said)) }
 		if err := talk(); !errors.Is(err, errMessage) || strings.Contains(err.Error(), "NUMBER") {
@@ -303,6 +304,63 @@ func TestOneMessageAtATime(t *testing.T) {
 	}
 	<-servers[0].links[0].serving
 	check(t, servers[1].Talk(t.Context(), name))
+}
+
+// TestOutgrown has a server know more than fits in a message, which it must say and not send in part.
+func TestOutgrown(t *testing.T) {
+	servers := mesh(t, 2)
+	check(t, servers[0].store.Learn(t.Context(), testkit.Seed(t), nil))
+	var lines []facts.Line
+	for i := range maxSize / 4500 {
+		l := addPasskey("1", fmt.Sprint("p", i))
+		lines = append(lines, testkit.Sign(t, l))
+	}
+	check(t, servers[0].store.Learn(t.Context(), lines, nil))
+	// The other one asks first, and then this one tells.
+	if err := servers[1].Talk(t.Context(), servers[1].links[0].Name()); resultOf(err) != Refused {
+		t.Errorf("the other one got %v", err)
+	}
+	if _, err := encode(tell(known(t, servers[0]))); !errors.Is(err, errOutgrown) {
+		t.Errorf("got %v", err)
+	}
+	if len(known(t, servers[1]).Lines) != 0 {
+		t.Error("the other one has a part")
+	}
+}
+
+// TestOneBadLineIsEnough has a peer send lines that take long to check.
+func TestOneBadLineIsEnough(t *testing.T) {
+	first, _ := testkit.Configs(t)
+	home := prepare(t, first)
+	stranger, _ := hybrid.GenerateKey()
+	good := testkit.Seed(t)
+	bad := testkit.SignWith(t, stranger, addPasskey("1", "x"))
+	check(t, home.learn(t.Context(), home.links[0], message{Lines: []string{good[0].Text, bad.Text, good[1].Text}, Refusals: []facts.Refusal{{Kind: facts.Block, Account: "1", ID: testkit.BlockID("b")}}}))
+	if got := known(t, home); len(got.Lines) != 1 || len(got.Refusals) != 1 {
+		t.Errorf("kept %d lines and %d refusals", len(got.Lines), len(got.Refusals))
+	}
+}
+
+// TestPeerRestsAfterEachMessage has a peer send one message after another.
+func TestPeerRestsAfterEachMessage(t *testing.T) {
+	first, second := testkit.Configs(t)
+	home := serve(t, first)
+	link, err := dial(t.Context(), first.Link.Listen, second.Peers[0].Key)
+	check(t, err)
+	defer link.conn.Close() //nolint:errcheck // a test
+	proof := callerProof(t, second.Issuer, second.Link.Key, link.bound)
+	body := []byte(`{"told":true,"refusals":[` + strings.Repeat(`{},`, maxCommas-10) + `{}]}`)
+	_, err = link.exchange(t.Context(), http.MethodPost, proof, body)
+	check(t, err)
+	if len(home.links[0].serving) != 1 {
+		t.Error("the next message is taken at once")
+	}
+	began := time.Now()
+	_, err = link.exchange(t.Context(), http.MethodPost, proof, []byte("{}"))
+	check(t, err)
+	if took := time.Since(began); took > maxRest+time.Second {
+		t.Errorf("the next message waited %v", took)
+	}
 }
 
 // says describes what a server's accounts, passkeys and blocks come to, as its own tables have them.

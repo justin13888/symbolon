@@ -104,6 +104,10 @@ to show, and the request names those to end. Any server passes on what it learne
 
 A server that starts asks the others first, for at most 10 seconds, so that one that was off for weeks doesn't let in someone who was removed meanwhile. If none answers, it works alone.
 
+**All facts must fit in a message of 2 MiB.** A signed line has about 6 kB, so that's an account and two passkeys each for over 100 people, or for about 700 right after a `baseline`, which is one line. Each `unblock` and each removed passkey
+stays, too. Once it's too much, the servers no longer hear of anything from each other, blocks included, though each still works alone. The log says that the facts no longer fit, `symbolon_peer_result` is `failed` or `refused`, and the portal shows it. **Sign a
+new `baseline`** then, which drops every earlier line but an `unblock`.
+
 **The portal lists every server by name, in lexical order,** its own among them: whether it answered, and whether it has the same facts.
 
 ### Which servers get a portal
@@ -145,7 +149,7 @@ blocked stays.
 | It offers a `baseline`, sends an old one, or pretends to wait | Nothing | One is signed only when it's asked for, from the server that was chosen, after every difference was shown. An old one ends no wait. By not answering it can stop one from being made, until it's left out |
 | It has its sessions carry a message, or its wait a strange ID | Nothing | A browser's name is one that we know, an app one that the account may use, and a wait's ID has one form |
 | It's the server chosen for a `baseline` | Add an account or passkey, if an admin says yes to a difference that they shouldn't | What another server doesn't have, or has otherwise, is asked by itself |
-| It floods the others | Use the space for 16 blocks an account, hide a real one among them, and take some seconds of work and some memory with each message | "And more" keeps the account blocked until an admin lifts that too. A message has at most 8 MiB and 100,000 of each thing, and a server handles one call at a time from each other one |
+| It floods the others | Use the space for 16 blocks an account, hide a real one among them, and keep a fifth of a processor busy | "And more" keeps the account blocked until an admin lifts that too. A message has at most 2 MiB and 40,000 commas, so it can't fill the memory. A server handles one call at a time from each other one, which then waits four times as long as that took, and checks no more signatures after one that's wrong |
 | It keeps a machine's secret that was sent to it | Use it wherever that machine may use an app | Nothing. Give a machine that uses two servers two accounts, each with apps of one |
 | Its pages set cookies for the whole domain, since all share it | Fill someone's browser with so many that another server refuses it, until they delete them | No cookie of ours can be set or read that way. For an admin, a browser profile that never opens the exposed server helps |
 | Its pages use the shared `rp_id` | Have a person's device replace the passkey they have for all servers, if they agree to a prompt there, or hide it, in some browsers without one | The new one counts nowhere until it's approved. Two passkeys in different places are the way back |
