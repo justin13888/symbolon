@@ -1,11 +1,15 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/testkit"
@@ -168,5 +172,62 @@ func TestPortalMoves(t *testing.T) {
 	}
 	if _, _, body := b.get(moved + "/api/portal"); !strings.Contains(body, had[0]) {
 		t.Errorf("the portal lost the passkey: %s", body)
+	}
+}
+
+// Someone blocked while this server was away must not find it open before it has asked the others.
+func TestAsksTheOthersBeforeItServes(t *testing.T) {
+	first, second := pair(t)
+	first.talk(t)
+	if err := second.store.Block(t.Context(), "2"); err != nil {
+		t.Fatal(err)
+	}
+	listener := func() net.Listener {
+		l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	// The way to the other is slow.
+	slow, real := listener(), first.config.Peers[0].Address
+	first.config.Peers[0].Address = slow.Addr().String()
+	t.Cleanup(func() { _ = slow.Close() })
+	go func() {
+		for {
+			in, err := slow.Accept()
+			if err != nil {
+				return
+			}
+			time.Sleep(300 * time.Millisecond)
+			out, err := new(net.Dialer).DialContext(context.Background(), "tcp", real)
+			if err != nil {
+				_ = in.Close()
+				continue
+			}
+			go func() { _, _ = io.Copy(out, in); _ = out.Close() }()
+			go func() { _, _ = io.Copy(in, out); _ = in.Close() }()
+		}
+	}()
+	free := listener()
+	first.config.Listen, first.config.InternalListen, first.Link = free.Addr().String(), "127.0.0.1:0", nil
+	_ = free.Close()
+
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- first.Run(ctx) }()
+	wait(t, func() bool {
+		conn, err := new(net.Dialer).DialContext(t.Context(), "tcp", first.config.Listen)
+		if err == nil {
+			_ = conn.Close()
+		}
+		return err == nil
+	})
+	if out, err := first.store.Blocked(t.Context()); err != nil || len(out) != 1 {
+		t.Errorf("it serves, and doesn't know who is blocked: %v, %v", out, err)
+	}
+	stop()
+	if err := <-done; err != nil {
+		t.Error(err)
 	}
 }

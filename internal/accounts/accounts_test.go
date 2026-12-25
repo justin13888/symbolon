@@ -56,3 +56,17 @@ func TestSecret(t *testing.T) {
 		t.Error("an account without secrets accepts an empty one")
 	}
 }
+
+// Either end would count, and whoever approves the account would be shown only one.
+func TestSecretIsThereOnce(t *testing.T) {
+	_, s := NewSecret(time.Now().Add(time.Hour))
+	longer := Secret{s.Hash, s.Expires.AddDate(50, 0, 0)}
+	robot := Account{ID: "3", Username: "robot", Name: "Robot", Machine: true, Secrets: []Secret{s}}
+	if err := robot.Check(); err != nil {
+		t.Fatal(err)
+	}
+	robot.Secrets = []Secret{longer, s}
+	if robot.Check() == nil {
+		t.Error("one secret has two ends")
+	}
+}

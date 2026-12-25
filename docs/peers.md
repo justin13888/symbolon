@@ -42,7 +42,7 @@ name that someone gives a passkey later: its first one goes with it.
 6. **A server that first learns of a block ends what that account has there,** also if the block is lifted by then. It does the same for the sessions of a passkey or account that's gone.
 7. **Only the newest `baseline` counts. No older signed fact gives anyone an account or passkey.** What a baseline lists counts as signed at its time. It neither lifts a block nor brings back a removed
    passkey, and blocks that a signed fact lifted before it stay lifted.
-8. **Two accounts with one username or email: neither can be used** until one is changed. A passkey ID that two accounts claim belongs to the one that was signed first.
+8. **Two accounts with one username or email: neither can be used, nor their passkeys,** until one is changed. A passkey ID that two accounts claim belongs to the one that was signed first.
 9. **A signed fact is taken twice without harm.** It changes nothing the second time, so no server has to know what was used at another.
 10. **A person can use a signed fact for 30 minutes; between servers it has no end,** since a server may have been away for weeks.
 
@@ -130,7 +130,7 @@ blocked stays.
 | It keeps a machine's secret that was sent to it | Use it wherever that machine may use an app | Nothing. Give a machine that uses two servers two accounts, each with apps of one |
 | **A way to write one database** | The same as that server | The same |
 | **An admin's open portal** | Make pending changes, and nothing else without a passkey | Nothing counts without the approver |
-| **A stolen link for a new passkey** | Make a passkey that waits for approval | The link works once, so its owner finds it used and says so. Approve while they're asking |
+| **A stolen link for a new passkey** | Make a passkey that waits for approval, and then read what was signed about the account: its email, apps and groups | The link works once, so its owner finds it used and says so. Approve while they're asking |
 | **The network, or the name in DNS** | Refuse service. With a certificate for the name: read a pending change while it's fetched, or show another | It has no signature. What's signed is what was shown |
 | **A stranger at the portal** | Nothing | Pending changes are for admins and the line key |
 | **A line that was signed and never used** | Use it, if they have it: at a server within 30 minutes, from a server they hold at any time | It says what an admin once approved. A newer fact about an account undoes it. For a passkey, that's removing it, or `start-over` |
@@ -176,7 +176,7 @@ A signed change that reaches a waiting server is kept there without effect. `app
 **Back:** the older version and its configuration, on both. Everyone and everything is as it was. **Up again** is the same as the first time. What 0.5 changed or removed meanwhile stays so, with one exception: someone it
 unblocked is blocked again until an `unblock`, since 0.5 leaves nothing that proves it.
 
-**Another line key** works the same way. Blocks that the old key lifted are back, and need an `unblock`. After a theft, compare the list with what you know, since the thief may have added to it.
+**Another line key** works the same way. Blocks that the old key lifted are back, and need an `unblock`. Settle a clash first: neither account is on the list, nor its passkeys. After a theft, compare the list with what you know, since the thief may have added to it.
 
 **A database from a backup** that's older than the upgrade waits too, with accounts that were removed since. If another server has the facts, start with an empty one instead.
 

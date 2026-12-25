@@ -3,6 +3,7 @@ package facts
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -139,5 +140,17 @@ func TestLineSurvives(t *testing.T) {
 		if string(a) != string(b) {
 			t.Errorf("%s: got %s, want %s", l.Purpose, b, a)
 		}
+	}
+}
+
+// Every server keeps an unblock for ever, so it can't name just anything.
+func TestNamesInALineAreBounded(t *testing.T) {
+	for name, ids := range map[string][]string{"a long one": {strings.Repeat("x", maxLabel+1)}, "an empty one": {""}, "many": slices.Repeat([]string{"x"}, maxLabels+1)} {
+		if (&Line{Purpose: Unblock, Who: "ada", Lifts: ids}).Check() == nil || (&Line{Purpose: Baseline, Baseline: &List{Waits: ids}}).Check() == nil {
+			t.Error(name)
+		}
+	}
+	if err := (&Line{Purpose: Unblock, Who: "ada", Lifts: []string{"x"}}).Check(); err != nil {
+		t.Error(err)
 	}
 }

@@ -64,7 +64,12 @@ func (a *Account) Check() error {
 	case a.Machine && (a.Email != "" || a.Admin):
 		fail("a machine has no email and can't be an admin")
 	}
+	seen := map[string]bool{}
 	for _, s := range a.Secrets {
+		if seen[s.Hash] {
+			fail("a secret is there twice") // either would count, and an approver would see only one
+		}
+		seen[s.Hash] = true
 		if raw, err := hex.DecodeString(s.Hash); err != nil || len(raw) != sha256.Size || s.Expires.IsZero() {
 			fail("each secret needs the hash and end that `symbolon keygen secret` prints")
 		}

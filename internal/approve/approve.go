@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/facts"
@@ -54,7 +55,8 @@ func Merge(key *hybrid.PublicKey, all []*Held, now time.Time) (*World, error) {
 		if h.RPID == "" || h.RPID != w.RPID {
 			return nil, fmt.Errorf("%s has rp_id %q, and %s %q: they aren't one deployment", h.label(), h.RPID, all[0].label(), w.RPID)
 		}
-		near = near || now.Sub(time.UnixMilli(h.Now)).Abs() <= facts.Skew
+		age := now.Sub(time.UnixMilli(h.Now))
+		near = near || age.Abs() <= facts.Skew || h.Portal == "" && age > 0 && age <= facts.MaxLifetime // a request may be as old as the change
 		var lines []facts.Line
 		for _, text := range h.Lines {
 			l, err := facts.Verify(key, w.RPID, text)
@@ -81,6 +83,9 @@ const maxRefusals = 17
 func (w *World) refuse(refusals []facts.Refusal) {
 	count := map[string]int{}
 	for _, r := range refusals {
+		if !r.Valid() {
+			continue
+		}
 		if r.Kind == facts.Block && !w.set.Lifted(r) {
 			if count[r.Account]++; count[r.Account] > maxRefusals {
 				continue
@@ -174,7 +179,7 @@ func (w *World) change(from *Held, p Pending) (*Change, error) {
 			return nil, fmt.Errorf("account %s would turn from a person into a machine, or the reverse", show(l.About()))
 		}
 		after := w.with(l)
-		if len(after.State().Clashes) > len(before.Clashes) {
+		if after.State().Clashing(before) {
 			return nil, fmt.Errorf("account %s would have the username or email of another", show(l.About()))
 		}
 		c.Title = "Change " + who
@@ -225,7 +230,7 @@ func (w *World) change(from *Held, p Pending) (*Change, error) {
 			asked = show(a.Name) + ", " + asked
 		}
 	}
-	head := []string{fmt.Sprintf("  Asked by %s, says %s.", asked, from.label())}
+	head := []string{"  For the deployment " + show(w.RPID) + ".", fmt.Sprintf("  Asked by %s, says %s.", asked, from.label())}
 	signed := int64(0)
 	if n := w.set.Newest(l.About()); n != nil {
 		signed = n.Time
@@ -257,8 +262,21 @@ func (w *World) Sign(key *hybrid.PrivateKey, c Change) (string, error) {
 	return l.Text, nil
 }
 
-// show quotes what a server said, with everything that isn't a visible character escaped.
-func show(text string) string { return strconv.Quote(text) }
+// show quotes what a server said, with everything that isn't a visible character escaped. So is a space after another, since
+// many could push the rest onto a line that looks like one of ours.
+func show(text string) string {
+	var out strings.Builder
+	var last rune
+	for _, r := range strconv.Quote(text) {
+		if r == ' ' && last == ' ' || r == '\u2800' || unicode.In(r, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
+			fmt.Fprintf(&out, "\\U%08x", r)
+		} else {
+			out.WriteRune(r)
+		}
+		last = r
+	}
+	return out.String()
+}
 
 // day writes a time for people.
 func day(at int64) string { return time.UnixMilli(at).Local().Format("2006-01-02 15:04") }

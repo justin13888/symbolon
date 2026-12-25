@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -128,6 +129,12 @@ func (l *List) check() error {
 	return nil
 }
 
+// A server names a block or a wait itself, so these bound what a hostile one gets into a line, which every server then keeps.
+const (
+	maxLabel  = 64
+	maxLabels = 1000
+)
+
 // Line is the signed content.
 type Line struct {
 	// Audience is the deployment's rp_id, which its servers share.
@@ -183,6 +190,13 @@ func (l *Line) Check() error {
 		}
 	case Invite:
 		fits = who && !account && !passkey && !lifts && !baseline
+	}
+	names := l.Lifts
+	if baseline {
+		names = l.Baseline.Waits
+	}
+	if len(names) > maxLabels || slices.ContainsFunc(names, func(name string) bool { return name == "" || len(name) > maxLabel }) {
+		return errors.New("a line names too many blocks or waits, or one that can't be")
 	}
 	if !fits {
 		return fmt.Errorf("a %q line needs exactly what it's for", l.Purpose)

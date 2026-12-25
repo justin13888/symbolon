@@ -148,9 +148,9 @@ func (s *Store) Enter(ctx context.Context, l facts.Line) (waiting bool, err erro
 				return nil, ErrOlder
 			}
 		}
-		clashes := len(set.State().Clashes)
+		before := set.State()
 		fresh := set.Learn([]facts.Line{l}, nil, held)
-		if len(set.State().Clashes) > clashes {
+		if set.State().Clashing(before) {
 			return nil, ErrTaken
 		}
 		return fresh, nil

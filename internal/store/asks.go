@@ -61,7 +61,7 @@ func suggest(ctx context.Context, tx *sql.Tx, l facts.Line, by string, allowed [
 		l.ID, l.Time = "suggested", max(now(), known.Latest())+1
 		known.Learn([]facts.Line{l}, nil, facts.State{})
 		l.ID, l.Time = "", 0
-		if len(known.State().Clashes) > len(before.Clashes) {
+		if known.State().Clashing(before) {
 			return ErrTaken
 		}
 		// Passkeys, secrets and tokens are of one kind.

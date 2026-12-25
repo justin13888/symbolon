@@ -175,6 +175,49 @@ func TestUnsignedFactsAreBounded(t *testing.T) {
 	}
 }
 
+// Each server keeps other blocks of a flood, and one of its own for the rest.
+func TestFloodedServersAreInStep(t *testing.T) {
+	var a, b Set
+	for s, name := range map[*Set]string{&a: "a", &b: "b"} {
+		s.Learn([]Line{set(1, person("ada", false))}, nil, State{})
+		for i := range 20 {
+			s.Learn(nil, []Refusal{block("ada", fmt.Sprint(name, i))}, State{})
+		}
+	}
+	if a.Hash() != b.Hash() {
+		t.Error("they never come to the same")
+	}
+	var ids []string
+	for _, r := range append(a.Blocks(), b.Blocks()...) {
+		ids = append(ids, r.ID)
+	}
+	lift := unblock(2, "ada", ids...)
+	a.Learn([]Line{lift}, nil, State{})
+	if a.Hash() == b.Hash() {
+		t.Error("the unblock goes unnoticed")
+	}
+	b.Learn(a.Lines, a.Refusals, State{})
+	a.Learn(b.Lines, b.Refusals, State{})
+	if a.Hash() != b.Hash() || len(a.Blocks())+len(b.Blocks()) != 0 {
+		t.Errorf("after the unblock: %v, %v", a.Blocks(), b.Blocks())
+	}
+}
+
+// Clashing accounts leave no passkeys behind, which a baseline couldn't list.
+func TestClashTakesItsPasskeys(t *testing.T) {
+	ada, ben := person("ada", false), person("ben", false)
+	ben.Username = ada.Username
+	var s Set
+	s.Learn([]Line{set(1, ada), set(2, person("ben", false)), add(3, "ada", "k"), set(4, ben)}, nil, State{})
+	if got := s.State(); len(got.Clashes) != 2 || len(got.Passkeys) != 0 {
+		t.Errorf("got %+v", got)
+	}
+	s.Learn([]Line{set(5, person("ben", false))}, nil, State{})
+	if got := s.State(); len(got.Clashes) != 0 || len(got.Passkeys) != 1 {
+		t.Errorf("once it's settled: %+v", got)
+	}
+}
+
 // TestAnyOrder has three servers learn random facts in any order, more than once, and lose some on the way. One of them is
 // hostile: it withholds, repeats and invents what needs no signature. In the end all come to the same state, in which nobody
 // has an account or passkey that wasn't signed for them.

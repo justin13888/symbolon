@@ -123,6 +123,18 @@ func TestOnlyKnownTransportsAreKept(t *testing.T) {
 	}
 }
 
+// The device keeps what it creates, so it isn't asked to make what would be refused.
+func TestNoPromptForWhoIsBlocked(t *testing.T) {
+	s := setup(t)
+	by := permit(t, s, "1")
+	if err := s.store.Block(t.Context(), "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Register(t.Context(), browser, "1", by, false); !errors.Is(err, store.ErrBlocked) {
+		t.Errorf("got %v", err)
+	}
+}
+
 func TestAddNeedsItsPermit(t *testing.T) {
 	s := setup(t)
 	p := testkit.NewPasskey()

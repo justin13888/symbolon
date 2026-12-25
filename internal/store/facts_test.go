@@ -127,6 +127,21 @@ func TestEnterRefuses(t *testing.T) {
 	}
 }
 
+// A prompt from before a block or a removal can't add a passkey after it.
+func TestRefusalEndsPrompts(t *testing.T) {
+	for name, refuse := range map[string]func(*Store) error{
+		"a block": func(s *Store) error { return s.Block(t.Context(), "1") }, "a removal": func(s *Store) error { return s.RemovePasskey(t.Context(), "1", []byte("a")) },
+	} {
+		s := openSeeded(t)
+		addPasskeys(t, s, "1", "a", "b", "c")
+		id := must[string](t)(s.CreateCeremony(t.Context(), "browser", Ceremony{Purpose: "add", Person: "1", Data: "{}"}))
+		check(t, refuse(s), nil)
+		if _, err := s.TakeCeremony(t.Context(), "browser", id); err == nil {
+			t.Errorf("%s leaves the prompt", name)
+		}
+	}
+}
+
 func TestSuggestions(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a", "b", "c")

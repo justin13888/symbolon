@@ -59,7 +59,7 @@ func (w *World) Baseline(portal string, without []string) (*Baseline, error) {
 	}
 	signed := w.set.State()
 	people, passkeys := slices.Concat(signed.Accounts, signed.Clashes), signed.Passkeys
-	if w.set.Baseline() == nil { // then what no line is about was never signed
+	if !slices.ContainsFunc(w.set.Lines, func(l facts.Line) bool { return l.Purpose == facts.Baseline }) { // then what no line is about was never signed
 		for _, a := range from.Accounts {
 			if w.set.Newest(a.ID) == nil {
 				people = append(people, a)
@@ -129,7 +129,7 @@ func (b *Baseline) Gone(d Difference) bool {
 func (b *Baseline) Change() (*Change, error) {
 	c := &Change{Title: fmt.Sprintf("A list of everything: %s and %s, in place of all that was signed before",
 		plural(len(b.list.Accounts), "account"), plural(len(b.list.Passkeys), "passkey"))}
-	var text []string
+	text := []string{"For the deployment " + show(b.world.RPID) + "."}
 	for _, a := range b.list.Accounts {
 		text = append(text, "Account "+show(a.ID))
 		for _, r := range rows(&a) {

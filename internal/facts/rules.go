@@ -33,9 +33,9 @@ type Refusal struct {
 	Rest bool `json:"rest,omitempty"`
 }
 
-// valid bounds what another server may send.
-func (r Refusal) valid() bool {
-	return (r.Kind == Block || r.Kind == RemovedPasskey) && accounts.Identifier.MatchString(r.Account) && r.ID != "" && len(r.ID) <= 64
+// Valid bounds what another server may send.
+func (r Refusal) Valid() bool {
+	return (r.Kind == Block || r.Kind == RemovedPasskey) && accounts.Identifier.MatchString(r.Account) && r.ID != "" && len(r.ID) <= maxLabel
 }
 
 // same reports whether two refusals are one.
@@ -174,13 +174,15 @@ func (s *Set) State() State {
 		names[a.Username]++
 		names[strings.ToLower(a.Email)]++
 	}
+	clash := map[string]bool{}
 	for _, a := range saved {
 		if names[a.Username] > 1 || a.Email != "" && names[strings.ToLower(a.Email)] > 1 { // rule 8
-			out.Clashes = append(out.Clashes, a)
+			out.Clashes, clash[a.ID] = append(out.Clashes, a), true
 		} else {
 			out.Accounts = append(out.Accounts, a)
 		}
 	}
+	out.Passkeys = slices.DeleteFunc(out.Passkeys, func(p Passkey) bool { return clash[p.Person] })
 	byID := func(a, b accounts.Account) int { return strings.Compare(a.ID, b.ID) }
 	slices.SortFunc(out.Accounts, byID)
 	slices.SortFunc(out.Clashes, byID)
@@ -189,6 +191,13 @@ func (s *Set) State() State {
 		return cmp.Or(strings.Compare(a.Account, b.Account), strings.Compare(a.ID, b.ID))
 	})
 	return out
+}
+
+// Clashing reports whether an account clashes here that didn't in an earlier state.
+func (s State) Clashing(before State) bool {
+	return slices.ContainsFunc(s.Clashes, func(a accounts.Account) bool {
+		return !slices.ContainsFunc(before.Clashes, func(b accounts.Account) bool { return b.ID == a.ID })
+	})
 }
 
 // Removed reports whether a passkey was removed for good (rule 4).
@@ -254,7 +263,7 @@ func (s *Set) Learn(lines []Line, refusals []Refusal, held State) (fresh []Refus
 	}
 	known := s.known(held)
 	for _, r := range refusals {
-		if !r.valid() || slices.ContainsFunc(s.Refusals, r.same) || !known[r.about()] {
+		if !r.Valid() || slices.ContainsFunc(s.Refusals, r.same) || !known[r.about()] {
 			continue
 		}
 		if r.Kind == Block && !s.Lifted(r) {
@@ -303,13 +312,21 @@ func (s *Set) Hash() string {
 	for _, l := range s.Lines {
 		names = append(names, l.ID)
 	}
-	known := s.known(State{})
+	known, more := s.known(State{}), map[string]bool{}
+	for _, b := range s.Blocks() {
+		more[b.Account] = more[b.Account] || b.Rest
+	}
 	for _, r := range s.Refusals {
-		if known[r.about()] {
+		switch {
+		case !known[r.about()]:
+		case r.Kind == Block && more[r.Account] && !s.Lifted(r): // then each server keeps others, and a Rest of its own
+			names = append(names, "many blocks "+r.Account)
+		default:
 			names = append(names, string(r.Kind)+" "+r.Account+" "+r.ID)
 		}
 	}
 	slices.Sort(names)
+	names = slices.Compact(names)
 	raw, _ := json.Marshal(names) // text always marshals
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])

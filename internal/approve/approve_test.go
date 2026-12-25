@@ -1,6 +1,7 @@
 package approve
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -231,6 +232,85 @@ func TestNewPasskeySaysWhatItMeans(t *testing.T) {
 	c := one(t, merge(t, held(t, "a", testkit.Seed(t), facts.Line{Purpose: facts.AddPasskey, Who: "2", Passkey: &key})))
 	if !strings.Contains(c.Text, "Approve only while this person is asking you now") {
 		t.Errorf("got %s", c.Text)
+	}
+}
+
+// A hostile server can't get something into a line that every server would then keep for ever.
+func TestUnblockNamesOnlyRealBlocks(t *testing.T) {
+	h := held(t, "a", testkit.Seed(t), facts.Line{Purpose: facts.Unblock, Who: "2"})
+	h.Refusals = []facts.Refusal{{Kind: facts.Block, Account: "2", ID: strings.Repeat("x", 1<<20)}, {Kind: facts.Block, Account: "2", ID: ""}}
+	for i := range 100 {
+		h.Refusals = append(h.Refusals, facts.Refusal{Kind: facts.Block, Account: "2", ID: fmt.Sprint("b", i)})
+	}
+	if c := one(t, merge(t, h)); len(c.line.Lifts) != maxRefusals || c.line.Lifts[0] != "b0" {
+		t.Errorf("lifts %d", len(c.line.Lifts))
+	}
+}
+
+func TestBlockedPersonGetsNoPasskey(t *testing.T) {
+	key := testkit.FakePasskey("2", "key")
+	h := held(t, "a", testkit.Seed(t), facts.Line{Purpose: facts.AddPasskey, Who: "2", Passkey: &key})
+	h.Refusals = []facts.Refusal{{Kind: facts.Block, Account: "2", ID: "b"}}
+	if changes, problems := merge(t, h).Changes(); len(changes) != 0 || len(problems) != 1 {
+		t.Errorf("%+v, %q", changes, problems)
+	}
+}
+
+func TestSaysForWhichDeployment(t *testing.T) {
+	a := held(t, "a", testkit.Seed(t), promoted())
+	if c := one(t, merge(t, a)); !strings.Contains(c.Text, `For the deployment "`+testkit.RPID+`"`) {
+		t.Errorf("got %s", c.Text)
+	}
+	list, err := merge(t, a).Baseline(a.Portal, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := list.Change(); err != nil || !strings.Contains(c.Text, `For the deployment "`+testkit.RPID+`"`) {
+		t.Errorf("got %+v, %v", c, err)
+	}
+}
+
+func TestRequestWaitsAsLongAsItsChange(t *testing.T) {
+	for age, ok := range map[time.Duration]bool{0: true, 29 * time.Minute: true, 31 * time.Minute: false, -2 * time.Minute: false} {
+		h := held(t, "a", testkit.Seed(t))
+		h.Portal, h.Now = "", time.Now().Add(-age).UnixMilli()
+		if _, err := Merge(testkit.LineKey().Public(), []*Held{h}, time.Now()); (err == nil) != ok {
+			t.Errorf("%s: %v", age, err)
+		}
+	}
+}
+
+func TestShowHidesNothing(t *testing.T) {
+	for text, want := range map[string]string{
+		"Zoë Ünal": `"Zoë Ünal"`, "a\u3164": `"a\U00003164"`, "a\u2800": `"a\U00002800"`, "a\ufe0f": `"a\U0000fe0f"`, "a   b": `"a \U00000020\U00000020b"`,
+	} {
+		if got := show(text); got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+}
+
+// A renamed account mustn't lock out someone who had nothing to do with an earlier clash.
+func TestClashDoesntMove(t *testing.T) {
+	lines := testkit.Seed(t)
+	ben := testkit.Accounts()[1]
+	twin := accounts.Account{ID: "9", Username: ben.Username, Name: "Twin", Email: "twin@example.com"}
+	lines = append(lines, testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &twin}))
+	ben.Username = testkit.Accounts()[0].Username
+	if changes, problems := merge(t, held(t, "a", lines, facts.Line{Purpose: facts.SetAccount, Account: &ben})).Changes(); len(changes) != 0 || len(problems) != 1 {
+		t.Errorf("%+v, %q", changes, problems)
+	}
+	ben.Username = "benjamin"
+	one(t, merge(t, held(t, "a", lines, facts.Line{Purpose: facts.SetAccount, Account: &ben})))
+}
+
+// An earlier list was signed too, also if no server waited for it.
+func TestBaselineAfterAnother(t *testing.T) {
+	a := held(t, "a", []facts.Line{testkit.Sign(t, facts.Line{Purpose: facts.Baseline, Baseline: &facts.List{Accounts: testkit.Accounts()}})})
+	a.Passkeys = []facts.Passkey{testkit.FakePasskey("1", "x")}
+	list, err := merge(t, a).Baseline(a.Portal, nil)
+	if err != nil || len(list.Differences) != 1 {
+		t.Errorf("%+v, %v", list, err)
 	}
 }
 

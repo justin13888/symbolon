@@ -406,7 +406,7 @@ export async function joinPage() {
     }
     if (state === "waiting") {
       await showCard("Tell your admin now", "", h("p", { className: "lead" }, "Your passkey works once they approve it. Keep this page open."),
-        h("p", {}, countdown(left), " left"), request !== undefined && byHand(async () => request));
+        h("p", {}, countdown(left), " left"), request !== undefined && byHand(async () => (await look()).request ?? request));
       let now = await look();
       while (now.state === "waiting") {
         await new Promise((done) => setTimeout(done, 3000));
