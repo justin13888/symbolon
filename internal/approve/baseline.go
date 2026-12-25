@@ -155,7 +155,12 @@ func (b *Baseline) Change() (*Change, error) {
 		}
 	}
 	for _, name := range b.without {
-		text = append(text, "If "+show(name)+" waits, this ends it. It wasn't asked.")
+		switch _, waits := b.others[name]; {
+		case waits:
+			text = append(text, "It also ends the wait of "+show(name)+", which wasn't asked.")
+		case slices.Contains(b.Unheard, name):
+			text = append(text, show(name)+" was never heard. If it waits, this doesn't end that.")
+		}
 	}
 	list := b.list
 	c.line = facts.Line{Audience: b.world.RPID, Purpose: facts.Baseline, Baseline: &list}

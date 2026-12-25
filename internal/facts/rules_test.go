@@ -269,6 +269,24 @@ func TestRestHidesNothing(t *testing.T) {
 	}
 }
 
+// Two servers that are full differ in what they keep, and in whether one of it is a Rest. Both keep the person out.
+func TestFullServersAreInStep(t *testing.T) {
+	fill := func(name string, count int) *Set {
+		s := &Set{}
+		s.Learn([]Line{set(1, person("ada", false))}, nil, State{})
+		for i := range count {
+			s.Learn(nil, []Refusal{block("ada", fmt.Sprint(name, i))}, State{})
+		}
+		return s
+	}
+	if a, b := fill("a", maxBlocks), fill("b", maxBlocks+1); a.Hash() != b.Hash() {
+		t.Error("they never come to the same")
+	}
+	if a, b := fill("a", maxBlocks-1), fill("a", maxBlocks); a.Hash() == b.Hash() {
+		t.Error("one more isn't passed on")
+	}
+}
+
 // Clashing accounts leave no passkeys behind, which a baseline couldn't list.
 func TestClashTakesItsPasskeys(t *testing.T) {
 	ada, ben := person("ada", false), person("ben", false)

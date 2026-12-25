@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
@@ -36,6 +37,8 @@ const (
 	proofHeader, callerHeader = "Caller-Proof", "Caller"
 	// linkTimeout bounds one exchange, from dialling to the last byte.
 	linkTimeout = 20 * time.Second
+	// turnTimeout bounds the wait for an earlier message of the same peer. It leaves time to read this one.
+	turnTimeout = 5 * time.Second
 )
 
 // linkConfig allows only TLS 1.3 with a hybrid key exchange.
@@ -57,6 +60,17 @@ func listenConfig() (*tls.Config, error) {
 	config := linkConfig()
 	config.Certificates = []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}
 	return config, nil
+}
+
+// quiet passes on what an http.Server logs, but for failed handshakes: those quote whoever called.
+type quiet struct{}
+
+// Write logs one line.
+func (quiet) Write(line []byte) (int, error) {
+	if !bytes.HasPrefix(line, []byte("http: TLS handshake error")) {
+		slog.Error("the link's server", "error", string(line))
+	}
+	return len(line), nil
 }
 
 // binding returns the value that only the two ends of a connection share.
@@ -81,14 +95,19 @@ type link struct {
 func dial(ctx context.Context, address string, key *hybrid.PublicKey) (*link, error) {
 	config := linkConfig()
 	config.InsecureSkipVerify = true //nolint:gosec // the proof below replaces the certificate
-	conn, err := (&tls.Dialer{Config: config}).DialContext(ctx, "tcp", address)
+	plain, err := new(net.Dialer).DialContext(ctx, "tcp", address)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
+	}
+	conn := tls.Client(plain, config)
+	if err := conn.HandshakeContext(ctx); err != nil {
+		_ = plain.Close()
+		return nil, fmt.Errorf("%w: no TLS 1.3 with a hybrid key exchange", errUnreachable) // the error can quote a certificate
 	}
 	// The peer may be hostile, so all it can ever send is bounded.
 	left := &io.LimitedReader{R: conn}
 	l := &link{conn: conn, reader: bufio.NewReader(left), left: left}
-	if l.bound, err = binding(conn.(*tls.Conn).ConnectionState()); err == nil {
+	if l.bound, err = binding(conn.ConnectionState()); err == nil {
 		var proof []byte
 		if proof, err = l.exchange(ctx, http.MethodGet, nil, nil); err == nil {
 			err = key.Verify(calledPurpose, l.bound, proof)

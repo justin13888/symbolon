@@ -338,7 +338,7 @@ func TestBaselineWithoutAServer(t *testing.T) {
 	if got := c.line.Baseline; !slices.Equal(got.Waits, []string{"wait-a", "wait-b"}) || len(got.Accounts) != 3 || len(list.Differences) != 0 || !slices.Equal(list.Unheard, []string{"d"}) {
 		t.Errorf("got %+v, %+v", got, list)
 	}
-	if !strings.Contains(c.Text, `If "b" waits, this ends it`) || strings.Contains(c.Text, "wait-b") {
+	if !strings.Contains(c.Text, `ends the wait of "b"`) || strings.Contains(c.Text, `"c"`) || !strings.Contains(c.Text, `"d" was never heard`) || strings.Contains(c.Text, "wait-b") {
 		t.Errorf("got %s", c.Text)
 	}
 	a.PeerWaits["b"] = ""

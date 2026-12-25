@@ -109,7 +109,7 @@ A server that starts asks the others first, for at most 10 seconds, so that one 
 ### Which servers get a portal
 
 **One portal, on the server you trust most, is right when the others are more exposed.** The approver has to believe a portal in one thing, whose new passkey it shows, and no signature helps there. A server
-without `[portal]` is never asked, so nothing it says is shown to the approver or signed, but for the ID of its wait (below). It hears nothing of who is signed in at the others, and can't end a single session there.
+without `[portal]` is never asked. All that's ever signed of what it says are IDs: of its wait (below), and of blocks when an admin lifts them. Each has 26 letters and digits, and is shown to nobody. It hears nothing of who is signed in at the others, and can't end a single session there.
 
 The price: while that one portal is down, nobody can change an account, add a passkey or lift a block. Signing in goes on everywhere. Servers that you trust alike can each have one, and then any of them will do.
 
@@ -145,7 +145,7 @@ blocked stays.
 | It offers a `baseline`, sends an old one, or pretends to wait | Nothing | One is signed only when it's asked for, from the server that was chosen, after every difference was shown. An old one ends no wait. By not answering it can stop one from being made, until it's left out |
 | It has its sessions carry a message, or its wait a strange ID | Nothing | A browser's name is one that we know, an app one that the account may use, and a wait's ID has one form |
 | It's the server chosen for a `baseline` | Add an account or passkey, if an admin says yes to a difference that they shouldn't | What another server doesn't have, or has otherwise, is asked by itself |
-| It floods the others | Use the space for 16 blocks an account, hide a real one among them, and take some seconds of work and some memory with each message | "And more" keeps the account blocked until an admin lifts that too. A message has at most 8 MiB and 100,000 of each thing, and a server handles one at a time from each other one |
+| It floods the others | Use the space for 16 blocks an account, hide a real one among them, and take some seconds of work and some memory with each message | "And more" keeps the account blocked until an admin lifts that too. A message has at most 8 MiB and 100,000 of each thing, and a server handles one call at a time from each other one |
 | It keeps a machine's secret that was sent to it | Use it wherever that machine may use an app | Nothing. Give a machine that uses two servers two accounts, each with apps of one |
 | Its pages set cookies for the whole domain, since all share it | Fill someone's browser with so many that another server refuses it, until they delete them | No cookie of ours can be set or read that way. For an admin, a browser profile that never opens the exposed server helps |
 | Its pages use the shared `rp_id` | Have a person's device replace the passkey they have for all servers, if they agree to a prompt there, or hide it, in some browsers without one | The new one counts nowhere until it's approved. Two passkeys in different places are the way back |

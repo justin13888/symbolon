@@ -1,10 +1,20 @@
 package peers
 
 import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"io"
+	"log/slog"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/justin13888/symbolon/internal/hybrid"
@@ -99,6 +109,55 @@ func TestOnlyThePeerHearsFacts(t *testing.T) {
 	check(t, home.Talk(t.Context(), first.Peers[0].Name()))
 	if got := status(t, home); got.Result != Reached || !got.InStep {
 		t.Errorf("got %+v", got)
+	}
+}
+
+// TestHandshakesStayOutOfTheLog has each end say something in its part of the handshake, where errors quote it.
+func TestHandshakesStayOutOfTheLog(t *testing.T) {
+	var logged bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	defer slog.SetDefault(before)
+	first, second := testkit.Configs(t)
+	home := prepare(t, first)
+	server, err := home.Server()
+	check(t, err)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	check(t, err)
+	done := make(chan struct{})
+	go func() { _ = server.ServeTLS(listener, "", ""); close(done) }()
+	if conn, err := tls.Dial("tcp", listener.Addr().String(), &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"CALL-THIS-NUMBER"}}); err == nil {
+		_ = conn.Close()
+		t.Error("the handshake worked, so this tests nothing")
+	}
+	check(t, server.Shutdown(t.Context()))
+	<-done
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	check(t, err)
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), URIs: []*url.URL{{Scheme: "x", Opaque: "//CALL-THIS-NUMBER:a%zz"}}}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	check(t, err)
+	secure := linkConfig()
+	secure.Certificates = []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}
+	bad, err := tls.Listen("tcp", "127.0.0.1:0", secure)
+	check(t, err)
+	defer bad.Close() //nolint:errcheck // a test
+	go func() {
+		if conn, err := bad.Accept(); err == nil {
+			_ = conn.(*tls.Conn).Handshake()
+			_ = conn.Close()
+		}
+	}()
+	_, err = dial(t.Context(), bad.Addr().String(), second.Link.Key.Public())
+	if resultOf(err) != Unreachable || strings.Contains(err.Error(), "NUMBER") {
+		t.Errorf("got %v", err)
+	}
+	if strings.Contains(logged.String(), "NUMBER") {
+		t.Errorf("logged %s", &logged)
+	}
+	if _, _ = (quiet{}).Write([]byte("http: panic serving")); !strings.Contains(logged.String(), "panic") {
+		t.Error("a fault of its own isn't logged")
 	}
 }
 

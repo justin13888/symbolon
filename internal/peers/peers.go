@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -409,7 +410,7 @@ func (p *Peers) Server() (*http.Server, error) {
 	mux.HandleFunc("POST /facts", p.receive)
 	var plain http.Protocols // HTTP/2 would let one connection send many requests at once
 	plain.SetHTTP1(true)
-	return &http.Server{Protocols: &plain, Addr: p.config.Link.Listen, Handler: mux, TLSConfig: secure, ReadHeaderTimeout: linkTimeout, ReadTimeout: linkTimeout}, err
+	return &http.Server{Protocols: &plain, Addr: p.config.Link.Listen, Handler: mux, TLSConfig: secure, ReadHeaderTimeout: linkTimeout, ErrorLog: log.New(quiet{}, "", 0)}, err
 }
 
 // prove signs the connection, so that the caller knows who is at this end.
@@ -441,7 +442,7 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 	select {
 	case from.serving <- struct{}{}:
 		defer func() { <-from.serving }()
-	case <-time.After(linkTimeout):
+	case <-time.After(turnTimeout):
 		http.Error(w, "busy", http.StatusServiceUnavailable)
 		return
 	}
