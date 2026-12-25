@@ -218,6 +218,9 @@ func (w *World) change(from *Held, p Pending) (*Change, error) {
 		} else {
 			text = append(text, fmt.Sprintf("  They have %s now.", plural(count, "passkey")))
 		}
+		if slices.ContainsFunc(before.Clashes, func(a accounts.Account) bool { return a.ID == l.Who }) {
+			text = append(text, "  Another account has the same username or email, so neither can be used, and passkeys they had aren't counted here.")
+		}
 		text = append(text, "", "  WHOEVER HOLDS THIS PASSKEY CAN BE THIS PERSON. No server can prove whose it is.",
 			"  Approve only while this person is asking you now, and says that they just made it.")
 	default:
@@ -231,6 +234,9 @@ func (w *World) change(from *Held, p Pending) (*Change, error) {
 		}
 	}
 	head := []string{"  For the deployment " + show(w.RPID) + ".", fmt.Sprintf("  Asked by %s, says %s.", asked, from.label())}
+	if w.Alone {
+		head = append(head, "  The request is from "+day(from.Now)+". What was signed since isn't shown here, and this would undo it.")
+	}
 	signed := int64(0)
 	if n := w.set.Newest(l.About()); n != nil {
 		signed = n.Time

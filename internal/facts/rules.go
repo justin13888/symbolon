@@ -312,14 +312,15 @@ func (s *Set) Hash() string {
 	for _, l := range s.Lines {
 		names = append(names, l.ID)
 	}
-	known, more := s.known(State{}), map[string]bool{}
+	known, rest, open := s.known(State{}), map[string]bool{}, map[string]int{}
 	for _, b := range s.Blocks() {
-		more[b.Account] = more[b.Account] || b.Rest
+		rest[b.Account] = rest[b.Account] || b.Rest
+		open[b.Account]++
 	}
 	for _, r := range s.Refusals {
 		switch {
 		case !known[r.about()]:
-		case r.Kind == Block && more[r.Account] && !s.Lifted(r): // then each server keeps others, and a Rest of its own
+		case r.Kind == Block && rest[r.Account] && open[r.Account] >= maxBlocks && !s.Lifted(r): // then each server keeps others, and a Rest of its own
 			names = append(names, "many blocks "+r.Account)
 		default:
 			names = append(names, string(r.Kind)+" "+r.Account+" "+r.ID)

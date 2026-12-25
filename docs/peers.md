@@ -173,7 +173,7 @@ A signed change that reaches a waiting server is kept there without effect. `app
 2. Run it with the address of the former portal. The replica was never given the passkeys of people who are blocked, and the list would say so.
 3. Both servers work from facts. **Nobody makes a new passkey, and nobody is signed out.**
 
-**Back:** the older version and its configuration, on both. Everyone and everything is as it was. **Up again** is the same as the first time. What 0.5 changed or removed meanwhile stays so, with one exception: someone it
+**Back:** settle a clash first, as before another line key. Then the older version and its configuration, on both. Everyone and everything is as it was. **Up again** is the same as the first time. What 0.5 changed or removed meanwhile stays so, with one exception: someone it
 unblocked is blocked again until an `unblock`, since 0.5 leaves nothing that proves it.
 
 **Another line key** works the same way. Blocks that the old key lifted are back, and need an `unblock`. Settle a clash first: neither account is on the list, nor its passkeys. After a theft, compare the list with what you know, since the thief may have added to it.

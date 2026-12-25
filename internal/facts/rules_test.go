@@ -203,6 +203,24 @@ func TestFloodedServersAreInStep(t *testing.T) {
 	}
 }
 
+// Someone may claim that a block stands for the rest when there's no rest. What else there is must still be passed on.
+func TestRestHidesNothing(t *testing.T) {
+	var a, b Set
+	for _, s := range []*Set{&a, &b} {
+		s.Learn([]Line{set(1, person("ada", false))}, []Refusal{{Block, "ada", "x", true}}, State{})
+	}
+	a.Learn(nil, []Refusal{block("ada", "real")}, State{})
+	if a.Hash() == b.Hash() {
+		t.Error("a real block isn't passed on")
+	}
+	var c, d Set
+	c.Learn([]Line{set(1, person("ada", false))}, []Refusal{{Block, "ada", "x", true}}, State{})
+	d.Learn([]Line{set(1, person("ada", false))}, []Refusal{block("ada", "x")}, State{})
+	if c.Hash() != d.Hash() {
+		t.Error("they never come to the same")
+	}
+}
+
 // Clashing accounts leave no passkeys behind, which a baseline couldn't list.
 func TestClashTakesItsPasskeys(t *testing.T) {
 	ada, ben := person("ada", false), person("ben", false)

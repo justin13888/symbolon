@@ -256,6 +256,21 @@ func TestBlockedPersonGetsNoPasskey(t *testing.T) {
 	}
 }
 
+func TestSaysWhatItCantCount(t *testing.T) {
+	ben := testkit.Accounts()[1]
+	twin := accounts.Account{ID: "9", Username: ben.Username, Name: "Twin", Email: "twin@example.com"}
+	key := testkit.FakePasskey("2", "key")
+	lines := append(testkit.Seed(t), testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &twin}))
+	w := merge(t, held(t, "a", lines, facts.Line{Purpose: facts.StartOver, Who: "2", Passkey: &key}))
+	if c := one(t, w); !strings.Contains(c.Text, "aren't counted here") || strings.Contains(c.Text, "What was signed since") {
+		t.Errorf("a clash: %s", c.Text)
+	}
+	w.Alone = true
+	if c := one(t, w); !strings.Contains(c.Text, "What was signed since isn't shown here") {
+		t.Errorf("a request: %s", c.Text)
+	}
+}
+
 func TestSaysForWhichDeployment(t *testing.T) {
 	a := held(t, "a", testkit.Seed(t), promoted())
 	if c := one(t, merge(t, a)); !strings.Contains(c.Text, `For the deployment "`+testkit.RPID+`"`) {
