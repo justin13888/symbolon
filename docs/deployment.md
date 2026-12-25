@@ -146,15 +146,17 @@ Apps' `redirect_uris` don't change either: those are the apps' own, and the issu
 | Setting | From | To |
 | --- | --- | --- |
 | The line key | `portal.line_key` | `line_key`, at the top, on both |
-| The portal | `[portal]` with `[portal.replica]`, on one | `[portal]` with only `url`, on each |
+| The portal | `[portal]` with `[portal.replica]`, on one | `[portal]` with only `url`. The former replica needs none |
 | This end of the link | `portal.replica.key`, or `replica.listen` and `replica.key` | `[link]` with `listen` and `key`, on each. The same keys will do |
 | The other end | The rest of `[portal.replica]`, and `replica.portal_key` | `[[peer]]`, on each |
 | `max_staleness` | A choice | Gone: each server works alone |
 
-1. Give the second portal a name under `rp_id`, with the proxy in front of it, and open each server's `:9443` to the other.
+1. Open each server's `:9443` to the other. Leave the former replica without a portal, unless you trust it as much: [docs/peers.md](peers.md#which-servers-get-a-portal).
+   A second portal needs a name under `rp_id`, with the proxy in front of it.
    If a machine's account has the same `hash` twice, remove one first: 0.6 can't sign a list with it.
 2. Upgrade both, in any order. **Everyone stays signed in, and both serve as before.** Each says that it waits, and takes no changes but blocks and removed passkeys.
-3. Run `symbolon approve --baseline` with the address of the former portal, and `--server` for both. It asks about each thing the two don't agree on, then
+3. Once the portal shows that the other server waits, run `symbolon approve --baseline` with the portal's address, `--server` for each portal, and `--without` with the name of
+   each server that has none, such as `auth2.example.com`. It asks about each thing the two don't agree on, then
    about the whole list. Both then work from what it signed. **Nobody makes a new passkey.**
 
 **If the two didn't talk before the upgrade,** the list of the former portal counts. **Going back** is the older version with its configuration, on both, at any time: the database

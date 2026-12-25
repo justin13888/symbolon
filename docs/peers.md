@@ -106,8 +106,24 @@ A server that starts asks the others first, for at most 10 seconds, so that one 
 
 **The portal lists every server by name, in lexical order,** its own among them: whether it answered, and whether it has the same facts.
 
-**A server without `[portal]`** has no portal. That leaves less to attack there, and no more: someone who takes over the server can still send the others whatever they like. What protects those is that they
-check every signature. It has a price: such a server learns what's approved only from the others. **Keep the portal on at two servers or more,** or one hostile portal can hold back a change.
+### Which servers get a portal
+
+**One portal, on the server you trust most, is right when the others are more exposed.** The approver has to believe a portal in one thing, whose new passkey it shows, and no signature helps there. A server
+without `[portal]` is never asked, so nothing it says is shown to the approver or signed, but for the ID of its wait (below). It hears nothing of who is signed in at the others, and can't end a single session there.
+
+The price: while that one portal is down, nobody can change an account, add a passkey or lift a block. Signing in goes on everywhere. Servers that you trust alike can each have one, and then any of them will do.
+
+**Without a portal, a server someone took over can still:**
+
+- block anyone and remove any passkey, on all servers, which ends their sessions there;
+- use a machine's secret that was sent to it wherever that machine may go, so give a machine one account for each server;
+- read every account, public key and hash of a machine's secret, and what else the facts say;
+- sign in as anyone at the apps that use it as their issuer, and keep or change what passes through it there;
+- keep people out of those apps, and let in there those who were blocked or removed;
+- show people a page of its own when they sign in, and claim false sessions, though not in its own words.
+
+It can't add or change an account or passkey elsewhere, make a pending change or a link, sign anyone in at another server, or use an answer that a passkey gave on its page there. **So an app that matters should use the issuer
+you trust most.** What an app of the exposed one gives access to, such as a network or a room where people give orders, an attacker has too.
 
 **A new server** starts empty, with the others in its list and itself in theirs. It has everything after one exchange. **One that's given up** is taken out of the lists. What it removed or
 blocked stays.
@@ -116,15 +132,16 @@ blocked stays.
 
 | An attacker has, or does | Elsewhere they can | They can't, because |
 | --- | --- | --- |
-| **One server** | Block everyone, remove every passkey, end every session, on all servers. Read everything that's shared, and who is signed in where | Add or change an account or passkey elsewhere, or lift a block: it needs the line key, and each server checks |
+| **One server** | Block everyone and remove every passkey, on all servers, which ends their sessions. Read everything that's shared, and with a portal who is signed in where | Add or change an account or passkey elsewhere, or lift a block: it needs the line key, and each server checks |
 | It lies about the time | Nothing | Rules 2 and 5 use no server's clock |
 | It sends old facts again | Nothing | Rules 1 to 7 give the same result |
 | It gives a block or passkey the ID of another | Nothing | An ID counts only together with its account, and a passkey's with its public key |
 | It holds back an approved change | Delay it at servers that `approve` couldn't reach, until those hear from an honest one | `approve` sends it to each, and says which took it |
-| It holds back a block or removal that was made on it | Keep that person in everywhere, until an admin does it at another server | Only that admin can notice. The other portals show it isn't there |
+| It holds back a block or removal that was made on it | Keep that person in everywhere, until an admin does it at another server | Only that admin can notice. Another portal shows it isn't there |
 | It shows the approver an old account as the present one | Nothing, if another server answers | The newest signed fact of all is shown. With no other answer, its date tells |
-| **It shows its own passkey as someone's new one** | **Get in as that person, everywhere, if an admin approves it** | Only by an approval. No server can prove whose passkey it is, so approve one only while that person is asking. If a server is in doubt, use another's portal |
+| **It has a portal, and shows its own passkey there as someone's new one** | **Get in as that person, everywhere, if an admin approves it** | Only by an approval. No server can prove whose passkey it is, so approve one only while that person is asking, and give no portal to a server you trust less |
 | It offers a `baseline`, sends an old one, or pretends to wait | Nothing | One is signed only when it's asked for, from the server that was chosen, after every difference was shown. An old one ends no wait. By not answering it can stop one from being made, until it's left out |
+| It has its sessions carry a message, or its wait a strange ID | Nothing | A browser's name is one that we know, an app one that the account may use, and a wait's ID has one form |
 | It's the server chosen for a `baseline` | Add an account or passkey, if an admin says yes to a difference that they shouldn't | What another server doesn't have, or has otherwise, is asked by itself |
 | It floods the others | Use the space for 16 blocks an account, and hide a real one among them | "And more" keeps the account blocked until an admin lifts that too |
 | It keeps a machine's secret that was sent to it | Use it wherever that machine may use an app | Nothing. Give a machine that uses two servers two accounts, each with apps of one |
@@ -156,7 +173,7 @@ wait, and the server checks in the same transaction that takes the `baseline`. S
 
 `symbolon approve --baseline URL` makes one. Without that option the command never signs one, whatever a server offers. It takes the accounts and passkeys from the server at that address, and the waits from all. Then:
 
-- **Every server must answer.** Each names the others in its list, and the command refuses if one of those wasn't given. For one that's gone, or has no portal, `--without NAME` says so, and then its changes may be lost.
+- **Every server must answer.** Each names the others in its list, and the command refuses if one of those wasn't given. For one that has no portal, or is gone, `--without NAME` says so. It isn't asked, and an account or passkey that only it has is lost. After an upgrade there's none: a replica only ever had the portal's. What it blocked or removed comes over the link and counts. Its wait ends too: the chosen server heard the ID over the link.
 - **It lists every account in full, and every passkey with its date.**
 - **What the servers don't agree on comes first, each with its own question:** an account or passkey that another one doesn't have, or has in another form, and each newer signed fact that this would undo, such as a removal. Any signed fact that disagrees counts, whatever
   its time, since the tables hold none. "No" leaves the entry out. Only what the chosen server has can go in, never what another one offers.
@@ -168,9 +185,8 @@ A signed change that reaches a waiting server is kept there without effect. `app
 
 **Up:**
 
-1. Upgrade both servers, each with its new configuration: `line_key` on both, the other in each one's list. Both need `[portal]` for now, as a server
-   without it can't be asked, and `symbolon check` says so. Both wait, and nobody notices.
-2. Run it with the address of the former portal. The replica was never given the passkeys of people who are blocked, and the list would say so.
+1. Upgrade both servers, each with its new configuration: `line_key` on both, the other in each one's list. The former replica needs no `[portal]`, not even for this. Both wait, and nobody notices.
+2. Once the portal lists the other one as waiting, run it with the address of the former portal, and `--without` the other one if that has no portal. The replica was never given the passkeys of people who are blocked, and the list would say so.
 3. Both servers work from facts. **Nobody makes a new passkey, and nobody is signed out.**
 
 **Back:** settle a clash first, as before another line key. Then the older version and its configuration, on both. Everyone and everything is as it was. **Up again** is the same as the first time. What 0.5 changed or removed meanwhile stays so, with one exception: someone it

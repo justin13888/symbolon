@@ -37,11 +37,11 @@ An admin changes, adds or removes an account in the portal. That changes nothing
 machine that has the line key:
 
 ```sh
-symbolon approve --key line.key --server https://account.example.com --server https://account2.example.com
+symbolon approve --key line.key --server https://account.example.com
 ```
 
-It fetches what waits at every portal, shows old and new side by side from signatures it checked itself, asks about each change, and sends what
-it signed to all of them. The portal's page then goes on by itself. **A new passkey needs this too.** Approve one only while that person is asking
+It fetches what waits at the portal, or at each one if you give more, shows old and new side by side from signatures it checked itself, asks about each change, and sends what
+it signed back. Servers without a portal get it from the others. The portal's page then goes on by itself. **A new passkey needs this too.** Approve one only while that person is asking
 you: whoever holds it can be them.
 
 | Option | For |
