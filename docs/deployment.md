@@ -87,12 +87,13 @@ passkeys and accounts that were removed. Before anyone can reach it:
 
 1. Stop the server, put the backup back, remove any `-wal` and `-shm` file that isn't the backup's own, and run
    `symbolon end-sessions --config FILE`. It ends every session and token on this server, so everyone signs in again.
-2. Start it. If another server has the facts, it fetches all of them before it answers anyone, and it's done.
+2. Start it. If another server that you trust as much has the facts, it fetches all of them before it answers anyone, and it's done.
 3. If there's no other, start it where only you can reach it. Repeat every block, removal and other change since. An account's owner removes their
    own passkeys, so use `start-over` if one was stolen.
 4. Wait until the lines signed since the backup have expired, at most 30 minutes: the server has forgotten which links were made with one, and which of the apps' proofs were used.
 
-With several servers, an empty database is better than an old one: it fills itself from the others.
+With several servers, an empty database is better than an old one: it fills itself from the others. **Do neither while a less trusted one is in the list:** it can hold back what was removed.
+[Peers](peers.md#which-servers-get-a-portal) has the way.
 
 ## Swapping versions
 
@@ -155,7 +156,7 @@ Apps' `redirect_uris` don't change either: those are the apps' own, and the issu
    A second portal needs a name under `rp_id`, with the proxy in front of it.
    If a machine's account has the same `hash` twice, remove one first: 0.6 can't sign a list with it.
 2. Upgrade both, in any order. **Everyone stays signed in, and both serve as before.** Each says that it waits, and takes no changes but blocks and removed passkeys.
-3. Once the portal shows that the other server waits, run `symbolon approve --baseline` with the portal's address, `--server` for each portal, and `--without` with the name of
+3. Once the portal shows that the other server waits, or after a few minutes if it never does, run `symbolon approve --baseline` with the portal's address, `--server` for each portal, and `--without` with the name of
    each server that has none, such as `auth2.example.com`. It asks about each thing the two don't agree on, then
    about the whole list. Both then work from what it signed. **Nobody makes a new passkey.**
 

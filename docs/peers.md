@@ -120,12 +120,14 @@ The price: while that one portal is down, nobody can change an account, add a pa
 - read every account, public key and hash of a machine's secret, and what else the facts say;
 - sign in as anyone at the apps that use it as their issuer, and keep or change what passes through it there;
 - keep people out of those apps, and let in there those who were blocked or removed;
-- show people a page of its own when they sign in, and claim false sessions, though not in its own words.
+- show people a page of its own when they sign in, clutter their browser's cookies, have their device replace a passkey, and claim false sessions, though not in its own words.
 
 It can't add or change an account or passkey elsewhere, make a pending change or a link, sign anyone in at another server, or use an answer that a passkey gave on its page there. **So an app that matters should use the issuer
 you trust most.** What an app of the exposed one gives access to, such as a network or a room where people give orders, an attacker has too.
 
-**A new server** starts empty, with the others in its list and itself in theirs. It has everything after one exchange. **One that's given up** is taken out of the lists. What it removed or
+**A new server** starts empty, with the others in its list and itself in theirs. It has everything after one exchange, if they're honest. **A server that lost its database, or has it from a backup, must not take a
+less trusted one's word for what's missing:** that can hold back a removal, and so bring back an old admin with their passkey. Before it starts, take the less trusted one out of its list. Restore the newest backup, or fill it from a server you
+trust as much. Look through every account, repeat what was removed since, and sign a `baseline`. Then put the other one back into the list. **One that's given up** is taken out of the lists. What it removed or
 blocked stays.
 
 ## Who can do what
@@ -143,8 +145,10 @@ blocked stays.
 | It offers a `baseline`, sends an old one, or pretends to wait | Nothing | One is signed only when it's asked for, from the server that was chosen, after every difference was shown. An old one ends no wait. By not answering it can stop one from being made, until it's left out |
 | It has its sessions carry a message, or its wait a strange ID | Nothing | A browser's name is one that we know, an app one that the account may use, and a wait's ID has one form |
 | It's the server chosen for a `baseline` | Add an account or passkey, if an admin says yes to a difference that they shouldn't | What another server doesn't have, or has otherwise, is asked by itself |
-| It floods the others | Use the space for 16 blocks an account, and hide a real one among them | "And more" keeps the account blocked until an admin lifts that too |
+| It floods the others | Use the space for 16 blocks an account, hide a real one among them, and take some seconds of work and some memory with each message | "And more" keeps the account blocked until an admin lifts that too. A message has at most 8 MiB and 100,000 of each thing, and a server handles one at a time from each other one |
 | It keeps a machine's secret that was sent to it | Use it wherever that machine may use an app | Nothing. Give a machine that uses two servers two accounts, each with apps of one |
+| Its pages set cookies for the whole domain, since all share it | Fill someone's browser with so many that another server refuses it, until they delete them | No cookie of ours can be set or read that way. For an admin, a browser profile that never opens the exposed server helps |
+| Its pages use the shared `rp_id` | Have a person's device replace the passkey they have for all servers, if they agree to a prompt there, or hide it, in some browsers without one | The new one counts nowhere until it's approved. Two passkeys in different places are the way back |
 | **A way to write one database** | The same as that server | The same |
 | **An admin's open portal** | Make pending changes, and nothing else without a passkey | Nothing counts without the approver |
 | **A stolen link for a new passkey** | Make a passkey that waits for approval, and then read what was signed about the account: its email, apps and groups | The link works once, so its owner finds it used and says so. Approve while they're asking |
@@ -186,7 +190,7 @@ A signed change that reaches a waiting server is kept there without effect. `app
 **Up:**
 
 1. Upgrade both servers, each with its new configuration: `line_key` on both, the other in each one's list. The former replica needs no `[portal]`, not even for this. Both wait, and nobody notices.
-2. Once the portal lists the other one as waiting, run it with the address of the former portal, and `--without` the other one if that has no portal. The replica was never given the passkeys of people who are blocked, and the list would say so.
+2. Once the portal lists the other one as waiting, or after a few minutes if it never does, run it with the address of the former portal, and `--without` the other one if that has no portal. The replica was never given the passkeys of people who are blocked, and the list would say so.
 3. Both servers work from facts. **Nobody makes a new passkey, and nobody is signed out.**
 
 **Back:** settle a clash first, as before another line key. Then the older version and its configuration, on both. Everyone and everything is as it was. **Up again** is the same as the first time. What 0.5 changed or removed meanwhile stays so, with one exception: someone it
@@ -194,7 +198,7 @@ unblocked is blocked again until an `unblock`, since 0.5 leaves nothing that pro
 
 **Another line key** works the same way. Blocks that the old key lifted are back, and need an `unblock`. Settle a clash first: neither account is on the list, nor its passkeys. After a theft, compare the list with what you know, since the thief may have added to it.
 
-**A database from a backup** that's older than the upgrade waits too, with accounts that were removed since. If another server has the facts, start with an empty one instead.
+**A database from a backup** that's older than the upgrade waits too, with accounts that were removed since. If a server that you trust as much has the facts, start with an empty one instead.
 
 ## What went
 
