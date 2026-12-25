@@ -102,6 +102,9 @@ func dial(ctx context.Context, address string, key *hybrid.PublicKey) (*link, er
 	conn := tls.Client(plain, config)
 	if err := conn.HandshakeContext(ctx); err != nil {
 		_ = plain.Close()
+		if late, ok := errors.AsType[net.Error](err); ok && late.Timeout() || ctx.Err() != nil {
+			return nil, fmt.Errorf("%w: it took too long", errUnreachable)
+		}
 		return nil, fmt.Errorf("%w: no TLS 1.3 with a hybrid key exchange", errUnreachable) // the error can quote a certificate
 	}
 	// The peer may be hostile, so all it can ever send is bounded.

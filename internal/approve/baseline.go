@@ -155,11 +155,10 @@ func (b *Baseline) Change() (*Change, error) {
 		}
 	}
 	for _, name := range b.without {
-		switch _, waits := b.others[name]; {
-		case waits:
-			text = append(text, "It also ends the wait of "+show(name)+", which wasn't asked.")
-		case slices.Contains(b.Unheard, name):
+		if slices.Contains(b.Unheard, name) {
 			text = append(text, show(name)+" was never heard. If it waits, this doesn't end that.")
+		} else { // it may start or stop between looking and signing
+			text = append(text, show(name)+" wasn't asked. If the chosen server has heard that it waits, this ends it.")
 		}
 	}
 	list := b.list

@@ -443,6 +443,7 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 	case from.serving <- struct{}{}:
 		defer func() { <-from.serving }()
 	case <-time.After(turnTimeout):
+		p.events.Record(ctx, telemetry.PeerRefused, "peer", from.Name(), "error", "an earlier message of its isn't done")
 		http.Error(w, "busy", http.StatusServiceUnavailable)
 		return
 	}
