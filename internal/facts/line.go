@@ -1,0 +1,267 @@
+// Package facts holds what servers share: signed lines that say who may get in, and unsigned refusals that keep someone
+// out. docs/peers.md has the rules, by number.
+package facts
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/hybrid"
+)
+
+const (
+	// version starts every line. A new format gets a new one.
+	version = "symbolon-line-v2"
+	// MaxLifetime is the longest a person may use a line after it's signed. Between servers it has no end.
+	MaxLifetime = 30 * time.Minute
+	// Skew is how far the signing machine's clock may be from a server's.
+	Skew = time.Minute
+	// maxCredential and maxID bound a passkey. A credential ID has at most 1023 bytes (WebAuthn, section 4).
+	maxCredential, maxID = 8 << 10, 1023
+	// maxName bounds a passkey's name, in bytes.
+	maxName = 300
+)
+
+// Purpose is the one thing a line says.
+type Purpose string
+
+// The purposes a line can have. All but Invite are facts.
+const (
+	SetAccount    Purpose = "set-account"
+	RemoveAccount Purpose = "remove-account"
+	AddPasskey    Purpose = "add-passkey"
+	// StartOver adds a passkey in place of all others, and lifts blocks: for someone whose device was stolen.
+	StartOver Purpose = "start-over"
+	Unblock   Purpose = "unblock"
+	// Baseline lists every account and passkey, in place of what was signed about them before.
+	Baseline Purpose = "baseline"
+	// Invite lets whoever pastes it make a passkey, which then waits for approval. It stays on the server where it's pasted.
+	Invite Purpose = "invite"
+)
+
+// Passkey is a passkey as a line gives it to someone.
+type Passkey struct {
+	ID     []byte `json:"id"`
+	Person string `json:"person"`
+	// Name is what it was called when it was made.
+	Name string `json:"name"`
+	// Credential is the JSON the passkey package keeps.
+	Credential string `json:"credential"`
+	Created    int64  `json:"created"`
+}
+
+// Key names a passkey by its ID and its public key, so that nobody else's passkey can be taken for it.
+func (p *Passkey) Key() string {
+	key, _ := p.public()
+	raw, _ := json.Marshal([][]byte{p.ID, key}) // bytes always marshal
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// public returns the public key in the credential, which must have the passkey's own ID.
+func (p *Passkey) public() ([]byte, error) {
+	var inside struct {
+		ID        []byte `json:"id"`
+		PublicKey []byte `json:"publicKey"`
+	}
+	if err := json.Unmarshal([]byte(p.Credential), &inside); err != nil {
+		return nil, err
+	}
+	if len(inside.PublicKey) == 0 || !bytes.Equal(inside.ID, p.ID) {
+		return nil, errors.New("the credential isn't this passkey's")
+	}
+	return inside.PublicKey, nil
+}
+
+// check refuses a passkey that can't be one.
+func (p *Passkey) check() error {
+	if len(p.ID) == 0 || len(p.ID) > maxID || len(p.Credential) > maxCredential || len(p.Name) > maxName || p.Person == "" {
+		return errors.New("a passkey needs an ID, a person and a credential, each of a sensible size")
+	}
+	_, err := p.public()
+	return err
+}
+
+// List is what a Baseline holds.
+type List struct {
+	Accounts []accounts.Account `json:"accounts"`
+	Passkeys []Passkey          `json:"passkeys"`
+	// Waits are the IDs of the waits it ends.
+	Waits []string `json:"waits"`
+}
+
+// check refuses a list that holds something twice, or a passkey without its person.
+func (l *List) check() error {
+	people, seen := map[string]bool{}, map[string]bool{}
+	for i := range l.Accounts {
+		a := &l.Accounts[i]
+		if err := a.Check(); err != nil {
+			return fmt.Errorf("account %q: %w", a.ID, err)
+		}
+		for _, name := range []string{"id " + a.ID, "name " + a.Username, "name " + strings.ToLower(a.Email)} {
+			if seen[name] && name != "name " {
+				return fmt.Errorf("account %q: its ID, username or email is there twice", a.ID)
+			}
+			seen[name] = true
+		}
+		people[a.ID] = !a.Machine
+	}
+	for i := range l.Passkeys {
+		p := &l.Passkeys[i]
+		if err := p.check(); err != nil {
+			return err
+		}
+		if !people[p.Person] || seen["passkey "+string(p.ID)] {
+			return errors.New("a passkey is there twice, or has nobody")
+		}
+		seen["passkey "+string(p.ID)] = true
+	}
+	return nil
+}
+
+// Line is the signed content.
+type Line struct {
+	// Audience is the deployment's rp_id, which its servers share.
+	Audience string  `json:"audience"`
+	Purpose  Purpose `json:"purpose"`
+	// Who is the ID of the account it's about. An Invite may have its email or username instead.
+	Who      string            `json:"who,omitempty"`
+	Account  *accounts.Account `json:"account,omitempty"`
+	Passkey  *Passkey          `json:"passkey,omitempty"`
+	Lifts    []string          `json:"lifts,omitempty"`
+	Baseline *List             `json:"baseline,omitempty"`
+	// Replace makes an Invite's passkey start over.
+	Replace bool   `json:"replace,omitempty"`
+	ID      string `json:"id,omitempty"`
+	// Time puts lines in order, in Unix milliseconds. It may be ahead of the clock, to come after an earlier line.
+	Time int64 `json:"time,omitempty"`
+	// Expires is until when a person may use it, in Unix milliseconds.
+	Expires int64 `json:"expires,omitempty"`
+
+	// Text is the line as it was signed.
+	Text string `json:"-"`
+}
+
+// About returns the ID of the account that the line is about, or nothing.
+func (l *Line) About() string {
+	if l.Account != nil {
+		return l.Account.ID
+	}
+	return l.Who
+}
+
+// Check refuses a line that doesn't say exactly one thing.
+func (l *Line) Check() error {
+	who, account, passkey, lifts, baseline, replace := l.Who != "", l.Account != nil, l.Passkey != nil, len(l.Lifts) > 0, l.Baseline != nil, l.Replace
+	var fits bool
+	var err error
+	switch l.Purpose {
+	case SetAccount:
+		if fits = account && !who && !passkey && !lifts && !baseline && !replace; fits {
+			err = l.Account.Check()
+		}
+	case RemoveAccount:
+		fits = who && !account && !passkey && !lifts && !baseline && !replace
+	case Unblock:
+		fits = who && lifts && !account && !passkey && !baseline && !replace
+	case AddPasskey, StartOver:
+		if fits = who && passkey && !account && !baseline && !replace && (!lifts || l.Purpose == StartOver); fits {
+			fits, err = l.Passkey.Person == l.Who, l.Passkey.check()
+		}
+	case Baseline:
+		if fits = baseline && !who && !account && !passkey && !lifts && !replace; fits {
+			err = l.Baseline.check()
+		}
+	case Invite:
+		fits = who && !account && !passkey && !lifts && !baseline
+	}
+	if !fits {
+		return fmt.Errorf("a %q line needs exactly what it's for", l.Purpose)
+	}
+	return err
+}
+
+// Errors that Verify and Usable return.
+var (
+	ErrMalformed = errors.New("not a signed line")
+	ErrAudience  = errors.New("line is for another deployment")
+	ErrExpired   = errors.New("line has expired")
+)
+
+// encoding survives copying and pasting.
+var encoding = base64.RawURLEncoding.Strict()
+
+// Sign completes a line with an ID, its times and its text. It comes after everything up to the time after, whatever the
+// clock says, and works for lifetime.
+func Sign(key *hybrid.PrivateKey, l Line, now time.Time, after int64, lifetime time.Duration) (*Line, error) {
+	if lifetime < time.Minute || lifetime > MaxLifetime {
+		return nil, fmt.Errorf("a line works for 1 to %.0f minutes", MaxLifetime.Minutes())
+	}
+	if l.Audience == "" {
+		return nil, errors.New("an rp_id is required")
+	}
+	if err := l.Check(); err != nil {
+		return nil, err
+	}
+	l.ID, l.Time, l.Expires = rand.Text(), max(now.UnixMilli(), after+1), now.Add(lifetime).UnixMilli()
+	payload, err := json.Marshal(l)
+	if err != nil {
+		return nil, err
+	}
+	signature, err := key.Sign(version, payload)
+	if err != nil {
+		return nil, err
+	}
+	l.Text = version + "." + encoding.EncodeToString(payload) + "." + encoding.EncodeToString(signature)
+	return &l, nil
+}
+
+// Verify checks the signature over the exact bytes before parsing them, then the audience.
+func Verify(key *hybrid.PublicKey, audience, text string) (*Line, error) {
+	text = strings.Join(strings.Fields(text), "")
+	parts := strings.Split(text, ".")
+	if len(parts) != 3 || parts[0] != version || len(parts[2]) != encoding.EncodedLen(hybrid.SignatureSize) {
+		return nil, ErrMalformed
+	}
+	payload, err := encoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, ErrMalformed
+	}
+	signature, err := encoding.DecodeString(parts[2])
+	if err != nil {
+		return nil, ErrMalformed
+	}
+	if err := key.Verify(version, payload, signature); err != nil {
+		return nil, err
+	}
+	var l Line
+	if err := json.Unmarshal(payload, &l); err != nil {
+		return nil, ErrMalformed
+	}
+	if l.Audience != audience {
+		return nil, ErrAudience
+	}
+	if l.ID == "" || l.Time <= 0 || l.Check() != nil {
+		return nil, ErrMalformed
+	}
+	l.Text = text
+	return &l, nil
+}
+
+// Usable refuses a line that a person brings too late (rule 10), or that would work for longer than any may.
+func (l *Line) Usable(now time.Time) error {
+	left := time.UnixMilli(l.Expires).Sub(now)
+	if left <= 0 || left > MaxLifetime+Skew {
+		return ErrExpired
+	}
+	return nil
+}

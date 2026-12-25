@@ -28,15 +28,15 @@ A set of facts, of two kinds. Two servers that hold the same facts come to the s
 | Removed passkey | This account's passkey with this ID and public key is gone for good | No |
 | Block | This account is kept out, by the block with this random ID | No |
 
-Facts that let someone in are signed, and each server checks the signature itself. Each names the deployment's `rp_id`, so another deployment with the same key can't use it.
+Facts that let someone in are signed, and each server checks the signature itself. Each names the deployment's `rp_id`, so another deployment with the same key can't use it, and names accounts by their ID.
 Facts that only keep someone out aren't signed, so a server can always act at once. Sessions, tokens, codes and signing keys are no facts: they stay on their server. So does the
-name that someone gives a passkey.
+name that someone gives a passkey later.
 
 ## The rules
 
 1. **Together, not replaced.** A server adds what it learns to what it has. It takes nothing away because another server doesn't have it.
 2. **For an account, the newest signed fact counts,** by the time in it. At the same time, a removal comes before the rest, and then the higher ID. That time comes from the signing machine, and is
-   always later than what the servers already have about the account, so its clock may be slow. `approve` refuses if that clock is more than a minute from that of every server that answers. No server's clock plays a part.
+   always later than what the servers already have about the account, so its clock may be slow. A line that isn't later, since it was signed without asking them, is refused at `/line`. `approve` refuses if that clock is more than a minute from that of every server that answers. No server's clock plays a part.
 3. **A passkey counts** if a signed fact gives it to an account that exists, unless it was removed, or that account has another `start-over` or `remove-account` that isn't older.
 4. **A removed passkey never comes back,** by an older fact or a newer one. A person makes a new passkey, which is another one.
 5. **Someone is blocked while any block of theirs isn't lifted.** A fact lifts only the blocks it names, and only those of its own account. So a block that was made elsewhere at the same time stays,
@@ -149,8 +149,8 @@ The new version adds tables and changes none. It keeps the present ones filled w
 match it, an older version wrote them, and the server waits for a `baseline`.** It checks that in every transaction that writes either. It also waits if its `line_key` changes. While it waits:
 
 - It works from the tables, as 0.5 did, and never fills them from signed facts. An older process that still runs during the swap loses nothing.
-- Signed facts are kept and passed on, and count for nothing here yet. So an old one can't undo what 0.5 did.
-- Blocks and removed passkeys count at once, here and at the others. A block that 0.5 made becomes a fact.
+- Signed facts are kept and passed on, and count for nothing here yet, but for the blocks they lift. So an old one can't undo what 0.5 did.
+- Blocks and removed passkeys count at once, here and at the others. They're written to the tables too, so they also keep people out of an older version. A block that 0.5 made becomes a fact.
 - The portal says that it waits, and takes no other change.
 
 **Each wait has a random ID, and only a `baseline` that names it ends it.** So one from before can't, whoever sends it. The ID is a new one whenever the tables changed since they were last checked, also during a
@@ -158,11 +158,12 @@ wait, and the server checks in the same transaction that takes the `baseline`. S
 
 `symbolon approve --baseline ADDRESS` makes one. Without that option the command never signs one, whatever a server offers. It takes the accounts and passkeys from the server at that address, and the waits from all. Then:
 
-- **Every server must answer.** One that's gone for good is left out of the command, and out of the lists.
+- **Every server must answer.** Each names the others in its list, and the command refuses if one of those wasn't given. For one that's gone, or has no portal, `--without NAME` says so, and then its changes may be lost.
 - **It lists every account in full, and every passkey with its date.**
 - **What the servers don't agree on comes first, each with its own question:** an account or passkey that another one doesn't have, or has in another form, and each newer signed fact that this would undo, such as a removal. Any signed fact that disagrees counts, whatever
   its time, since the tables hold none. "No" leaves the entry out. Only what the chosen server has can go in, never what another one offers.
-- **It fetches everything again before it signs,** and starts over if anything changed.
+- **It fetches everything again before it signs,** and starts over if anything changed. The `baseline` is later than every signed fact there is.
+- With `--show` and `--approve HASH`, one hash covers the whole list, its waits and every difference.
 - **At the end it names every server that still waits.**
 
 A signed change that reaches a waiting server is kept there without effect. `approve` says that too, not just that it was taken.
