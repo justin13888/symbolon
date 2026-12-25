@@ -252,12 +252,12 @@ func TestWarnings(t *testing.T) {
 	}
 }
 
-// One portal is a warning where there are peers, and none is one anywhere.
+// One portal is enough, on whichever server. None is a warning.
 func TestPortalWarnings(t *testing.T) {
 	for _, tt := range []struct {
 		own, peer string
 		want      int
-	}{{"x", "x", 0}, {"x", "", 1}, {"", "x", 2}, {"", "", 2}} {
+	}{{"x", "x", 0}, {"x", "", 0}, {"", "x", 0}, {"", "", 1}} {
 		c := Config{Peers: []*Peer{{Portal: tt.peer}}}
 		if tt.own != "" {
 			c.Portal = &Portal{}

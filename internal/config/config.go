@@ -175,11 +175,8 @@ func tooLong(session Duration, allowed bool) error {
 // Warnings names every setting that is weaker than the default, each of which someone chose.
 func (c *Config) Warnings() []string {
 	var all []string
-	if portals := c.portals(); len(c.Peers) > 0 && portals < 2 {
-		all = append(all, fmt.Sprintf("%d of the servers has a portal: with fewer than two, a hostile one can hold back an approved change from the others", portals))
-	}
-	if c.Portal == nil {
-		all = append(all, "no [portal]: `symbolon approve` can't reach this server. It needs one while it waits for a baseline, as after an upgrade from 0.5 or with another line_key")
+	if c.Portal == nil && !slices.ContainsFunc(c.Peers, func(p *Peer) bool { return p.Portal != "" }) {
+		all = append(all, "no [portal], and no peer has one: nobody can change an account or add a passkey")
 	}
 	if c.Session > longSession {
 		all = append(all, "session is over 24h for every app without its own")
@@ -208,19 +205,6 @@ func (c *Config) Warnings() []string {
 		}
 	}
 	return all
-}
-
-// portals counts the servers with a portal.
-func (c *Config) portals() (count int) {
-	if c.Portal != nil {
-		count++
-	}
-	for _, p := range c.Peers {
-		if p.Portal != "" {
-			count++
-		}
-	}
-	return count
 }
 
 // Load reads the file at path and everything it names, and reports every problem at once.

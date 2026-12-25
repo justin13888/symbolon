@@ -142,6 +142,25 @@ func TestTalk(t *testing.T) {
 	}
 }
 
+// A server without a portal has nobody who'd look at the others' sessions, or end one.
+func TestServerWithoutAPortalHearsNoSessions(t *testing.T) {
+	servers, ctx := mesh(t, 2), t.Context()
+	exposed, home := servers[0], servers[1]
+	home.config.Peers[0].Portal = ""
+	check(t, home.store.Learn(ctx, testkit.Seed(t), nil))
+	enter(t, home, addPasskey("1", "one"))
+	session, err := home.store.CreateSession(ctx, "browser", "1", []byte("one"), "Firefox", false, "", time.Hour)
+	check(t, err)
+	check(t, exposed.store.EndElsewhere(ctx, "auth2.example.com", session))
+	check(t, exposed.Talk(ctx, "auth2.example.com"))
+	if said, err := exposed.store.Peer(ctx, "auth2.example.com"); err != nil || len(said.Sessions) != 0 || said.Holds == "" {
+		t.Errorf("it heard %+v, %v", said, err)
+	}
+	if left, err := home.store.Sessions(ctx); err != nil || len(left) != 1 {
+		t.Errorf("it ended a session: %+v, %v", left, err)
+	}
+}
+
 // Facts pass through a server to one that its source can't reach, and a new or empty one is filled.
 func TestFactsPassOn(t *testing.T) {
 	servers, ctx := mesh(t, 3), t.Context()
@@ -205,13 +224,12 @@ func TestPeerIsNotTrusted(t *testing.T) {
 	later := time.Now().Add(time.Hour).UnixMilli()
 	key := "0123456789abcdef"
 	reply := message{Hash: "x", Told: true, Lines: lines, Refusals: []facts.Refusal{{Kind: facts.Block, Account: "2", ID: "b"}}, Sessions: []store.Session{
-		{ID: "good", Person: "1", Passkey: key, Created: 1, Expires: later, Apps: slices.Repeat([]string{"an-app"}, 50)},
+		{ID: "good", Person: "1", Passkey: key, Created: 1, Expires: later, Agent: "Firefox on Linux", Apps: []string{"notes"}},
+		{ID: "its own words", Person: "1", Passkey: key, Created: 1, Expires: later, Agent: "Call this number", Apps: []string{"call-this-number", "notes", "notes"}},
 		{ID: "stranger", Person: "9", Passkey: key, Created: 1, Expires: later},
-		{ID: "long", Person: "1", Passkey: key, Agent: strings.Repeat("x", maxField), Created: 1, Expires: later},
+		{ID: strings.Repeat("x", maxID+1), Person: "1", Passkey: key, Created: 1, Expires: later},
 		{Person: "1", Passkey: key, Created: 1, Expires: later},
 		{ID: "a message", Person: "1", Passkey: "Call this number", Created: 1, Expires: later},
-		{ID: "a message for an app", Person: "1", Passkey: key, Created: 1, Expires: later, Apps: []string{"Call this number"}},
-		{ID: "many apps", Person: "1", Passkey: key, Created: 1, Expires: later, Apps: slices.Repeat([]string{"an-app"}, maxField+1)},
 		{ID: "not a date", Person: "1", Passkey: key, Created: 9e15, Expires: later},
 	}}
 	answer = func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(reply) }
@@ -219,11 +237,19 @@ func TestPeerIsNotTrusted(t *testing.T) {
 	if got := says(t, home); got != before+" !2" {
 		t.Errorf("got %q, want %q and a block", got, before)
 	}
-	if got, err := home.store.Peer(ctx, "auth2.example.com"); err != nil || len(got.Sessions) != 1 || got.Sessions[0].ID != "good" {
+	if got, err := home.store.Peer(ctx, "auth2.example.com"); err != nil || len(got.Sessions) != 2 || got.Sessions[0].ID != "good" || got.Sessions[0].Agent != "Firefox on Linux" ||
+		got.Sessions[1].Agent != "Unknown browser" || !slices.Equal(got.Sessions[1].Apps, []string{"notes"}) {
 		t.Errorf("kept %+v, %v", got.Sessions, err)
 	}
 	if slices.ContainsFunc(known(t, home).Lines, func(l facts.Line) bool { return l.Purpose == facts.Invite }) {
 		t.Error("kept an invite, which is for one portal")
+	}
+	if waiting, err := home.store.Pending(ctx); err != nil || len(waiting) != 0 {
+		t.Errorf("a peer asked for a change: %+v, %v", waiting, err)
+	}
+	reply.Wait = "Call this number"
+	if err := talk(); err == nil {
+		t.Error("a wait that can't be one is kept, to be signed")
 	}
 	if status(t, home).InStep {
 		t.Error("in step with a server that holds something else")

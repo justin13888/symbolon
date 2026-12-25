@@ -98,14 +98,43 @@ func TestTwoServers(t *testing.T) {
 	}
 }
 
-// A server without a portal says so to nobody but its peers, and still takes what they were told.
+// A server without a portal has no way in for a line, a link or the approver, by its own name either.
 func TestServerWithoutAPortal(t *testing.T) {
 	c := testkit.Servers(t, 1)[0]
 	c.Portal = nil
 	s := &site{run(t, c), c}
 	s.seed(t)
-	if status, _, _ := newBrowser(t, s.Server).get(testkit.Portal + "/"); status != http.StatusMisdirectedRequest {
+	b := newBrowser(t, s.Server)
+	if status, _, _ := b.get(testkit.Portal + "/"); status != http.StatusMisdirectedRequest {
 		t.Errorf("got %d", status)
+	}
+	for _, path := range []string{"/approver", "/join", "/line", "/api/portal", "/api/status"} {
+		if status, _, _ := b.get(testkit.Issuer + path); status != http.StatusNotFound {
+			t.Errorf("%s: %d", path, status)
+		}
+	}
+	line := testkit.Sign(t, facts.Line{Purpose: facts.RemoveAccount, Who: "2"}).Text
+	for path, body := range map[string]any{
+		"/approver": fields{"lines": []string{line}}, "/api/lines/use": fields{"line": line}, "/api/invites/look": fields{"invite": "x"}, "/api/invites/begin": fields{"invite": "x"},
+		"/api/invites/new": fields{"person": "2"}, "/api/changes/suggest": fields{"remove": "2"}, "/api/people/block": fields{"person": "2"},
+	} {
+		if status := b.post(testkit.Issuer+path, body, nil); status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
+			t.Errorf("%s: %d", path, status)
+		}
+	}
+}
+
+// All servers share an rp_id, so a hostile one can have someone's passkey answer a prompt it fetched from another. The browser
+// says where that was, and it counts nowhere else.
+func TestAnswerFromAnotherServersPageIsRefused(t *testing.T) {
+	s := start(t)
+	b, key := s.admin(t)
+	for _, origin := range []string{testkit.Issuer, testkit.Portal} {
+		var p prompt
+		b.post(origin+"/api/sign-in/ask", nil, &p)
+		if status := b.post(origin+"/api/sign-in", fields{"id": p.ID, "answer": json.RawMessage(key.Answer(t, testkit.Other, p.Options))}, nil); status != http.StatusForbidden {
+			t.Errorf("%s: %d", origin, status)
+		}
 	}
 }
 

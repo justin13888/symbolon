@@ -104,7 +104,7 @@ func (s *Server) written(ctx context.Context, fits func(store.Pending) bool) (*W
 	if err != nil {
 		return nil, err
 	}
-	held.Accounts, held.Passkeys, held.Refusals, held.Lines, held.Peers = nil, nil, nil, nil, nil
+	held.Accounts, held.Passkeys, held.Refusals, held.Lines, held.Peers, held.PeerWaits = nil, nil, nil, nil, nil, nil
 	held.Blocks = slices.DeleteFunc(held.Blocks, func(b store.Learned) bool { return b.Account != who })
 	for _, b := range held.Blocks {
 		held.Refusals = append(held.Refusals, b.Refusal)
@@ -337,11 +337,17 @@ func (s *Server) held(ctx context.Context, fits func(store.Pending) bool) (*appr
 		return nil, err
 	}
 	out := &approve.Held{
-		Name: host(s.Config.Issuer), RPID: s.Config.RPID, Now: time.Now().UnixMilli(), Wait: wait,
+		Name: host(s.Config.Issuer), RPID: s.Config.RPID, Now: time.Now().UnixMilli(), Wait: wait, PeerWaits: map[string]string{},
 		Refusals: known.Refusals, Accounts: tables.Accounts, Passkeys: tables.Passkeys,
 	}
 	for _, p := range s.Config.Peers {
-		out.Peers = append(out.Peers, p.Name())
+		said, err := s.Store.Peer(ctx, p.Name())
+		if err != nil {
+			return nil, err
+		}
+		if out.Peers = append(out.Peers, p.Name()); said.Holds != "" {
+			out.PeerWaits[p.Name()] = said.Wait
+		}
 	}
 	for _, l := range known.Lines {
 		out.Lines = append(out.Lines, l.Text)

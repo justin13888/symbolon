@@ -12,6 +12,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 
 	"github.com/justin13888/symbolon/internal/passkey"
+	"github.com/justin13888/symbolon/internal/peers"
 	"github.com/justin13888/symbolon/internal/provider"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
@@ -101,7 +102,7 @@ func (s *Server) startSession(ctx context.Context, in SignInAnswer, agent string
 	if err != nil {
 		return nil, err
 	}
-	id, err := s.Store.CreateSession(ctx, renewed, person.ID, key, agentName(agent), portal, in.Request, time.Duration(s.Config.Session))
+	id, err := s.Store.CreateSession(ctx, renewed, person.ID, key, peers.AgentName(agent), portal, in.Request, time.Duration(s.Config.Session))
 	if err != nil {
 		return nil, err
 	}

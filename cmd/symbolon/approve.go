@@ -25,7 +25,7 @@ type approval struct {
 	Approve []string `xor:"how" placeholder:"HASH" help:"Sign the change that --show gave this hash, without asking."`
 
 	Baseline string   `placeholder:"URL" help:"Sign a list of every account and passkey, as the server with this portal has them: after an upgrade from 0.5 or with a new line key."`
-	Without  []string `placeholder:"NAME" help:"With --baseline: a server that's gone or has no portal. What only it knows may be lost."`
+	Without  []string `placeholder:"NAME" help:"With --baseline: a server that has no portal, or is gone. It isn't asked, and an account or passkey that only it has is lost."`
 
 	Request string `type:"existingfile" placeholder:"FILE" help:"Sign the request in this file, and print the line to paste, instead of asking servers."`
 }
@@ -204,7 +204,7 @@ func (a *approver) baseline() error {
 		if len(a.Approve) != 1 || a.Approve[0] != change.Hash {
 			return errors.New("the list is no longer what was shown. Nothing was signed: look again")
 		}
-		return a.signList(*change)
+		return a.signList(*change, list.Unheard)
 	}
 	for _, d := range list.Differences {
 		if list.Gone(d) {
@@ -226,11 +226,11 @@ func (a *approver) baseline() error {
 	if err != nil || !yes {
 		return err
 	}
-	return a.signList(*change)
+	return a.signList(*change, list.Unheard)
 }
 
 // signList signs and sends a baseline, if nothing changed since it was made.
-func (a *approver) signList(c approve.Change) error {
+func (a *approver) signList(c approve.Change, unheard []string) error {
 	now, err := a.fetch(true)
 	if err != nil {
 		return err
@@ -242,7 +242,13 @@ func (a *approver) signList(c approve.Change) error {
 	if err != nil {
 		return err
 	}
-	return a.send([]string{text})
+	if err := a.send([]string{text}); err != nil {
+		return err
+	}
+	for _, name := range unheard {
+		note("%q has never answered that server. If it's still there, run this again once the portal says that it waits.", name)
+	}
+	return nil
 }
 
 // send gives every server the lines, and says which took them. Without servers it prints them.

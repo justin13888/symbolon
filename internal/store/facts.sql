@@ -38,7 +38,7 @@ CREATE TABLE peers (
   name     TEXT PRIMARY KEY,
   holds    TEXT NOT NULL,
   sessions TEXT NOT NULL,
-  waits    INTEGER NOT NULL
+  wait     TEXT NOT NULL
 ) STRICT;
 
 -- Another server's sessions that it has been asked to end.

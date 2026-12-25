@@ -14,8 +14,8 @@ type Peer struct {
 	// Holds is the hash of its facts.
 	Holds    string
 	Sessions []Session
-	// Waits reports whether it waits for a baseline.
-	Waits bool
+	// Wait is the ID of its wait for a baseline, or empty.
+	Wait string
 }
 
 // Heard keeps what another server said, and forgets the sessions it was asked to end.
@@ -32,8 +32,8 @@ func (s *Store) Heard(ctx context.Context, p Peer, ended []string) error {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM endings WHERE peer = ? AND session IN (SELECT value FROM json_each(?))", p.Name, string(gone)); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO peers (name, holds, sessions, waits) VALUES (?1, ?2, ?3, ?4)
-			ON CONFLICT (name) DO UPDATE SET holds = ?2, sessions = ?3, waits = ?4`, p.Name, p.Holds, string(raw), p.Waits)
+		_, err := tx.ExecContext(ctx, `INSERT INTO peers (name, holds, sessions, wait) VALUES (?1, ?2, ?3, ?4)
+			ON CONFLICT (name) DO UPDATE SET holds = ?2, sessions = ?3, wait = ?4`, p.Name, p.Holds, string(raw), p.Wait)
 		return err
 	})
 }
@@ -47,7 +47,7 @@ func (s *Store) Endings(ctx context.Context, peer string) ([]string, error) {
 func (s *Store) Peer(ctx context.Context, name string) (Peer, error) {
 	p := Peer{Name: name}
 	var raw string
-	err := s.read.QueryRowContext(ctx, "SELECT holds, sessions, waits FROM peers WHERE name = ?", name).Scan(&p.Holds, &raw, &p.Waits)
+	err := s.read.QueryRowContext(ctx, "SELECT holds, sessions, wait FROM peers WHERE name = ?", name).Scan(&p.Holds, &raw, &p.Wait)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, nil
 	}

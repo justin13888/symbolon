@@ -319,6 +319,34 @@ func TestClashDoesntMove(t *testing.T) {
 	one(t, merge(t, held(t, "a", lines, facts.Line{Purpose: facts.SetAccount, Account: &ben})))
 }
 
+// A server without a portal isn't asked. All that's taken from it is the ID of its wait, as the chosen one heard it.
+func TestBaselineWithoutAServer(t *testing.T) {
+	a := held(t, "a", nil)
+	a.Peers, a.Wait, a.PeerWaits = []string{"b", "c", "d"}, "wait-a", map[string]string{"b": "wait-b", "c": ""}
+	sign := func() (*Baseline, *Change) {
+		list, err := merge(t, a).Baseline(a.Portal, []string{"b", "c", "d"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := list.Change()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return list, c
+	}
+	list, c := sign()
+	if got := c.line.Baseline; !slices.Equal(got.Waits, []string{"wait-a", "wait-b"}) || len(got.Accounts) != 3 || len(list.Differences) != 0 || !slices.Equal(list.Unheard, []string{"d"}) {
+		t.Errorf("got %+v, %+v", got, list)
+	}
+	if !strings.Contains(c.Text, `ends the wait of "b"`) || strings.Contains(c.Text, "wait-b") {
+		t.Errorf("got %s", c.Text)
+	}
+	a.PeerWaits["b"] = "another"
+	if _, again := sign(); again.Hash != c.Hash || again.line.Baseline.Waits[1] != "another" {
+		t.Error("that server can stop the list for ever by changing its wait")
+	}
+}
+
 // An earlier list was signed too, also if no server waited for it.
 func TestBaselineAfterAnother(t *testing.T) {
 	a := held(t, "a", []facts.Line{testkit.Sign(t, facts.Line{Purpose: facts.Baseline, Baseline: &facts.List{Accounts: testkit.Accounts()}})})

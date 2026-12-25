@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"strconv"
-	"strings"
 )
 
 // brandCSS sets the accent colour, and black or white for text on it, whichever reads better.
@@ -25,27 +24,4 @@ func brandCSS(accent string) string {
 		on = "#0b1220"
 	}
 	return fmt.Sprintf(":root { --accent: %s; --on-accent: %s }\n", accent, on)
-}
-
-// agentName shortens a User-Agent to what a person recognises.
-func agentName(agent string) string {
-	find := func(names ...string) string {
-		for _, name := range names {
-			key, label, _ := strings.Cut(name, "=")
-			if strings.Contains(agent, key) {
-				return label
-			}
-		}
-		return ""
-	}
-	// Order matters: most browsers also name the ones they imitate.
-	app := find("Edg=Edge", "OPR/=Opera", "Firefox=Firefox", "FxiOS=Firefox", "CriOS=Chrome", "Chrome=Chrome", "Safari=Safari")
-	system := find("iPhone=iPhone", "iPad=iPad", "Android=Android", "Windows=Windows", "Mac OS X=Mac", "CrOS=ChromeOS", "Linux=Linux")
-	switch {
-	case app != "" && system != "":
-		return app + " on " + system
-	case app+system != "":
-		return app + system
-	}
-	return "Unknown browser"
 }

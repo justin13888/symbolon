@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -23,12 +24,16 @@ type Difference struct {
 // Baseline is a list of every account and passkey, ready to be shown and signed.
 type Baseline struct {
 	Differences []Difference
-	list        facts.List
-	world       *World
+	// Unheard are the servers that weren't asked and that the chosen one hasn't heard from. If they wait, this doesn't end it.
+	Unheard []string
+	list    facts.List
+	// others are the waits of those that weren't asked, by name, as the chosen server heard them.
+	others map[string]string
+	world  *World
 }
 
 // Baseline takes the list from the server with this portal. Every server that another one names must have answered, or be
-// among those left out.
+// among those left out: gone, or without a portal. Nothing is taken from those but the ID of their wait, which ends with this.
 func (w *World) Baseline(portal string, without []string) (*Baseline, error) {
 	var from *Held
 	answered := slices.Clone(without)
@@ -41,15 +46,22 @@ func (w *World) Baseline(portal string, without []string) (*Baseline, error) {
 	if from == nil {
 		return nil, fmt.Errorf("%s didn't answer", portal)
 	}
-	b := &Baseline{world: w, list: facts.List{Accounts: from.Accounts, Passkeys: from.Passkeys}}
+	b := &Baseline{world: w, others: map[string]string{}, list: facts.List{Accounts: from.Accounts, Passkeys: from.Passkeys}}
 	for _, h := range w.Held {
 		for _, p := range h.Peers {
 			if !slices.Contains(answered, p) {
-				return nil, fmt.Errorf("%s has another server in its list, %s. Give its portal too. If it's gone or has none, use --without %s: what only it knows may then be lost", h.label(), show(p), show(p))
+				return nil, fmt.Errorf("%s has another server in its list, %s. Give its portal too. If it has none or is gone, use --without %s: an account or passkey that only it has is then lost", h.label(), show(p), show(p))
 			}
 		}
 		if h.Wait != "" {
 			b.list.Waits = append(b.list.Waits, h.Wait)
+		}
+	}
+	for _, name := range without {
+		if wait, heard := from.PeerWaits[name]; !heard {
+			b.Unheard = append(b.Unheard, name)
+		} else if wait != "" {
+			b.others[name] = wait
 		}
 	}
 	for _, h := range w.Held {
@@ -141,13 +153,22 @@ func (b *Baseline) Change() (*Change, error) {
 			}
 		}
 	}
+	names := slices.Sorted(maps.Keys(b.others))
+	for _, name := range names {
+		text = append(text, "It also ends the wait of "+show(name)+", which wasn't asked.")
+	}
 	list := b.list
 	c.line = facts.Line{Audience: b.world.RPID, Purpose: facts.Baseline, Baseline: &list}
 	if err := c.line.Check(); err != nil {
 		return nil, err
 	}
 	c.Text = strings.Join(text, "\n")
-	raw, err := json.Marshal([]any{c.line.Content(), b.Differences, b.world.set.Latest()})
+	// The waits of the others stay out of the hash, or one of those servers could stop this for ever by changing its own.
+	raw, err := json.Marshal([]any{c.line.Content(), names, b.Differences, b.world.set.Latest()})
+	list.Waits = slices.Clone(list.Waits)
+	for _, name := range names {
+		list.Waits = append(list.Waits, b.others[name])
+	}
 	sum := sha256.Sum256(raw)
 	c.Hash = hex.EncodeToString(sum[:])
 	return c, err

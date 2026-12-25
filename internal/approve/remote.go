@@ -97,13 +97,15 @@ type Held struct {
 	// Now is its clock, in Unix milliseconds.
 	Now int64 `json:"now"`
 	// Wait is the ID of its wait for a baseline, or empty.
-	Wait     string             `json:"wait,omitempty"`
-	Lines    []string           `json:"lines,omitempty"`
-	Refusals []facts.Refusal    `json:"refusals,omitempty"`
-	Blocks   []store.Learned    `json:"blocks,omitempty"`
-	Pending  []Pending          `json:"pending,omitempty"`
-	Accounts []accounts.Account `json:"accounts,omitempty"`
-	Passkeys []facts.Passkey    `json:"passkeys,omitempty"`
+	Wait string `json:"wait,omitempty"`
+	// PeerWaits has the same of each other server that it has heard from, by name.
+	PeerWaits map[string]string  `json:"peerWaits,omitempty"`
+	Lines     []string           `json:"lines,omitempty"`
+	Refusals  []facts.Refusal    `json:"refusals,omitempty"`
+	Blocks    []store.Learned    `json:"blocks,omitempty"`
+	Pending   []Pending          `json:"pending,omitempty"`
+	Accounts  []accounts.Account `json:"accounts,omitempty"`
+	Passkeys  []facts.Passkey    `json:"passkeys,omitempty"`
 }
 
 // Pending is a change that waits at a server.

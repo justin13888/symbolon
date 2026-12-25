@@ -194,6 +194,9 @@ func approver(t *testing.T, sites ...*site) (send func(facts.Line) []*approve.Ta
 	var held []*approve.Held
 	var servers []approve.Server
 	for _, s := range sites {
+		if s.config.Portal == nil {
+			continue
+		}
 		public := httptest.NewServer(s.Public)
 		t.Cleanup(public.Close)
 		one := approve.Server{Portal: s.config.Portal.URL, Via: public.URL}
@@ -224,7 +227,13 @@ func approver(t *testing.T, sites ...*site) (send func(facts.Line) []*approve.Ta
 func baseline(t *testing.T, meanwhile func(), sites ...*site) (waits bool, differences int) {
 	t.Helper()
 	send, world := approver(t, sites...)
-	list, err := world.Baseline(sites[0].config.Portal.URL, nil)
+	var without []string
+	for _, s := range sites {
+		if s.config.Portal == nil {
+			without = append(without, sites[0].config.Peers[0].Name())
+		}
+	}
+	list, err := world.Baseline(sites[0].config.Portal.URL, without)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,6 +248,10 @@ func baseline(t *testing.T, meanwhile func(), sites ...*site) (waits bool, diffe
 	meanwhile()
 	for _, taken := range send(facts.Line{Text: text}) {
 		waits = waits || taken.Waits
+	}
+	if len(without) > 0 {
+		sites[0].talk(t)
+		waits = waits || sites[1].waiting(t)
 	}
 	return waits, len(list.Differences)
 }
@@ -272,9 +285,13 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 	if len(binaries) == 0 {
 		t.Skip("OLD_SYMBOLON names no older version")
 	}
-	for _, binary := range binaries {
-		t.Run(filepath.Base(binary), func(t *testing.T) {
+	for i := range 2 * len(binaries) {
+		binary, portals := binaries[i/2], 2-i%2
+		t.Run(fmt.Sprintf("%s, %d portals", filepath.Base(binary), portals), func(t *testing.T) {
 			a, b := testkit.Configs(t)
+			if portals == 1 {
+				a.Peers[0].Portal, b.Portal = "", nil
+			}
 			o := oldVersion(t, binary, a, b)
 			o.start()
 			o.save("1", "ada", "admin = true\n")
@@ -289,7 +306,9 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 			ada.signIn(testkit.Portal, adas)
 			wait(t, func() bool { return signsIn(t, o, testkit.Other, bens) }) // the replica has its copy
 			wait(t, func() bool { return !signsIn(t, o, testkit.Other, cyds) })
-			dump(t, binary, a, b)
+			if portals == 2 {
+				dump(t, binary, a, b)
+			}
 
 			// The new one beside the old one, on the same databases.
 			first, second := upgraded(t, a, b)
@@ -303,6 +322,7 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 				t.Error("the upgrade signed someone out")
 			}
 
+			first.talk(t)
 			// What the old one still does counts, though a list was fetched before it did.
 			still, _ := baseline(t, func() {
 				ada.client.Transport = o
@@ -355,6 +375,7 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 
 			// And up again.
 			first, second = upgraded(t, a, b)
+			first.talk(t)
 			if !first.waiting(t) || !second.waiting(t) {
 				t.Error("it doesn't notice that an older version ran")
 			}
@@ -427,9 +448,12 @@ func dump(t *testing.T, binary string, all ...*config.Config) {
 
 // TestUpgrade starts from what the real older versions left behind.
 func TestUpgrade(t *testing.T) {
-	for _, version := range []string{"symbolon-0.4.1", "symbolon-0.5.0"} {
-		t.Run(version, func(t *testing.T) {
+	for i, version := range []string{"symbolon-0.4.1", "symbolon-0.5.0", "symbolon-0.4.1", "symbolon-0.5.0"} {
+		t.Run(fmt.Sprintf("%s, case %d", version, i), func(t *testing.T) {
 			a, b := testkit.Configs(t)
+			if i > 1 { // the second never gets a portal
+				a.Peers[0].Portal, b.Portal = "", nil
+			}
 			for i, c := range []*config.Config{a, b} {
 				text, err := os.ReadFile(fmt.Sprintf("testdata/%s-%d.sql", version, i))
 				if err != nil {
@@ -449,6 +473,7 @@ func TestUpgrade(t *testing.T) {
 			if err != nil || !first.waiting(t) || !second.waiting(t) || len(before.Accounts) != 4 || len(before.Passkeys) != 4 {
 				t.Fatalf("before the baseline: %+v, %v", before, err)
 			}
+			first.talk(t)
 			if still, _ := baseline(t, func() {}, first, second); still {
 				t.Error("still waiting")
 			}

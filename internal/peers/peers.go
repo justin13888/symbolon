@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -33,8 +34,8 @@ const (
 	maxSize = 8 << 20
 	// A peer may be hostile, so what's kept of its answer is bounded, and checked.
 	maxSessions = 500
-	// maxField bounds each text in a session, and how many apps it names.
-	maxField = 200
+	// maxID bounds the ID of a session.
+	maxID = 200
 )
 
 // message is what a server says of its facts. Lines and Refusals are absent while the other one's Hash isn't known to differ.
@@ -44,12 +45,12 @@ type message struct {
 	Refusals []facts.Refusal `json:"refusals,omitempty"`
 	// Told reports whether Lines and Refusals are all there is.
 	Told bool `json:"told,omitempty"`
-	// End are the other server's sessions to end. Only the caller asks.
+	// End are the other server's sessions to end. Only the caller asks, and only if it has a portal, where someone would.
 	End []string `json:"end,omitempty"`
-	// Sessions are its own. Only the one that was called says.
+	// Sessions are its own. Only the one that was called says, and only to one with a portal, which shows them.
 	Sessions []store.Session `json:"sessions,omitempty"`
-	// Waits reports whether it waits for a baseline.
-	Waits bool `json:"waits,omitempty"`
+	// Wait is the ID of its wait for a baseline, or empty. The approver needs it for a server without a portal.
+	Wait string `json:"wait,omitempty"`
 }
 
 // Result is how talking to a peer went, so that a monitor can tell a server that can't be reached from one that's wrong.
@@ -243,7 +244,10 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 			}
 		}
 	}
-	return p.store.Heard(ctx, store.Peer{Name: one.Name(), Holds: answer.Hash, Sessions: plausible(answer.Sessions, held.Accounts), Waits: answer.Waits}, ends)
+	if answer.Wait != "" && !waitID.MatchString(answer.Wait) {
+		return errors.New("the peer's wait has no ID that could be one")
+	}
+	return p.store.Heard(ctx, store.Peer{Name: one.Name(), Holds: answer.Hash, Sessions: plausible(answer.Sessions, held.Accounts), Wait: answer.Wait}, ends)
 }
 
 // tell returns everything a server knows.
@@ -339,21 +343,35 @@ func (p *Peers) Status(ctx context.Context) ([]Status, error) {
 		if err != nil {
 			return nil, err
 		}
-		all = append(all, Status{one.Name(), one.Portal, result, tried, said.Holds == hash && len(ends) == 0, said.Waits})
+		all = append(all, Status{one.Name(), one.Portal, result, tried, said.Holds == hash && len(ends) == 0, said.Wait != ""})
 	}
 	return all, nil
 }
 
+// waitID matches the ID of a wait, as rand.Text makes it. It ends up in what's signed, so it can't be anything else.
+var waitID = regexp.MustCompile(`^[A-Z2-7]{26}$`)
+
 // passkeyHash matches a store.PasskeyHash. A peer can't make people read text of its own there.
 var passkeyHash = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
-// plausible drops sessions the peer can't really have.
+// plausible drops sessions the peer can't really have, and words of its own, so that it can't have people read any: a browser is
+// one that AgentName knows, and an app is one that a signed account may use.
 func plausible(sessions []store.Session, known []accounts.Account) []store.Session {
-	return slices.DeleteFunc(sessions[:min(len(sessions), maxSessions)], func(one store.Session) bool {
-		return !slices.ContainsFunc(known, func(a accounts.Account) bool { return a.ID == one.Person }) || one.ID == "" || len(one.ID)+len(one.Agent) > maxField ||
-			!passkeyHash.MatchString(one.Passkey) || len(one.Apps) > maxField || slices.ContainsFunc(one.Apps, func(app string) bool { return !accounts.Identifier.MatchString(app) }) ||
-			one.Created <= 0 || max(one.Created, one.Used) > time.Now().Add(time.Hour).UnixMilli()
-	})
+	var kept []store.Session
+	for _, one := range sessions[:min(len(sessions), maxSessions)] {
+		i := slices.IndexFunc(known, func(a accounts.Account) bool { return a.ID == one.Person })
+		if i < 0 || one.ID == "" || len(one.ID) > maxID || !passkeyHash.MatchString(one.Passkey) ||
+			one.Created <= 0 || max(one.Created, one.Used) > time.Now().Add(time.Hour).UnixMilli() {
+			continue
+		}
+		if !slices.Contains(agentNames, one.Agent) {
+			one.Agent = unknownAgent
+		}
+		said := one.Apps
+		one.Apps = slices.DeleteFunc(slices.Sorted(maps.Keys(known[i].Apps)), func(app string) bool { return !slices.Contains(said, app) })
+		kept = append(kept, one)
+	}
+	return kept
 }
 
 // Server returns the server that Talk talks to, with its TLS ready.
@@ -416,8 +434,10 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 
 // answer is what receive does once it has read everything.
 func (p *Peers) answer(ctx context.Context, from *peer, said message) (message, error) {
-	if err := p.store.EndSessions(ctx, said.End); err != nil {
-		return message{}, err
+	if from.Portal != "" {
+		if err := p.store.EndSessions(ctx, said.End); err != nil {
+			return message{}, err
+		}
 	}
 	if said.Told {
 		if err := p.learn(ctx, from, said); err != nil {
@@ -432,7 +452,9 @@ func (p *Peers) answer(ctx context.Context, from *peer, said message) (message, 
 	if answer.Hash != said.Hash && !said.Told {
 		answer = tell(known)
 	}
-	answer.Waits = wait != ""
+	if answer.Wait = wait; from.Portal == "" {
+		return answer, nil
+	}
 	answer.Sessions, err = p.store.Sessions(ctx)
 	answer.Sessions = answer.Sessions[:min(len(answer.Sessions), maxSessions)]
 	return answer, err
