@@ -225,36 +225,58 @@ func Sign(key *hybrid.PrivateKey, l Line, now time.Time, after int64, lifetime t
 	return &l, nil
 }
 
-// Verify checks the signature over the exact bytes before parsing them, then the audience.
-func Verify(key *hybrid.PublicKey, audience, text string) (*Line, error) {
+// Read parses a line without checking who signed it, for one that was checked before it was stored.
+func Read(text string) (*Line, error) {
+	l, _, _, err := split(text)
+	if err != nil {
+		return nil, err
+	}
+	return l()
+}
+
+// split decodes a line's parts, and returns what parses its content.
+func split(text string) (parse func() (*Line, error), payload, signature []byte, err error) {
 	text = strings.Join(strings.Fields(text), "")
 	parts := strings.Split(text, ".")
 	if len(parts) != 3 || parts[0] != version || len(parts[2]) != encoding.EncodedLen(hybrid.SignatureSize) {
-		return nil, ErrMalformed
+		return nil, nil, nil, ErrMalformed
 	}
-	payload, err := encoding.DecodeString(parts[1])
-	if err != nil {
-		return nil, ErrMalformed
+	payload, bad := encoding.DecodeString(parts[1])
+	signature, worse := encoding.DecodeString(parts[2])
+	if bad != nil || worse != nil {
+		return nil, nil, nil, ErrMalformed
 	}
-	signature, err := encoding.DecodeString(parts[2])
+	return func() (*Line, error) {
+		l := Line{Text: text}
+		if json.Unmarshal(payload, &l) != nil || l.ID == "" || l.Time <= 0 || l.Check() != nil {
+			return nil, ErrMalformed
+		}
+		return &l, nil
+	}, payload, signature, nil
+}
+
+// Verify checks the signature over the exact bytes before parsing them, then the audience.
+func Verify(key *hybrid.PublicKey, audience, text string) (*Line, error) {
+	parse, payload, signature, err := split(text)
 	if err != nil {
-		return nil, ErrMalformed
+		return nil, err
 	}
 	if err := key.Verify(version, payload, signature); err != nil {
 		return nil, err
 	}
-	var l Line
-	if err := json.Unmarshal(payload, &l); err != nil {
-		return nil, ErrMalformed
-	}
-	if l.Audience != audience {
+	l, err := parse()
+	if err == nil && l.Audience != audience {
 		return nil, ErrAudience
 	}
-	if l.ID == "" || l.Time <= 0 || l.Check() != nil {
-		return nil, ErrMalformed
-	}
-	l.Text = text
-	return &l, nil
+	return l, err
+}
+
+// Content returns what a line says, without who signed it, when, and for which blocks. A pending change is the same as the
+// line that was signed for it if both have the same content.
+func (l Line) Content() string {
+	l.Audience, l.ID, l.Time, l.Expires, l.Lifts = "", "", 0, 0, nil
+	raw, _ := json.Marshal(l) // what was parsed always marshals
+	return string(raw)
 }
 
 // Usable refuses a line that a person brings too late (rule 10), or that would work for longer than any may.

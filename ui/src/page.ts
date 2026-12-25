@@ -120,7 +120,7 @@ export function leave(to: string): Promise<never> {
  * or key press itself, so that it can call the browser's passkeys before awaiting anything: Safari offers its own only
  * then. Returns what act gave, or null if the dialog was cancelled.
  */
-export function ask<T>(question: { title: string; text?: string; accept: string; cancel?: string; name?: string }, act: (name: string) => Promise<T>) {
+export function ask<T>(question: { title: string; text?: string; accept: string; cancel?: string; name?: string; more?: Node[] }, act: (name: string) => Promise<T>) {
   const input = h("input", { maxLength: 60, autocomplete: "off", required: true, value: question.name ?? "" });
   const dialog = h("dialog", {}, h("form", { method: "dialog", onsubmit: (event: SubmitEvent) => {
     event.preventDefault();
@@ -130,6 +130,7 @@ export function ask<T>(question: { title: string; text?: string; accept: string;
     h("h2", {}, question.title),
     question.text !== undefined && h("p", {}, question.text),
     question.name !== undefined && h("label", {}, "Name ", input),
+    ...(question.more ?? []),
     h("menu", {},
       h("button", { className: "primary", value: "ok" }, question.accept),
       h("button", { className: "quiet", value: "", formNoValidate: true }, question.cancel ?? "Cancel"))));
@@ -142,4 +143,25 @@ export function ask<T>(question: { title: string; text?: string; accept: string;
   document.body.append(dialog);
   dialog.showModal();
   return result;
+}
+
+/** Opens a form in a dialog, which stays open until save has worked, or until it's closed. Then comes what's next. */
+export function fill(title: string, fields: Node[], accept: string, save: () => Promise<unknown>, next: () => Promise<unknown>, ...corner: Node[]) {
+  const failure = h("p", { className: "status failed", role: "alert" });
+  const submit = h("button", { className: "primary" }, accept);
+  const dialog = h("dialog", { className: "form" }, h("form", { method: "dialog", onsubmit: (event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    failure.textContent = "";
+    save().then(() => {
+      dialog.close();
+      void run(next);
+    }, (error: unknown) => (failure.textContent = explain(error))).finally(() => (submit.disabled = false));
+  } },
+    h("h2", {}, title), ...fields, corner.length > 0 && h("div", { className: "cells" }, ...corner), failure,
+    h("menu", {}, submit, h("button", { type: "button", className: "quiet", onclick: () => dialog.close() }, "Close"))));
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  return dialog;
 }

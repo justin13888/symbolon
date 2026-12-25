@@ -8,13 +8,12 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"github.com/justin13888/symbolon/internal/accounts"
-	"github.com/justin13888/symbolon/internal/line"
+	"github.com/justin13888/symbolon/internal/approve"
+	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/passkey"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
@@ -26,6 +25,7 @@ const (
 	renamePasskey = "rename-passkey"
 	removePasskey = "remove-passkey"
 	block         = "block"
+	newInvite     = "invite"
 	endAnySession = "end-session"
 )
 
@@ -34,16 +34,34 @@ func (s *Server) portalPages() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.page("portal"))
 	mux.HandleFunc("GET /line", s.page("line"))
+	mux.HandleFunc("GET /join", s.page("join"))
 	api := newAPI(mux)
 	s.sharedAPI(api, true)
 	s.portalAPI(api)
-	return s.common(mux)
+	pages := s.common(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == approve.Path { // it has its own limits, and no cookie counts there
+			s.approver(w, r)
+			return
+		}
+		pages.ServeHTTP(w, r)
+	})
 }
 
 // portalAPI is what only the portal needs.
 func (s *Server) portalAPI(api huma.API) {
-	handle(s, api, http.MethodGet, "/api/portal", "portal", func(ctx context.Context, _ *struct{}) (*SignedIn, error) {
-		me, err := s.me(ctx)
+	handle(s, api, http.MethodGet, "/api/portal", "portal", func(ctx context.Context, in *struct {
+		Alone bool `query:"alone" doc:"The page asks by itself, so it isn't use."`
+	},
+	) (*SignedIn, error) {
+		who := s.me
+		if in.Alone {
+			who = func(ctx context.Context) (*account, error) {
+				me, _, err := s.peek(ctx)
+				return me, err
+			}
+		}
+		me, err := who(ctx)
 		if errors.Is(err, errSignedOut) {
 			return &SignedIn{}, nil
 		}
@@ -61,8 +79,14 @@ func (s *Server) portalAPI(api huma.API) {
 	action(s, api, "/api/passkeys/remove", "removePasskey", s.removePasskey)
 	action(s, api, "/api/sessions/end", "endSession", s.endSession)
 	action(s, api, "/api/people/block", "block", s.block)
+	action(s, api, "/api/changes/suggest", "suggestChange", s.suggest)
+	action(s, api, "/api/changes/cancel", "cancelChange", s.cancelChange)
+	action(s, api, "/api/changes/request", "writeRequest", s.writeRequest)
+	action(s, api, "/api/invites/new", "newInvite", s.newInvite)
+	handle(s, api, http.MethodPost, "/api/invites/look", "lookAtInvite", s.lookAtInvite)
+	handle(s, api, http.MethodPost, "/api/invites/begin", "beginInvited", s.beginInvited)
+	handle(s, api, http.MethodPost, "/api/invites/add", "addInvited", s.addInvited)
 	handle(s, api, http.MethodPost, "/api/lines/use", "useLine", s.useLine)
-	handle(s, api, http.MethodPost, "/api/lines/add-passkey", "addPasskeyByLine", s.addByLine)
 }
 
 // me returns who is signed in to the portal on this browser, or errSignedOut, and keeps them signed in.
@@ -107,16 +131,16 @@ func action[In, Out any](s *Server, api huma.API, path, id string, do func(conte
 	})
 }
 
-// confirm checks that this person just used a passkey for exactly this action.
-func (s *Server) confirm(ctx context.Context, me *account, action, target string, in Answered) error {
-	person, _, err := s.Passkeys.Check(ctx, browser(ctx), action+" "+target, in.ID, in.Answer)
+// confirm checks that this person just used a passkey for exactly this action, and returns its ID.
+func (s *Server) confirm(ctx context.Context, me *account, action, target string, in Answered) ([]byte, error) {
+	person, key, err := s.Passkeys.Check(ctx, browser(ctx), action+" "+target, in.ID, in.Answer)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if person.ID != me.ID {
-		return problem{http.StatusForbidden, "That passkey belongs to another account."}
+		return nil, problem{http.StatusForbidden, "That passkey belongs to another account."}
 	}
-	return nil
+	return key, nil
 }
 
 var (
@@ -128,8 +152,8 @@ var (
 
 // Confirmation is what a fresh passkey should allow.
 type Confirmation struct {
-	Action string `json:"action" enum:"add-passkey,rename-passkey,remove-passkey,block,end-session"`
-	Target string `json:"target" doc:"The passkey, person or session it's for. Empty for a new passkey."`
+	Action string `json:"action" enum:"add-passkey,rename-passkey,remove-passkey,block,invite,end-session"`
+	Target string `json:"target" doc:"The passkey, person or session it's for. Empty for a new passkey of one's own."`
 }
 
 // ask prompts for a passkey to confirm exactly one action on one target.
@@ -142,35 +166,37 @@ func (s *Server) beginPasskey(ctx context.Context, me *account, in NewPasskey) (
 	if _, err := cleanName(in.Name); err != nil {
 		return nil, err
 	}
-	if err := s.confirm(ctx, me, addPasskey, "", in.Answered); err != nil {
+	key, err := s.confirm(ctx, me, addPasskey, "", in.Answered)
+	if err != nil {
 		return nil, err
 	}
-	return s.Passkeys.Register(ctx, browser(ctx), me.ID, store.Permit{Session: me.Session})
+	return s.Passkeys.Register(ctx, browser(ctx), me.ID, store.Permit{Passkey: key}, false)
 }
 
 // NewPasskey is a passkey's answer, and a name for the new one.
 type NewPasskey struct {
 	Answered
 	Name string `json:"name"`
+	// With is the passkey that confirmed it.
+	With string `json:"with,omitempty" doc:"The ID of the passkey that confirmed it, once the new one is made."`
 }
 
-// finishPasskey stores the passkey the device made.
+// finishPasskey has the passkey the device made wait for approval.
 func (s *Server) finishPasskey(ctx context.Context, me *account, in NewPasskey) (*Empty, error) {
 	name, err := cleanName(in.Name)
 	if err != nil {
 		return nil, err
 	}
-	return s.storePasskey(ctx, store.Permit{Session: me.Session}, in.Answered, name)
+	return s.storePasskey(ctx, store.Permit{Passkey: keyID(in.With)}, in.Answered, name)
 }
 
-// storePasskey checks and stores a new passkey, if its permit still holds.
+// storePasskey checks a new passkey, and has it wait for approval if its permit still holds.
 func (s *Server) storePasskey(ctx context.Context, by store.Permit, in Answered, name string) (*Empty, error) {
 	person, err := s.Passkeys.Add(ctx, browser(ctx), by, in.ID, name, in.Answer)
 	if err != nil {
 		return nil, err
 	}
-	s.Events.Record(ctx, telemetry.PasskeyAdded, "person", person, "recovery", by.Line.ID != "")
-	s.Sender.Changed()
+	s.Events.Record(ctx, telemetry.ChangeAsked, "person", person, "purpose", facts.AddPasskey)
 	return &Empty{}, nil
 }
 
@@ -203,7 +229,7 @@ func (s *Server) renamePasskey(ctx context.Context, me *account, in PasskeyName)
 		return nil, err
 	}
 	// A thief with an open page could swap two names, so that the wrong one gets removed.
-	if err := s.confirm(ctx, me, renamePasskey, in.Passkey, in.Answered); err != nil {
+	if _, err := s.confirm(ctx, me, renamePasskey, in.Passkey, in.Answered); err != nil {
 		return nil, err
 	}
 	return &Empty{}, s.Store.RenamePasskey(ctx, me.ID, keyID(in.Passkey), name)
@@ -217,14 +243,14 @@ type PasskeyRemoval struct {
 
 // removePasskey removes one of one's own passkeys, and the sessions it started.
 func (s *Server) removePasskey(ctx context.Context, me *account, in PasskeyRemoval) (*Empty, error) {
-	if err := s.confirm(ctx, me, removePasskey, in.Passkey, in.Answered); err != nil {
+	if _, err := s.confirm(ctx, me, removePasskey, in.Passkey, in.Answered); err != nil {
 		return nil, err
 	}
 	if err := s.Store.RemovePasskey(ctx, me.ID, keyID(in.Passkey)); err != nil {
 		return nil, err
 	}
 	s.Events.Record(ctx, telemetry.PasskeyRemoved, "person", me.ID)
-	s.Sender.Changed()
+	s.Peers.Changed()
 	return &Empty{}, nil
 }
 
@@ -241,28 +267,37 @@ func (s *Server) endSession(ctx context.Context, me *account, in SessionEnd) (*E
 	if err != nil {
 		return nil, err
 	}
-	remote, err := s.Store.ReplicaSessions(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for i, session := range append(local, remote...) {
-		if session.ID != in.Session {
-			continue
+	allowed := func(session store.Session) error {
+		if session.Person == me.ID {
+			return nil
 		}
-		if session.Person != me.ID {
-			if !me.Admin {
-				return nil, errAdminsOnly
-			}
-			if err := s.confirm(ctx, me, endAnySession, in.Session, Answered{in.ID, in.Answer}); err != nil {
+		if !me.Admin {
+			return errAdminsOnly
+		}
+		_, err := s.confirm(ctx, me, endAnySession, in.Session, Answered{in.ID, in.Answer})
+		return err
+	}
+	this := func(session store.Session) bool { return session.ID == in.Session }
+	if i := slices.IndexFunc(local, this); i >= 0 {
+		if err := allowed(local[i]); err != nil {
+			return nil, err
+		}
+		s.Events.Record(ctx, telemetry.SessionEnded, "person", local[i].Person, "by", me.ID)
+		return &Empty{}, s.Store.EndSession(ctx, local[i].Person, in.Session)
+	}
+	for _, p := range s.Config.Peers {
+		peer, err := s.Store.Peer(ctx, p.Name())
+		if err != nil {
+			return nil, err
+		}
+		if i := slices.IndexFunc(peer.Sessions, this); i >= 0 {
+			if err := allowed(peer.Sessions[i]); err != nil {
 				return nil, err
 			}
+			s.Events.Record(ctx, telemetry.SessionEnded, "person", peer.Sessions[i].Person, "by", me.ID)
+			defer s.Peers.Changed()
+			return &Empty{}, s.Store.EndElsewhere(ctx, p.Name(), in.Session)
 		}
-		s.Events.Record(ctx, telemetry.SessionEnded, "person", session.Person, "by", me.ID)
-		if i < len(local) {
-			return &Empty{}, s.Store.EndSession(ctx, session.Person, session.ID)
-		}
-		defer s.Sender.Changed()
-		return &Empty{}, s.Store.EndOnReplica(ctx, session.ID)
 	}
 	return nil, store.ErrNotFound
 }
@@ -281,164 +316,13 @@ func (s *Server) block(ctx context.Context, me *account, in PersonBlock) (*Empty
 	if _, err := s.Store.Account(ctx, in.Person); err != nil {
 		return nil, err
 	}
-	if err := s.confirm(ctx, me, block, in.Person, in.Answered); err != nil {
+	if _, err := s.confirm(ctx, me, block, in.Person, in.Answered); err != nil {
 		return nil, err
 	}
 	if err := s.Store.Block(ctx, in.Person); err != nil {
 		return nil, err
 	}
 	s.Events.Record(ctx, telemetry.PersonBlocked, "person", in.Person, "by", me.ID)
-	s.Sender.Changed()
+	s.Peers.Changed()
 	return &Empty{}, nil
-}
-
-// line checks a signed line, and finds the account it names.
-func (s *Server) line(ctx context.Context, text string) (*line.Line, *accounts.Account, error) {
-	l, err := line.Verify(s.Config.Portal.LineKey, s.Config.Portal.URL, text, time.Now())
-	if err != nil {
-		return nil, nil, s.badLine(ctx, err)
-	}
-	about := l.Account
-	if about == nil {
-		about, err = s.Store.FindAccount(ctx, l.Who)
-	}
-	missing := errors.Is(err, store.ErrNotFound)
-	if missing {
-		about = &accounts.Account{}
-	} else if err != nil {
-		return nil, nil, err
-	}
-	// First, so that a used line that removed the account is refused like any other.
-	if err := s.Store.CheckLine(ctx, about.ID, stored(l)); errors.Is(err, store.ErrUsed) {
-		return nil, nil, s.badLine(ctx, err)
-	} else if err != nil {
-		return nil, nil, err
-	}
-	if missing {
-		return nil, nil, problem{http.StatusNotFound, "No account has that email or username."}
-	}
-	if about.Machine && (l.Purpose == line.AddPasskey || l.Purpose == line.StartOver) {
-		return nil, nil, problem{http.StatusBadRequest, "A machine has no passkeys."}
-	}
-	return l, about, nil
-}
-
-// badLine records why a line was refused, and says little about it. Anyone can send nonsense, so that counts apart.
-func (s *Server) badLine(ctx context.Context, err error) problem {
-	event := telemetry.LineRefused
-	if errors.Is(err, line.ErrMalformed) {
-		event = telemetry.LineMalformed
-	}
-	s.Events.Record(ctx, event, "error", err)
-	return problem{http.StatusForbidden, "That line isn't valid. It may have expired, been used, or be older than a later change. Ask for a new one."}
-}
-
-// stored is what the store needs to know of a line.
-func stored(l *line.Line) store.Line { return store.Line{ID: l.ID, Created: l.Created.UnixMilli()} }
-
-// used records that a line did its work, and sends the change on.
-func (s *Server) used(ctx context.Context, l *line.Line, about *accounts.Account, event telemetry.Event) {
-	s.Events.Record(ctx, telemetry.LineUsed, "person", about.ID, "purpose", l.Purpose)
-	s.Events.Record(ctx, event, "person", about.ID)
-	s.Sender.Changed()
-}
-
-// permit is what a line allows a new passkey to do.
-func permit(l *line.Line) store.Permit {
-	return store.Permit{Line: stored(l), StartOver: l.Purpose == line.StartOver}
-}
-
-// LineResult is what a signed line did, or the prompt it allows.
-type LineResult struct {
-	Done   string            `json:"done" doc:"What has changed, or will once the passkey is made."`
-	Prompt *passkey.Creation `json:"prompt,omitempty" doc:"Absent if the line needs no passkey."`
-}
-
-// SignedLine is a line as it was pasted.
-type SignedLine struct {
-	Line string `json:"line"`
-}
-
-// useLine makes the change a line asks for, or prompts the device for a new passkey.
-func (s *Server) useLine(ctx context.Context, in *body[SignedLine]) (*LineResult, error) {
-	l, about, err := s.line(ctx, in.Body.Line)
-	if err != nil {
-		return nil, err
-	}
-	switch l.Purpose {
-	case line.SetAccount:
-		before, err := s.Store.Account(ctx, about.ID)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return nil, err
-		}
-		if err := s.Store.SetAccount(ctx, *about, stored(l)); err != nil {
-			return nil, err
-		}
-		s.used(ctx, l, about, telemetry.AccountSaved)
-		return &LineResult{Done: saved(before, about)}, nil
-	case line.RemoveAccount:
-		if err := s.Store.RemoveAccount(ctx, about.ID, stored(l)); err != nil {
-			return nil, err
-		}
-		s.used(ctx, l, about, telemetry.AccountRemoved)
-		return &LineResult{Done: about.Name + " is removed."}, nil
-	case line.Unblock:
-		if err := s.Store.Unblock(ctx, about.ID, stored(l)); err != nil {
-			return nil, err
-		}
-		s.used(ctx, l, about, telemetry.PersonUnblocked)
-		return &LineResult{Done: about.Name + " is unblocked."}, nil
-	}
-	done := "Passkey added for " + about.Name + "."
-	if l.Purpose == line.StartOver {
-		done = "This is now the only passkey of " + about.Name + ", who isn't blocked."
-	}
-	prompt, err := s.Passkeys.Register(ctx, browser(ctx), about.ID, permit(l))
-	return &LineResult{done, prompt}, err
-}
-
-// saved says what a line did to an account, so that one signed with the wrong ID doesn't go unnoticed.
-func saved(before, after *accounts.Account) string {
-	name := func(a *accounts.Account) string {
-		if a.Admin {
-			return a.Name + " (" + a.Username + ", an admin)"
-		}
-		return a.Name + " (" + a.Username + ")"
-	}
-	if before == nil {
-		return "Saved new account " + after.ID + ": " + name(after) + "."
-	}
-	return "Saved account " + after.ID + ": " + name(after) + ". It was " + name(before) + "."
-}
-
-// LinePasskey is a new passkey, and the line that allows it.
-type LinePasskey struct {
-	Answered
-	Line string `json:"line"`
-}
-
-// unnamed is what a passkey from a line is called, until its owner renames it like any other.
-const unnamed = "New passkey"
-
-// addByLine stores the passkey the device made, and uses up the line.
-func (s *Server) addByLine(ctx context.Context, in *body[LinePasskey]) (*Empty, error) {
-	l, about, err := s.line(ctx, in.Body.Line)
-	if err != nil {
-		return nil, err
-	}
-	if l.Purpose != line.AddPasskey && l.Purpose != line.StartOver {
-		return nil, problem{http.StatusBadRequest, "That line is for something else."}
-	}
-	blocked, err := s.Store.Blocked(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out, err := s.storePasskey(ctx, permit(l), in.Body.Answered, unnamed)
-	if err == nil {
-		s.Events.Record(ctx, telemetry.LineUsed, "person", about.ID, "purpose", l.Purpose)
-		if slices.Contains(blocked, about.ID) {
-			s.Events.Record(ctx, telemetry.PersonUnblocked, "person", about.ID)
-		}
-	}
-	return out, err
 }

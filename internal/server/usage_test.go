@@ -120,7 +120,7 @@ func TestLongSignaturesFit(t *testing.T) {
 
 func TestPasskeyAlgorithms(t *testing.T) {
 	s, _, _ := signedIn(t)
-	state, err := s.store.StateNow(t.Context())
+	_, state, _, err := s.store.Facts(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

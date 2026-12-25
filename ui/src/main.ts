@@ -1,11 +1,12 @@
 import { explain, h, showCard } from "./page";
-import { linePage, portalPage } from "./portal";
+import { joinPage, linePage, portalPage } from "./portal";
 import { accountsPage, loginPage } from "./signin";
 
 const pages: Record<string, () => Promise<void>> = {
   accounts: accountsPage,
   login: loginPage,
-  portal: portalPage,
+  portal: () => portalPage(),
+  join: joinPage,
   line: linePage,
 };
 
@@ -17,5 +18,5 @@ addEventListener("pageshow", (event) => {
 try {
   await pages[document.body.dataset["page"] ?? ""]?.();
 } catch (error) {
-  await showCard("Can't sign in", "broken", h("p", { className: "lead" }, explain(error)));
+  await showCard("That didn't work", "broken", h("p", { className: "lead" }, explain(error)));
 }

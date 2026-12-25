@@ -40,14 +40,20 @@ type Config struct {
 	Database       string         `toml:"database"`
 	SigningFiles   []string       `toml:"signing_keys"`
 	Brand          Brand          `toml:"brand"`
-	Portal         *Portal        `toml:"portal"`
-	Replica        *Replica       `toml:"replica"`
-	Apps           []*App         `toml:"app"`
+	// LineKeyText is the public half of the line key, which decides who gets in here.
+	LineKeyText string  `toml:"line_key"`
+	Portal      *Portal `toml:"portal"`
+	// Link is this server's end of the links to its Peers.
+	Link  *Link   `toml:"link"`
+	Peers []*Peer `toml:"peer"`
+	Apps  []*App  `toml:"app"`
 
 	// Hash is the file's SHA-256 in hex, as sha256sum prints it.
 	Hash string `toml:"-"`
 	// SigningKeys sign ID tokens: the first for each algorithm signs, all are published.
 	SigningKeys []*SigningKey `toml:"-"`
+	// LineKey verifies signed lines.
+	LineKey *hybrid.PublicKey `toml:"-"`
 
 	// withoutKeys leaves the key files alone.
 	withoutKeys bool
@@ -59,38 +65,35 @@ type Brand struct {
 	Accent string `toml:"accent"`
 }
 
-// Portal is set on the one server where people manage their passkeys.
+// Portal is where people manage their passkeys, and admins the accounts. Each server may have one.
 type Portal struct {
-	URL         string  `toml:"url"`
-	LineKeyText string  `toml:"line_key"`
-	Target      *Target `toml:"replica"`
-
-	LineKey *hybrid.PublicKey `toml:"-"`
+	URL string `toml:"url"`
 }
 
-// Target is the replica a portal sends its passkeys and blocks to.
-type Target struct {
+// Link is this server's end of the links to its peers.
+type Link struct {
+	// Listen is for peers only, and has its own TLS.
+	Listen  string `toml:"listen"`
+	KeyFile string `toml:"key"`
+
+	Key *hybrid.PrivateKey `toml:"-"`
+}
+
+// Peer is another server for the same people.
+type Peer struct {
 	Issuer string `toml:"issuer"`
-	// Address is a host and port. Nothing trusts it: the replica proves itself with ReplicaKey.
-	Address        string `toml:"address"`
-	KeyFile        string `toml:"key"`
-	ReplicaKeyText string `toml:"replica_key"`
+	// Address is a host and port. Nothing trusts it: the peer proves itself with Key.
+	Address string `toml:"address"`
+	KeyText string `toml:"key"`
+	// Portal is the URL of its portal, if it has one.
+	Portal string `toml:"portal"`
 
-	Key        *hybrid.PrivateKey `toml:"-"`
-	ReplicaKey *hybrid.PublicKey  `toml:"-"`
+	Key *hybrid.PublicKey `toml:"-"`
 }
 
-// Replica is set on a server that receives its passkeys and blocks from a portal.
-type Replica struct {
-	// Listen is for the portal only, and has its own TLS.
-	Listen        string `toml:"listen"`
-	KeyFile       string `toml:"key"`
-	PortalKeyText string `toml:"portal_key"`
-	// MaxStaleness is how old the copy may be for anyone to sign in by it. Zero means any age.
-	MaxStaleness Duration `toml:"max_staleness"`
-
-	Key       *hybrid.PrivateKey `toml:"-"`
-	PortalKey *hybrid.PublicKey  `toml:"-"`
+// Name is what people know the peer by.
+func (p *Peer) Name() string {
+	return strings.TrimPrefix(strings.TrimPrefix(p.Issuer, "https://"), "http://")
 }
 
 // App is one application that signs people in here.
@@ -161,9 +164,6 @@ func (d *Duration) UnmarshalText(text []byte) error {
 // longSession is the longest session that needs no explicit word.
 const longSession = Duration(24 * time.Hour)
 
-// minStaleness leaves room for a few lost copies.
-const minStaleness = Duration(5 * time.Minute)
-
 // tooLong refuses a long session nobody allowed.
 func tooLong(session Duration, allowed bool) error {
 	if session > longSession && !allowed {
@@ -175,6 +175,12 @@ func tooLong(session Duration, allowed bool) error {
 // Warnings names every setting that is weaker than the default, each of which someone chose.
 func (c *Config) Warnings() []string {
 	var all []string
+	if portals := c.portals(); len(c.Peers) > 0 && portals < 2 {
+		all = append(all, fmt.Sprintf("%d of the servers has a portal: with fewer than two, a hostile one can hold back an approved change from the others", portals))
+	}
+	if c.Portal == nil {
+		all = append(all, "no [portal]: `symbolon approve` can't reach this server. It needs one while it waits for a baseline, as after an upgrade from 0.5 or with another line_key")
+	}
 	if c.Session > longSession {
 		all = append(all, "session is over 24h for every app without its own")
 	}
@@ -204,6 +210,19 @@ func (c *Config) Warnings() []string {
 	return all
 }
 
+// portals counts the servers with a portal.
+func (c *Config) portals() (count int) {
+	if c.Portal != nil {
+		count++
+	}
+	for _, p := range c.Peers {
+		if p.Portal != "" {
+			count++
+		}
+	}
+	return count
+}
+
 // Load reads the file at path and everything it names, and reports every problem at once.
 func Load(path string) (*Config, error) { return load(path, false) }
 
@@ -222,7 +241,7 @@ func load(path string, withoutKeys bool) (*Config, error) {
 	}
 	sum := sha256.Sum256(text)
 	c.Hash = hex.EncodeToString(sum[:])
-	if err := errors.Join(c.checkServer(), c.checkKeys(), c.checkApps()); err != nil {
+	if err := errors.Join(c.checkServer(), c.checkKeys(), c.checkPeers(), c.checkApps()); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return c, nil
@@ -313,12 +332,6 @@ func (c *Config) checkServer() error {
 	} else if !accent.MatchString(c.Brand.Accent) {
 		fail("brand.accent must look like #6fa3df")
 	}
-	if (c.Portal == nil) == (c.Replica == nil) {
-		fail("set exactly one of [portal] and [replica]")
-	}
-	if c.Replica != nil && c.Replica.MaxStaleness != 0 && c.Replica.MaxStaleness < minStaleness {
-		fail("replica.max_staleness must be at least %s: a copy comes once a minute, and the clocks may differ", time.Duration(minStaleness))
-	}
 	if c.Portal != nil {
 		if err := c.checkOrigin(c.Portal.URL); err != nil {
 			fail("portal.url: %w", err)
@@ -390,33 +403,8 @@ func (c *Config) checkKeys() error {
 		}
 	}
 	var err error
-	if r := c.Replica; r != nil {
-		if r.Listen == "" {
-			r.Listen = ":9443"
-		}
-		if r.Key, r.PortalKey, err = c.loadPair(r.KeyFile, r.PortalKeyText); err != nil {
-			errs = append(errs, fmt.Errorf("replica.key and portal_key: %w", err))
-		}
-	}
-	if c.Portal != nil {
-		if c.Portal.LineKey, err = hybrid.ParsePublicKey(c.Portal.LineKeyText); err != nil {
-			errs = append(errs, fmt.Errorf("portal.line_key: %w", err))
-		}
-		if t := c.Portal.Target; t != nil {
-			if err := c.checkOrigin(t.Issuer); err != nil {
-				errs = append(errs, fmt.Errorf("portal.replica.issuer: %w", err))
-			} else if t.Issuer == c.Issuer {
-				errs = append(errs, errors.New("portal.replica.issuer must be the other server's"))
-			}
-			if host, port, err := net.SplitHostPort(t.Address); err != nil || host == "" || port == "" {
-				errs = append(errs, errors.New("portal.replica.address must be a host and port"))
-			}
-			if t.Key, t.ReplicaKey, err = c.loadPair(t.KeyFile, t.ReplicaKeyText); err != nil {
-				errs = append(errs, fmt.Errorf("portal.replica.key and replica_key: %w", err))
-			} else if lineKey := strings.TrimSpace(c.Portal.LineKeyText); (!c.withoutKeys && lineKey == t.Key.Public().String()) || lineKey == t.ReplicaKey.String() {
-				errs = append(errs, errors.New("portal.replica: neither key may be the line key"))
-			}
-		}
+	if c.LineKey, err = hybrid.ParsePublicKey(c.LineKeyText); err != nil {
+		errs = append(errs, fmt.Errorf("line_key: %w", err))
 	}
 	return errors.Join(errs...)
 }
@@ -435,34 +423,71 @@ func (c *Config) NeedsKeys() map[jose.SignatureAlgorithm]NeededKey {
 	return needed
 }
 
-// loadPair loads this server's private key from a file, and the other server's public key.
-func (c *Config) loadPair(file, other string) (*hybrid.PrivateKey, *hybrid.PublicKey, error) {
-	if strings.HasPrefix(file, "symbolon-") {
-		return nil, nil, errors.New("key must be a file, not the key itself") // which an error must not repeat
+// checkPeers checks the link and the peers, and loads their keys. No two keys may be the same: each says who someone is.
+func (c *Config) checkPeers() error {
+	if c.Link == nil && len(c.Peers) == 0 {
+		return nil
 	}
-	if c.withoutKeys {
-		if file == "" {
-			return nil, nil, errors.New("key is required")
+	if c.Link == nil || len(c.Peers) == 0 {
+		return errors.New("[link] and [[peer]] belong together")
+	}
+	var errs []error
+	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	if c.Link.Listen == "" {
+		c.Link.Listen = ":9443"
+	}
+	used := map[string]string{strings.TrimSpace(c.LineKeyText): "the line key", c.Issuer: "this server"}
+	if err := c.Link.load(c.withoutKeys); err != nil {
+		fail("link.key: %w", err)
+	} else if c.Link.Key != nil {
+		if used[c.Link.Key.Public().String()] != "" {
+			fail("link.key: is the line key")
 		}
-		public, err := hybrid.ParsePublicKey(other)
-		return nil, public, err
+		used[c.Link.Key.Public().String()] = "this server's own"
 	}
-	text, err := os.ReadFile(file) //nolint:gosec // the path is the deploy's own setting
-	if err != nil {
-		return nil, nil, err
+	for _, p := range c.Peers {
+		fail := func(format string, args ...any) { fail("peer %q: %w", p.Issuer, fmt.Errorf(format, args...)) }
+		if err := c.checkOrigin(p.Issuer); err != nil {
+			fail("issuer: %w", err)
+		}
+		if p.Portal != "" {
+			if err := c.checkOrigin(p.Portal); err != nil {
+				fail("portal: %w", err)
+			}
+		}
+		if host, port, err := net.SplitHostPort(p.Address); err != nil || host == "" || port == "" {
+			fail("address must be a host and port")
+		}
+		var err error
+		if p.Key, err = hybrid.ParsePublicKey(p.KeyText); err != nil {
+			fail("key: %w", err)
+			continue
+		}
+		for _, name := range []string{p.Issuer, p.Key.String()} {
+			if used[name] != "" {
+				fail("its issuer or key is also that of %s", used[name])
+			}
+			used[name] = "peer " + p.Issuer
+		}
 	}
-	own, err := hybrid.ParsePrivateKey(string(text))
-	if err != nil {
-		return nil, nil, err
+	return errors.Join(errs...)
+}
+
+// load reads this server's private key.
+func (l *Link) load(without bool) error {
+	switch {
+	case strings.HasPrefix(l.KeyFile, "symbolon-"):
+		return errors.New("must be a file, not the key itself") // which an error must not repeat
+	case l.KeyFile == "":
+		return errors.New("is required")
+	case without:
+		return nil
 	}
-	public, err := hybrid.ParsePublicKey(other)
-	if err != nil {
-		return nil, nil, err
+	text, err := os.ReadFile(l.KeyFile)
+	if err == nil {
+		l.Key, err = hybrid.ParsePrivateKey(string(text))
 	}
-	if own.Public().String() == public.String() {
-		return nil, nil, errors.New("the other server's public key is this server's own")
-	}
-	return own, public, nil
+	return err
 }
 
 // checkApps reads each app's secret hash, and refuses settings that would weaken its sign-in.

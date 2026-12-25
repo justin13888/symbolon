@@ -1,0 +1,429 @@
+package web
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/approve"
+	"github.com/justin13888/symbolon/internal/facts"
+	"github.com/justin13888/symbolon/internal/passkey"
+	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/telemetry"
+)
+
+// Suggestion is a change for the approver: exactly one of its fields.
+type Suggestion struct {
+	Account *Record `json:"account,omitempty" doc:"The whole account to save, new or changed."`
+	Remove  string  `json:"remove,omitempty" doc:"The ID of the account to remove."`
+	Unblock string  `json:"unblock,omitempty" doc:"The ID of the account to unblock."`
+}
+
+// suggest has a change wait for approval. It changes nothing by itself, so an admin's session is enough.
+func (s *Server) suggest(ctx context.Context, me *account, in Suggestion) (*Empty, error) {
+	if !me.Admin {
+		return nil, errAdminsOnly
+	}
+	var l facts.Line
+	switch {
+	case in.Account != nil:
+		a := accounts.Account(*in.Account)
+		if err := a.Check(); err != nil {
+			return nil, problem{http.StatusBadRequest, "That account can't be saved: " + err.Error() + "."}
+		}
+		l = facts.Line{Purpose: facts.SetAccount, Account: &a}
+	case in.Remove == me.ID:
+		return nil, problem{http.StatusConflict, "You can't remove yourself. Ask another admin."}
+	case in.Remove != "":
+		l = facts.Line{Purpose: facts.RemoveAccount, Who: in.Remove}
+	default:
+		blocks, err := s.Store.Learned(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if len(blocks[in.Unblock]) == 0 {
+			return nil, store.ErrNotFound
+		}
+		l = facts.Line{Purpose: facts.Unblock, Who: in.Unblock}
+		for _, b := range blocks[in.Unblock] { // the approver names those of every server
+			l.Lifts = append(l.Lifts, b.ID)
+		}
+	}
+	if err := s.Store.Suggest(ctx, l, me.ID); err != nil {
+		return nil, err
+	}
+	s.Events.Record(ctx, telemetry.ChangeAsked, "person", l.About(), "purpose", l.Purpose, "by", me.ID)
+	return &Empty{}, nil
+}
+
+// OfChange names a pending change.
+type OfChange struct {
+	Change string `json:"change"`
+}
+
+// cancelChange withdraws a pending change: any for an admin, and one's own new passkey for others.
+func (s *Server) cancelChange(ctx context.Context, me *account, in OfChange) (*Empty, error) {
+	who := me.ID
+	if me.Admin {
+		who = ""
+	}
+	return &Empty{}, s.Store.Withdraw(ctx, in.Change, who)
+}
+
+// Written is a pending change as text.
+type Written struct {
+	Text string `json:"text" doc:"For symbolon approve --request."`
+}
+
+// writeRequest gives a pending change as text, for an approver that can't reach this server.
+func (s *Server) writeRequest(ctx context.Context, me *account, in OfChange) (*Written, error) {
+	if !me.Admin {
+		return nil, errAdminsOnly
+	}
+	return s.written(ctx, func(p store.Pending) bool { return p.ID == in.Change })
+}
+
+// written puts the pending change that fits into text, with what was signed about its account.
+func (s *Server) written(ctx context.Context, fits func(store.Pending) bool) (*Written, error) {
+	held, err := s.held(ctx, fits)
+	if err != nil {
+		return nil, err
+	}
+	if len(held.Pending) != 1 {
+		return nil, store.ErrNotFound
+	}
+	who := held.Pending[0].Line.About()
+	known, _, _, err := s.Store.Facts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	held.Accounts, held.Passkeys, held.Refusals, held.Lines, held.Peers = nil, nil, nil, nil, nil
+	held.Blocks = slices.DeleteFunc(held.Blocks, func(b store.Learned) bool { return b.Account != who })
+	for _, b := range held.Blocks {
+		held.Refusals = append(held.Refusals, b.Refusal)
+	}
+	for _, l := range known.Lines {
+		if l.Purpose == facts.SetAccount && l.About() == who {
+			held.Lines = append(held.Lines, l.Text)
+		}
+	}
+	text, err := approve.WriteRequest(*held)
+	return &Written{text}, err
+}
+
+// PersonInvite names whom a link is for, with proof.
+type PersonInvite struct {
+	Answered
+	Person  string `json:"person"`
+	Replace bool   `json:"replace" doc:"The passkey replaces all others, and lifts a block."`
+}
+
+// Invited is a new link.
+type Invited struct {
+	Link string `json:"link"`
+}
+
+// newInvite makes a link with which someone makes a passkey, with a fresh passkey of an admin's.
+func (s *Server) newInvite(ctx context.Context, me *account, in PersonInvite) (*Invited, error) {
+	if !me.Admin {
+		return nil, errAdminsOnly
+	}
+	if _, err := s.person(ctx, in.Person); err != nil {
+		return nil, err
+	}
+	if _, err := s.confirm(ctx, me, newInvite, in.Person, in.Answered); err != nil {
+		return nil, err
+	}
+	secret := rand.Text()
+	if err := s.Store.NewInvite(ctx, in.Person, in.Replace, secret, time.Now().Add(facts.MaxLifetime)); err != nil {
+		return nil, err
+	}
+	s.Events.Record(ctx, telemetry.ChangeAsked, "person", in.Person, "purpose", facts.Invite, "by", me.ID)
+	return &Invited{s.Config.Portal.URL + "/join#" + secret}, nil // what follows the # is never sent, so no log has it
+}
+
+// person returns someone who can have passkeys.
+func (s *Server) person(ctx context.Context, id string) (*accounts.Account, error) {
+	a, err := s.Store.Account(ctx, id)
+	if err == nil && a.Machine {
+		return nil, problem{http.StatusBadRequest, "A machine has no passkeys."}
+	}
+	return a, err
+}
+
+// OfInvite is the secret from a link.
+type OfInvite struct {
+	Invite string `json:"invite"`
+}
+
+// errNoInvite refuses a link without saying what's wrong with it.
+var errNoInvite = problem{http.StatusForbidden, "This link doesn't work any more. Ask an admin for a new one."}
+
+// invited returns what a link allows, and for whom.
+func (s *Server) invited(ctx context.Context, secret string) (store.Invite, *accounts.Account, error) {
+	invite, err := s.Store.Invite(ctx, secret)
+	if errors.Is(err, store.ErrNotFound) {
+		return invite, nil, errNoInvite
+	}
+	if err != nil {
+		return invite, nil, err
+	}
+	person, err := s.person(ctx, invite.Account)
+	return invite, person, err
+}
+
+// InviteState is what a link is good for now.
+type InviteState struct {
+	Name     string `json:"name"`
+	Username string `json:"username"`
+	State    string `json:"state" enum:"open,waiting,approved,refused" doc:"Open until the passkey is made."`
+	Left     int64  `json:"left" doc:"How long the link still works, in milliseconds."`
+	Request  string `json:"request,omitempty" doc:"While it waits: the text for symbolon approve --request."`
+}
+
+// lookAtInvite says how far a link has got. The page asks again and again while the passkey waits.
+func (s *Server) lookAtInvite(ctx context.Context, in *body[OfInvite]) (*InviteState, error) {
+	invite, person, err := s.invited(ctx, in.Body.Invite)
+	if err != nil {
+		return nil, err
+	}
+	out := &InviteState{Name: person.Name, Username: person.Username, State: "open", Left: invite.Expires - time.Now().UnixMilli()}
+	if invite.Passkey == nil {
+		return out, nil
+	}
+	theirs, err := s.Store.Passkeys(ctx, person.ID)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(theirs, func(p store.Passkey) bool { return string(p.ID) == string(invite.Passkey) }) {
+		out.State = "approved"
+		return out, nil
+	}
+	written, err := s.written(ctx, func(p store.Pending) bool {
+		return p.Line.Passkey != nil && string(p.Line.Passkey.ID) == string(invite.Passkey)
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		out.State = "refused"
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out.State, out.Request = "waiting", written.Text
+	return out, nil
+}
+
+// beginInvited prompts the device of whoever has a link for their passkey.
+func (s *Server) beginInvited(ctx context.Context, in *body[OfInvite]) (*passkey.Creation, error) {
+	invite, person, err := s.invited(ctx, in.Body.Invite)
+	if err != nil {
+		return nil, err
+	}
+	if invite.Passkey != nil {
+		return nil, errNoInvite
+	}
+	return s.Passkeys.Register(ctx, browser(ctx), person.ID, store.Permit{Invite: in.Body.Invite}, invite.Replace)
+}
+
+// InvitedPasskey is a new passkey, and the link that allows it.
+type InvitedPasskey struct {
+	NewPasskey
+	Invite string `json:"invite"`
+}
+
+// addInvited has the passkey the device made wait for approval, and uses up the link.
+func (s *Server) addInvited(ctx context.Context, in *body[InvitedPasskey]) (*Empty, error) {
+	name, err := cleanName(in.Body.Name)
+	if err != nil {
+		return nil, err
+	}
+	return s.storePasskey(ctx, store.Permit{Invite: in.Body.Invite}, in.Body.Answered, name)
+}
+
+// SignedLine is a line as it was pasted.
+type SignedLine struct {
+	Line string `json:"line"`
+}
+
+// LineResult is what a signed line did.
+type LineResult struct {
+	Done   string `json:"done"`
+	Invite string `json:"invite,omitempty" doc:"If the line allows making a passkey: the secret that a link would have."`
+}
+
+// useLine enters a line that someone pasted.
+func (s *Server) useLine(ctx context.Context, in *body[SignedLine]) (*LineResult, error) {
+	l, err := facts.Verify(s.Config.LineKey, s.Config.RPID, in.Body.Line)
+	if err == nil {
+		err = l.Usable(time.Now())
+	}
+	if err != nil {
+		return nil, s.badLine(ctx, err)
+	}
+	if l.Purpose == facts.Invite {
+		return s.inviteByLine(ctx, l)
+	}
+	waits, err := s.enter(ctx, l)
+	switch {
+	case errors.Is(err, store.ErrOlder):
+		return nil, problem{http.StatusConflict, "Nothing has changed: a later change was signed for that account already. Sign it again if you still want it."}
+	case err != nil:
+		return nil, err
+	case waits:
+		return &LineResult{Done: "Kept, without effect so far: this server waits until the list of all accounts is approved."}, nil
+	}
+	return &LineResult{Done: "Done."}, nil
+}
+
+// enter stores a line that a person brought, and tells the other servers.
+func (s *Server) enter(ctx context.Context, l *facts.Line) (waits bool, err error) {
+	waits, err = s.Store.Enter(ctx, *l)
+	if err != nil {
+		return waits, err
+	}
+	s.Events.Record(ctx, telemetry.LineUsed, "person", l.About(), "purpose", l.Purpose)
+	if event := map[facts.Purpose]telemetry.Event{
+		facts.SetAccount: telemetry.AccountSaved, facts.RemoveAccount: telemetry.AccountRemoved, facts.Unblock: telemetry.PersonUnblocked,
+		facts.AddPasskey: telemetry.PasskeyAdded, facts.StartOver: telemetry.PasskeyAdded,
+	}[l.Purpose]; event != "" && !waits {
+		s.Events.Record(ctx, event, "person", l.About(), "recovery", l.Purpose == facts.StartOver)
+	}
+	s.Peers.Changed()
+	return waits, nil
+}
+
+// inviteByLine turns a line into a link, once.
+func (s *Server) inviteByLine(ctx context.Context, l *facts.Line) (*LineResult, error) {
+	who, err := s.Store.FindAccount(ctx, l.Who)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, problem{http.StatusNotFound, "No account has that email or username."}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if who, err = s.person(ctx, who.ID); err != nil {
+		return nil, err
+	}
+	if err := s.Store.NewInvite(ctx, who.ID, l.Replace, l.ID, time.UnixMilli(l.Expires)); errors.Is(err, store.ErrUsed) {
+		return nil, s.badLine(ctx, err)
+	} else if err != nil {
+		return nil, err
+	}
+	s.Events.Record(ctx, telemetry.LineUsed, "person", who.ID, "purpose", l.Purpose)
+	return &LineResult{Done: "Now make the passkey.", Invite: l.ID}, nil
+}
+
+// badLine records why a line was refused, and says little about it. Anyone can send nonsense, so that counts apart.
+func (s *Server) badLine(ctx context.Context, err error) problem {
+	event := telemetry.LineRefused
+	if errors.Is(err, facts.ErrMalformed) {
+		event = telemetry.LineMalformed
+	}
+	s.Events.Record(ctx, event, "error", err)
+	return problem{http.StatusForbidden, "That line isn't valid here. It may have expired or been used. Ask for a new one."}
+}
+
+// held returns what the approver may see: everything, with the pending changes that fit.
+func (s *Server) held(ctx context.Context, fits func(store.Pending) bool) (*approve.Held, error) {
+	known, tables, wait, err := s.Store.Facts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := &approve.Held{
+		Name: host(s.Config.Issuer), RPID: s.Config.RPID, Now: time.Now().UnixMilli(), Wait: wait,
+		Refusals: known.Refusals, Accounts: tables.Accounts, Passkeys: tables.Passkeys,
+	}
+	for _, p := range s.Config.Peers {
+		out.Peers = append(out.Peers, p.Name())
+	}
+	for _, l := range known.Lines {
+		out.Lines = append(out.Lines, l.Text)
+	}
+	learned, err := s.Store.Learned(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, blocks := range learned {
+		out.Blocks = append(out.Blocks, blocks...)
+	}
+	pending, err := s.Store.Pending(ctx)
+	for _, p := range pending {
+		if fits(p) {
+			out.Pending = append(out.Pending, approve.Pending{Line: p.Line, By: p.By})
+		}
+	}
+	return out, err
+}
+
+// approver answers `symbolon approve`, and nobody else. Who asks is settled before anything is read or told, and whatever is
+// wrong with the proof, the answer is the same.
+func (s *Server) approver(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	w.Header().Set("Cache-Control", "no-store")
+	want, err := approve.CheckHeader(s.Config.LineKey, s.Config.Portal.URL, r.Header.Get(approve.Header))
+	var raw []byte
+	if err == nil {
+		if raw, err = io.ReadAll(http.MaxBytesReader(w, r.Body, approve.MaxSize)); err == nil {
+			err = approve.CheckBody(want, raw)
+		}
+	}
+	if err != nil {
+		s.Events.Record(ctx, telemetry.ApproverRefused, "error", err)
+		http.Error(w, "refused", http.StatusForbidden)
+		return
+	}
+	var answer any
+	switch r.Method {
+	case http.MethodGet:
+		answer, err = s.held(ctx, func(store.Pending) bool { return true })
+	case http.MethodPost:
+		answer, err = s.takeApproved(ctx, raw)
+	default:
+		http.Error(w, "GET or POST", http.StatusMethodNotAllowed)
+		return
+	}
+	if err != nil {
+		slog.ErrorContext(ctx, "answering the approver", "error", err)
+		s.Events.Record(ctx, telemetry.InternalError, "path", approve.Path)
+		http.Error(w, "something went wrong", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(answer); err != nil {
+		slog.WarnContext(ctx, "answering the approver", "error", err)
+	}
+}
+
+// takeApproved enters what the approver signed.
+func (s *Server) takeApproved(ctx context.Context, raw []byte) (*approve.Taken, error) {
+	var sent approve.Sent
+	if err := json.Unmarshal(raw, &sent); err != nil {
+		return nil, err
+	}
+	taken := &approve.Taken{Refused: make([]string, len(sent.Lines))}
+	for i, text := range sent.Lines {
+		l, err := facts.Verify(s.Config.LineKey, s.Config.RPID, text)
+		if err == nil {
+			err = l.Usable(time.Now())
+		}
+		if err == nil && l.Purpose == facts.Invite {
+			err = facts.ErrMalformed
+		}
+		if err == nil {
+			_, err = s.enter(ctx, l)
+		}
+		if err != nil {
+			taken.Refused[i] = err.Error()
+		}
+	}
+	wait, err := s.Store.Wait(ctx)
+	taken.Waits = wait != ""
+	return taken, err
+}

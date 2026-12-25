@@ -13,6 +13,7 @@ import (
 
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
+	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
 )
@@ -98,21 +99,15 @@ func (s *Service) Check(ctx context.Context, browser, purpose, id string, answer
 	return found.(*user).Account, credential.ID, nil
 }
 
-// Register prompts for a new passkey for person, allowed by a portal session or a signed line.
-func (s *Service) Register(ctx context.Context, browser, person string, by store.Permit) (*Creation, error) {
+// Register prompts for a new passkey for person, allowed by one they have or a link.
+func (s *Service) Register(ctx context.Context, browser, person string, by store.Permit, startOver bool) (*Creation, error) {
 	u, err := s.user(ctx, person)
 	if err != nil {
 		return nil, err
 	}
 	// The device keeps what it creates, so find out now what would be refused then.
-	blocked, err := s.store.Blocked(ctx)
-	switch {
-	case err != nil:
+	if err := s.store.CanAdd(ctx, person, startOver); err != nil {
 		return nil, err
-	case slices.Contains(blocked, person) && !by.StartOver:
-		return nil, store.ErrBlocked
-	case len(u.credentials) >= store.MaxPasskeys && !by.StartOver:
-		return nil, store.ErrTooMany
 	}
 	// No exclusions: macOS hides Apple Passwords when the list holds another manager's passkey. The store refuses a
 	// passkey it already has instead, after the device has made it.
@@ -124,7 +119,7 @@ func (s *Service) Register(ctx context.Context, browser, person string, by store
 	return &Creation{id, options.Response}, err
 }
 
-// Add verifies the answer to Register and stores the passkey under name. It needs the same permit, still valid.
+// Add verifies the answer to Register, and has the passkey wait for approval under name. It needs the same permit, still valid.
 func (s *Service) Add(ctx context.Context, browser string, by store.Permit, id, name string, answer []byte) (person string, err error) {
 	ceremony, session, err := s.take(ctx, browser, registering+by.String(), id)
 	if err != nil {
@@ -156,12 +151,12 @@ func (s *Service) Add(ctx context.Context, browser string, by store.Permit, id, 
 	if err != nil {
 		return "", err
 	}
-	return u.ID, s.store.AddPasskey(ctx, store.Passkey{
+	return u.ID, s.store.SuggestPasskey(ctx, facts.Passkey{
 		ID: credential.ID, Person: u.ID, Name: name, Credential: string(raw),
 	}, by)
 }
 
-// knownTransports drops what the browser made up, since it goes into every snapshot.
+// knownTransports drops what the browser made up, since every server keeps it.
 func knownTransports(sent []protocol.AuthenticatorTransport) []protocol.AuthenticatorTransport {
 	var known []protocol.AuthenticatorTransport
 	for _, t := range []protocol.AuthenticatorTransport{protocol.Internal, protocol.Hybrid, protocol.USB, protocol.NFC, protocol.BLE, protocol.SmartCard} {

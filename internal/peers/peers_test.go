@@ -1,0 +1,324 @@
+package peers
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/config"
+	"github.com/justin13888/symbolon/internal/facts"
+	"github.com/justin13888/symbolon/internal/hybrid"
+	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/telemetry"
+	"github.com/justin13888/symbolon/internal/testkit"
+)
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// prepare returns a server's side of the links, with its database.
+func prepare(t *testing.T, c *config.Config) *Peers {
+	t.Helper()
+	s, err := store.Open(t.Context(), c.Database)
+	check(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	check(t, s.Trust(t.Context(), c.LineKey, c.RPID))
+	return New(c, s, &telemetry.Recorder{})
+}
+
+// serve is prepare for a server that also listens, at the Listen it then has.
+func serve(t *testing.T, c *config.Config) *Peers {
+	t.Helper()
+	p := prepare(t, c)
+	server, err := p.Server()
+	check(t, err)
+	c.Link.Listen = listen(t, server.TLSConfig, server.Handler)
+	return p
+}
+
+// mesh returns servers that all know each other's address.
+func mesh(t *testing.T, count int) []*Peers {
+	t.Helper()
+	all := testkit.Servers(t, count)
+	servers, addresses := make([]*Peers, count), map[string]string{}
+	for i, c := range all {
+		servers[i] = serve(t, c)
+		addresses[c.Issuer] = c.Link.Listen
+	}
+	for _, c := range all {
+		for _, p := range c.Peers {
+			p.Address = addresses[p.Issuer]
+		}
+	}
+	return servers
+}
+
+// known returns what a server knows.
+func known(t *testing.T, p *Peers) facts.Set {
+	t.Helper()
+	known, _, _, err := p.store.Facts(t.Context())
+	check(t, err)
+	return known
+}
+
+// status returns how a server's first peer is.
+func status(t *testing.T, p *Peers) Status {
+	t.Helper()
+	all, err := p.Status(t.Context())
+	check(t, err)
+	return all[0]
+}
+
+// callerProof returns the headers that prove who calls.
+func callerProof(t *testing.T, issuer string, key *hybrid.PrivateKey, bound []byte) http.Header {
+	t.Helper()
+	proof, err := key.Sign(callerPurpose, bound)
+	check(t, err)
+	return http.Header{callerHeader: {issuer}, proofHeader: {base64.StdEncoding.EncodeToString(proof)}}
+}
+
+// enter gives a server a signed line.
+func enter(t *testing.T, p *Peers, l facts.Line) {
+	t.Helper()
+	_, err := p.store.Enter(t.Context(), testkit.Sign(t, l))
+	check(t, err)
+}
+
+func addPasskey(person, id string) facts.Line {
+	p := testkit.FakePasskey(person, id)
+	return facts.Line{Purpose: facts.AddPasskey, Who: person, Passkey: &p}
+}
+
+func TestTalk(t *testing.T) {
+	servers, ctx := mesh(t, 2), t.Context()
+	a, b := servers[0], servers[1]
+	check(t, a.store.Learn(ctx, testkit.Seed(t), nil))
+	enter(t, a, addPasskey("1", "one"))
+	if status(t, a).InStep {
+		t.Error("in step before they ever talked")
+	}
+	check(t, a.Talk(ctx, "auth2.example.com"))
+	if got := status(t, a); !got.InStep || got.Result != Reached || got.Portal != testkit.Portal2 || got.Waits {
+		t.Errorf("got %+v", got)
+	}
+	// The one that was called has things to say too.
+	check(t, b.store.Block(ctx, "2"))
+	enter(t, b, addPasskey("1", "two"))
+	session, err := b.store.CreateSession(ctx, "browser", "1", []byte("one"), "Firefox", false, "", time.Hour)
+	check(t, err)
+	check(t, a.Talk(ctx, "auth2.example.com"))
+	ours, theirs := known(t, a), known(t, b)
+	if ours.Hash() != theirs.Hash() || !status(t, a).InStep {
+		t.Error("they differ after talking")
+	}
+	said, err := a.store.Peer(ctx, "auth2.example.com")
+	if err != nil || len(said.Sessions) != 1 || said.Sessions[0].Agent != "Firefox" {
+		t.Errorf("got %+v, %v", said, err)
+	}
+	// Ending it there, in one go with a change.
+	check(t, a.store.EndElsewhere(ctx, "auth2.example.com", session))
+	check(t, a.store.Block(ctx, "3"))
+	if status(t, a).InStep {
+		t.Error("in step though a session is left to end")
+	}
+	check(t, a.Talk(ctx, "auth2.example.com"))
+	if left, err := b.store.Sessions(ctx); err != nil || len(left) != 0 || !status(t, a).InStep {
+		t.Errorf("left %+v, %v", left, err)
+	}
+	if err := a.Talk(ctx, "auth9.example.com"); err == nil {
+		t.Error("talked to nobody")
+	}
+}
+
+// Facts pass through a server to one that its source can't reach, and a new or empty one is filled.
+func TestFactsPassOn(t *testing.T) {
+	servers, ctx := mesh(t, 3), t.Context()
+	check(t, servers[0].store.Learn(ctx, testkit.Seed(t), nil))
+	check(t, servers[0].Talk(ctx, "auth2.example.com"))
+	servers[1].First(ctx) // the first server was reached, and so was the third
+	a, c := known(t, servers[0]), known(t, servers[2])
+	if a.Hash() != c.Hash() || len(c.Lines) != 3 {
+		t.Errorf("the third knows %d lines", len(c.Lines))
+	}
+	// Whoever learns something wakes its other links.
+	select {
+	case <-servers[1].links[1].changed:
+	default:
+		t.Error("the others wait a minute to hear")
+	}
+}
+
+func TestPeerIsNotTrusted(t *testing.T) {
+	first, second := testkit.Configs(t)
+	home, ctx := prepare(t, first), t.Context()
+	check(t, home.store.Learn(ctx, testkit.Seed(t), nil))
+	hostile := prepare(t, second) // whose answers are made up
+	answer := func(http.ResponseWriter, *http.Request) {}
+	touched := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /facts", hostile.prove)
+	mux.HandleFunc("POST /facts", func(w http.ResponseWriter, r *http.Request) { answer(w, r) })
+	mux.HandleFunc("/inside", func(http.ResponseWriter, *http.Request) { touched = true })
+	secure, err := listenConfig()
+	check(t, err)
+	first.Peers[0].Address = listen(t, secure, mux)
+	talk := func() error { return home.Talk(ctx, "auth2.example.com") }
+
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
+		answer = func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/inside", status) }
+		if err := talk(); err == nil || touched {
+			t.Errorf("followed a %d", status)
+		}
+	}
+	answer = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(bytes.Repeat([]byte(" "), maxSize+1)) }
+	if err := talk(); err == nil {
+		t.Error("accepted an oversized answer")
+	}
+
+	// Lines that nobody with the line key signed, for this deployment and for servers.
+	before := says(t, home)
+	stranger, _ := hybrid.GenerateKey()
+	eve := accounts.Account{ID: "4", Username: "eve", Name: "Eve", Email: "eve@example.com", Admin: true}
+	save := facts.Line{Purpose: facts.SetAccount, Account: &eve}
+	good := testkit.Sign(t, save).Text
+	parts := strings.Split(good, ".")
+	elsewhere := save
+	elsewhere.Audience = "example.org"
+	other, err := facts.Sign(testkit.LineKey(), elsewhere, time.Now(), 0, time.Minute)
+	check(t, err)
+	lines := []string{
+		testkit.SignWith(t, stranger, save).Text, other.Text, parts[0] + "." + parts[1] + "." + strings.Repeat("A", len(parts[2])), "nonsense", "",
+		testkit.Sign(t, facts.Line{Purpose: facts.Invite, Who: "1"}).Text,
+	}
+	later := time.Now().Add(time.Hour).UnixMilli()
+	key := "0123456789abcdef"
+	reply := message{Hash: "x", Told: true, Lines: lines, Refusals: []facts.Refusal{{Kind: facts.Block, Account: "2", ID: "b"}}, Sessions: []store.Session{
+		{ID: "good", Person: "1", Passkey: key, Created: 1, Expires: later, Apps: slices.Repeat([]string{"an-app"}, 50)},
+		{ID: "stranger", Person: "9", Passkey: key, Created: 1, Expires: later},
+		{ID: "long", Person: "1", Passkey: key, Agent: strings.Repeat("x", maxField), Created: 1, Expires: later},
+		{Person: "1", Passkey: key, Created: 1, Expires: later},
+		{ID: "a message", Person: "1", Passkey: "Call this number", Created: 1, Expires: later},
+		{ID: "a message for an app", Person: "1", Passkey: key, Created: 1, Expires: later, Apps: []string{"Call this number"}},
+		{ID: "many apps", Person: "1", Passkey: key, Created: 1, Expires: later, Apps: slices.Repeat([]string{"an-app"}, maxField+1)},
+		{ID: "not a date", Person: "1", Passkey: key, Created: 9e15, Expires: later},
+	}}
+	answer = func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(reply) }
+	check(t, talk())
+	if got := says(t, home); got != before+" !2" {
+		t.Errorf("got %q, want %q and a block", got, before)
+	}
+	if got, err := home.store.Peer(ctx, "auth2.example.com"); err != nil || len(got.Sessions) != 1 || got.Sessions[0].ID != "good" {
+		t.Errorf("kept %+v, %v", got.Sessions, err)
+	}
+	if slices.ContainsFunc(known(t, home).Lines, func(l facts.Line) bool { return l.Purpose == facts.Invite }) {
+		t.Error("kept an invite, which is for one portal")
+	}
+	if status(t, home).InStep {
+		t.Error("in step with a server that holds something else")
+	}
+}
+
+// says describes what a server's accounts, passkeys and blocks come to, as its own tables have them.
+func says(t *testing.T, p *Peers) string {
+	t.Helper()
+	_, held, _, err := p.store.Facts(t.Context())
+	check(t, err)
+	out, err := p.store.Blocked(t.Context())
+	check(t, err)
+	words := []string{}
+	for _, a := range held.Accounts {
+		words = append(words, fmt.Sprintf("%s(%s,%t)", a.ID, a.Name, a.Admin))
+	}
+	for _, k := range held.Passkeys {
+		words = append(words, k.Person+"/"+string(k.ID))
+	}
+	for _, who := range out {
+		words = append(words, "!"+who)
+	}
+	return strings.Join(words, " ")
+}
+
+// TestThreeServersAgree has three real servers change and talk at random, with their databases and links. The third is hostile:
+// it makes up accounts and passkeys with a key of its own, and blocks people. It can keep anyone out, and never lets anyone in.
+func TestThreeServersAgree(t *testing.T) {
+	for seed := range uint64(6) {
+		r := rand.New(rand.NewPCG(seed, 2)) //nolint:gosec // a test
+		servers, ctx := mesh(t, 3), t.Context()
+		check(t, servers[0].store.Learn(ctx, testkit.Seed(t), nil))
+		signed := map[string]bool{"1/": true, "2/": true}
+		stolen, _ := hybrid.GenerateKey()
+		names := []string{"auth.example.com", "auth2.example.com", "auth3.example.com"}
+		for step := range 40 {
+			i, who := r.IntN(3), fmt.Sprint(r.IntN(2)+1)
+			p := servers[0]
+			people := testkit.Accounts()
+			switch r.IntN(6) {
+			case 0:
+				a := people[who[0]-'1']
+				a.Name = fmt.Sprint("Name ", step)
+				_, _ = p.store.Enter(ctx, testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &a}))
+			case 1:
+				id := fmt.Sprint("k", step)
+				signed[who+"/"+id] = true
+				_, _ = p.store.Enter(ctx, testkit.Sign(t, addPasskey(who, id)))
+			case 2:
+				_ = p.store.RemovePasskey(ctx, who, fmt.Append(nil, "k", r.IntN(step+1)))
+			case 3:
+				if learned, err := p.store.Learned(ctx); err == nil && len(learned[who]) > 0 {
+					_, _ = p.store.Enter(ctx, testkit.Sign(t, facts.Line{Purpose: facts.Unblock, Who: who, Lifts: []string{learned[who][0].ID}}))
+				} else {
+					_ = p.store.Block(ctx, who)
+				}
+			case 4: // the hostile one writes what it likes into its own database, and tells the others
+				if got := known(t, servers[2]); r.IntN(2) == 0 {
+					admin := people[1]
+					admin.Admin = true
+					_ = servers[2].store.Learn(ctx, []facts.Line{
+						testkit.SignWith(t, stolen, facts.Line{Purpose: facts.SetAccount, Account: &admin}),
+						testkit.SignWith(t, stolen, addPasskey("1", fmt.Sprint("hostile", step))),
+					}, nil)
+				} else if len(got.Lines) > 0 {
+					_ = servers[2].store.Block(ctx, who)
+				}
+			case 5:
+				if to := r.IntN(3); to != i {
+					_ = p.Talk(ctx, names[to])
+				}
+			}
+		}
+		for range 2 {
+			for i := range servers {
+				for j, name := range names {
+					if i != j {
+						check(t, servers[i].Talk(ctx, name))
+					}
+				}
+			}
+		}
+		if a, b := says(t, servers[0]), says(t, servers[1]); a != b {
+			t.Fatalf("seed %d: the honest ones differ:\n%s\n%s", seed, a, b)
+		}
+		_, held, _, err := servers[0].store.Facts(ctx)
+		check(t, err)
+		for _, k := range held.Passkeys {
+			if !signed[k.Person+"/"+string(k.ID)] {
+				t.Fatalf("seed %d: %s got in", seed, k.ID)
+			}
+		}
+		if i := slices.IndexFunc(held.Accounts, func(a accounts.Account) bool { return a.ID == "2" }); i < 0 || held.Accounts[i].Admin {
+			t.Fatalf("seed %d: the hostile server changed an account", seed)
+		}
+	}
+}

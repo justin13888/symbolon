@@ -21,8 +21,8 @@ import (
 
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
+	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/hybrid"
-	"github.com/justin13888/symbolon/internal/line"
 	"github.com/justin13888/symbolon/internal/server"
 	"github.com/justin13888/symbolon/internal/store"
 )
@@ -34,7 +34,8 @@ type cli struct {
 	Keygen      keygen      `cmd:"" help:"Print a new private key."`
 	EndSessions endSessions `cmd:"" help:"End every session on this server. Run it on a restored database before serving it."`
 	Public      publicKey   `cmd:"" help:"Print the public half of a hybrid key."`
-	Line        signLine    `cmd:"" help:"Print a signed line, which makes one change in the portal, once."`
+	Approve     approval    `cmd:"" help:"Show the changes that wait for approval, and sign those you say yes to."`
+	Line        signLine    `cmd:"" help:"Print a signed line, to paste at a portal's /line."`
 }
 
 // main runs the command named on the command line.
@@ -125,7 +126,7 @@ func (c *endSessions) Run() error {
 // keygen groups the commands that make keys.
 type keygen struct {
 	Signing signingKey `cmd:"" help:"A key for signing_keys."`
-	Hybrid  hybridKey  `cmd:"" help:"A key for signed lines, or for a replica."`
+	Hybrid  hybridKey  `cmd:"" help:"The line key, or a key for the link to other servers."`
 	App     appKey     `cmd:"" help:"A key for an app to prove itself with, and the public half to configure."`
 	Secret  newSecret  `cmd:"" help:"A secret for a machine, or for an app that can't use a key, and the hash of it to configure."`
 }
@@ -177,7 +178,7 @@ func (appKey) Run() error {
 	return printKey(key)
 }
 
-// hybridKey is the command that makes a key for signed lines or replicas.
+// hybridKey is the command that makes a line key, or a key for the link to other servers.
 type hybridKey struct{}
 
 // Run prints an Ed25519 and ML-DSA-65 key pair as one line.
@@ -221,28 +222,38 @@ func (c *publicKey) Run() error {
 	return nil
 }
 
-// signLine groups the commands that sign a line. They need no server.
+// signLine groups the commands that sign a line. They need no server, so they can't know what's there: a portal refuses a line
+// that isn't newer.
 type signLine struct {
-	Key    []byte `required:"" type:"filecontent" placeholder:"FILE" help:"Line key file, or - for standard input."`
-	Portal string `required:"" placeholder:"URL" help:"The portal's URL."`
+	Key  []byte `required:"" type:"filecontent" placeholder:"FILE" help:"Line key file, or - for standard input."`
+	RPID string `required:"" name:"rp-id" placeholder:"DOMAIN" help:"The servers' rp_id."`
 	// Valid is the only setting of how long a line works. The server bounds it.
-	Valid time.Duration `placeholder:"DURATION" help:"How long it works, up to 30m. By default 5m for add-passkey and start-over, and 30m for the others."`
+	Valid time.Duration `default:"30m" placeholder:"DURATION" help:"How long it can be pasted, up to 30m."`
 
-	AddPasskey    about      `cmd:"" help:"Let a person add a passkey: their first, or after losing one."`
-	StartOver     about      `cmd:"" help:"Let a person replace all their passkeys with a new one, and lift a block."`
-	Unblock       about      `cmd:"" help:"Lift a block."`
-	SetAccount    setAccount `cmd:"" help:"Save an account, new or changed."`
-	RemoveAccount about      `cmd:"" help:"Remove an account with everything it has."`
+	Invite        invite        `cmd:"" help:"Let someone make a passkey, which then waits for approval, when nobody can sign in to make a link."`
+	SetAccount    setAccount    `cmd:"" help:"Save an account, new or changed."`
+	RemoveAccount removeAccount `cmd:"" help:"Remove an account with everything it has."`
 }
 
-// about names the account a line is for.
-type about struct {
-	Who string `arg:"" help:"The account's email or username."`
+// invite is the command that signs what allows making a passkey.
+type invite struct {
+	Who       string `arg:"" help:"The account's email or username."`
+	StartOver bool   `help:"The passkey replaces all others, and lifts a block."`
 }
 
-// Run signs the line that has the command's own name.
-func (a *about) Run(c *signLine, command *kong.Context) error {
-	return c.sign(line.Line{Purpose: line.Purpose(command.Selected().Name), Who: a.Who}, a.Who)
+// Run signs the line.
+func (a *invite) Run(c *signLine) error {
+	return c.sign(facts.Line{Purpose: facts.Invite, Who: a.Who, Replace: a.StartOver}, a.Who)
+}
+
+// removeAccount is the command that signs that an account is gone.
+type removeAccount struct {
+	ID string `arg:"" help:"The account's ID, which never changes."`
+}
+
+// Run signs the line.
+func (a *removeAccount) Run(c *signLine) error {
+	return c.sign(facts.Line{Purpose: facts.RemoveAccount, Who: a.ID}, "account "+a.ID)
 }
 
 // setAccount is the command that signs a whole account.
@@ -256,25 +267,22 @@ func (a *setAccount) Run(c *signLine) error {
 	if err := config.Decode(a.File, &saved); err != nil {
 		return err
 	}
-	return c.sign(line.Line{Purpose: line.SetAccount, Account: &saved}, "account "+saved.ID+" ("+saved.Username+")")
+	return c.sign(facts.Line{Purpose: facts.SetAccount, Account: &saved}, "account "+saved.ID+" ("+saved.Username+")")
 }
 
 // sign prints the line alone on standard output, and what it does on standard error.
-func (c *signLine) sign(l line.Line, who string) error {
+func (c *signLine) sign(l facts.Line, who string) error {
 	key, err := hybrid.ParsePrivateKey(string(c.Key))
 	if err != nil {
 		return err
 	}
 	now := time.Now()
-	l.Audience = c.Portal
-	if c.Valid == 0 {
-		c.Valid = l.Purpose.Lifetime()
-	}
-	text, err := line.Sign(key, l, now, c.Valid)
+	l.Audience = c.RPID
+	signed, err := facts.Sign(key, l, now, 0, c.Valid)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "%s for %s at %s, until %s\n", l.Purpose, who, c.Portal, now.Add(c.Valid).Format(time.TimeOnly))
-	fmt.Println(text)
+	fmt.Fprintf(os.Stderr, "%s for %s under %s, until %s\n", l.Purpose, who, c.RPID, now.Add(c.Valid).Format(time.TimeOnly))
+	fmt.Println(signed.Text)
 	return nil
 }

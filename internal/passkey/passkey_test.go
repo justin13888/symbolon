@@ -1,6 +1,7 @@
 package passkey
 
 import (
+	"crypto/rand"
 	"errors"
 	"slices"
 	"testing"
@@ -8,7 +9,6 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 
-	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
 	"github.com/justin13888/symbolon/internal/testkit"
@@ -18,15 +18,15 @@ const browser = "browser"
 
 func setup(t *testing.T) *Service {
 	t.Helper()
-	c, _, _ := testkit.Configs(t)
+	c := testkit.Servers(t, 1)[0]
 	s, err := store.Open(t.Context(), c.Database)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	testkit.Seed(t, func(a accounts.Account, line string) error {
-		return s.SetAccount(t.Context(), a, store.Line{ID: line, Created: time.Now().Add(-time.Hour).UnixMilli()})
-	})
+	if err := errors.Join(s.Trust(t.Context(), c.LineKey, c.RPID), s.Learn(t.Context(), testkit.Seed(t), nil)); err != nil {
+		t.Fatal(err)
+	}
 	service, err := New(c, s, &telemetry.Recorder{})
 	if err != nil {
 		t.Fatal(err)
@@ -34,16 +34,33 @@ func setup(t *testing.T) *Service {
 	return service
 }
 
+// permit makes a link.
+func permit(t *testing.T, s *Service, person string) store.Permit {
+	t.Helper()
+	secret := rand.Text()
+	if err := s.store.NewInvite(t.Context(), person, false, secret, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	return store.Permit{Invite: secret}
+}
+
 func register(t *testing.T, s *Service, person string) *testkit.Passkey {
 	t.Helper()
-	p := testkit.NewPasskey()
-	prompt, err := s.Register(t.Context(), browser, person, store.Permit{Line: store.Line{ID: person, Created: time.Now().UnixMilli()}})
+	p, by := testkit.NewPasskey(), permit(t, s, person)
+	prompt, err := s.Register(t.Context(), browser, person, by, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.Add(t.Context(), browser, store.Permit{Line: store.Line{ID: person, Created: time.Now().UnixMilli()}}, prompt.ID, "key", p.Register(t, testkit.Portal, prompt.Options))
+	got, err := s.Add(t.Context(), browser, by, prompt.ID, "key", p.Register(t, testkit.Portal, prompt.Options))
 	if err != nil || got != person {
 		t.Fatalf("registered for %q: %v", got, err)
+	}
+	pending, err := s.store.Pending(t.Context())
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("%d wait, %v", len(pending), err)
+	}
+	if _, err := s.store.Enter(t.Context(), testkit.Sign(t, pending[0].Line)); err != nil {
+		t.Fatal(err)
 	}
 	return p
 }
@@ -109,12 +126,12 @@ func TestOnlyKnownTransportsAreKept(t *testing.T) {
 func TestAddNeedsItsPermit(t *testing.T) {
 	s := setup(t)
 	p := testkit.NewPasskey()
-	prompt, err := s.Register(t.Context(), browser, "1", store.Permit{Line: store.Line{ID: "line", Created: time.Now().UnixMilli()}})
+	prompt, err := s.Register(t.Context(), browser, "1", permit(t, s, "1"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	answer := p.Register(t, testkit.Portal, prompt.Options)
-	if _, err := s.Add(t.Context(), browser, store.Permit{Line: store.Line{ID: "other"}}, prompt.ID, "key", answer); !errors.Is(err, ErrRefused) {
+	if _, err := s.Add(t.Context(), browser, permit(t, s, "1"), prompt.ID, "key", answer); !errors.Is(err, ErrRefused) {
 		t.Errorf("got %v, want %v", err, ErrRefused)
 	}
 }

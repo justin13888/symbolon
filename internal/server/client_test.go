@@ -13,12 +13,9 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
-	"github.com/justin13888/symbolon/internal/line"
-	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
@@ -31,13 +28,12 @@ const (
 type site struct {
 	*Server
 	config *config.Config
-	keys   testkit.Keys
 }
 
 func start(t *testing.T) *site {
 	t.Helper()
-	c, _, keys := testkit.Configs(t)
-	s := &site{run(t, c), c, keys}
+	c := testkit.Servers(t, 1)[0]
+	s := &site{run(t, c), c}
 	s.seed(t)
 	return s
 }
@@ -64,25 +60,41 @@ func logged(t *testing.T) *bytes.Buffer {
 // seed saves testkit's accounts.
 func (s *site) seed(t *testing.T) {
 	t.Helper()
-	testkit.Seed(t, func(a accounts.Account, line string) error {
-		return s.store.SetAccount(t.Context(), a, store.Line{ID: line, Created: time.Now().Add(-time.Hour).UnixMilli()})
-	})
+	if err := s.store.Learn(t.Context(), testkit.Seed(t), nil); err != nil {
+		t.Fatal(err)
+	}
 }
 
-// line signs a line about someone.
-func (s *site) line(t *testing.T, purpose line.Purpose, who string) string {
+// use signs a line now, and pastes it.
+func (s *site) use(t *testing.T, l facts.Line) {
 	t.Helper()
-	return s.sign(t, line.Line{Purpose: purpose, Who: who})
+	if status := newBrowser(t, s.Server).paste(testkit.Sign(t, l).Text); status != http.StatusOK {
+		t.Fatalf("%s: %d", l.Purpose, status)
+	}
 }
 
-func (s *site) sign(t *testing.T, l line.Line) string {
+// approve signs what waits, as `symbolon approve` does, and returns how much that was.
+func (s *site) approve(t *testing.T) int {
 	t.Helper()
-	l.Audience = testkit.Portal
-	text, err := line.Sign(s.keys.Line, l, time.Now(), l.Purpose.Lifetime())
+	pending, err := s.store.Pending(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return text
+	for _, p := range pending {
+		if p.Line.Purpose == facts.StartOver { // the approver adds every block it knows
+			blocks, err := s.store.Learned(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, b := range blocks[p.Account] {
+				p.Line.Lifts = append(p.Line.Lifts, b.ID)
+			}
+		}
+		if _, err := s.store.Enter(t.Context(), testkit.Sign(t, p.Line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return len(pending)
 }
 
 // RoundTrip lets a client reach the server without a network.
@@ -188,28 +200,50 @@ func (b *browser) signInFor(request string, key *testkit.Passkey) string {
 	return out.Session
 }
 
-// recover uses a signed line to register a new passkey.
-func (b *browser) recover(line string) (int, *testkit.Passkey) {
+// paste enters a line at the portal.
+func (b *browser) paste(line string) int {
 	b.t.Helper()
-	b.visit(testkit.Portal + "/line")
-	var out struct{ Prompt prompt }
-	if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": line}, &out); status != http.StatusOK {
+	return b.post(testkit.Portal+"/api/lines/use", fields{"line": line}, nil)
+}
+
+// join makes a passkey with a link's secret, which then waits for approval.
+func (b *browser) join(invite string) (int, *testkit.Passkey) {
+	b.t.Helper()
+	b.visit(testkit.Portal + "/join")
+	var p prompt
+	if status := b.post(testkit.Portal+"/api/invites/begin", fields{"invite": invite}, &p); status != http.StatusOK {
 		return status, nil
 	}
 	key := testkit.NewPasskey()
-	status := b.post(testkit.Portal+"/api/lines/add-passkey", fields{
-		"line": line, "id": out.Prompt.ID, "answer": json.RawMessage(key.Register(b.t, testkit.Portal, out.Prompt.Options)),
+	return b.finish(invite, p, key), key
+}
+
+// finish sends what the device made for a link's prompt.
+func (b *browser) finish(invite string, p prompt, key *testkit.Passkey) int {
+	b.t.Helper()
+	return b.post(testkit.Portal+"/api/invites/add", fields{
+		"invite": invite, "name": "Laptop", "id": p.ID, "answer": json.RawMessage(key.Register(b.t, testkit.Portal, p.Options)),
 	}, nil)
-	return status, key
+}
+
+// invite returns the secret that a signed line gives.
+func (b *browser) invite(who string, replace bool) string {
+	b.t.Helper()
+	l := testkit.Sign(b.t, facts.Line{Purpose: facts.Invite, Who: who, Replace: replace})
+	var out struct{ Invite string }
+	if status := b.post(testkit.Portal+"/api/lines/use", fields{"line": l.Text}, &out); status != http.StatusOK {
+		b.t.Fatalf("a line for %s: %d", who, status)
+	}
+	return out.Invite
 }
 
 // member returns a browser and the passkey of someone who just registered it.
 func (s *site) member(t *testing.T, email string) (*browser, *testkit.Passkey) {
 	t.Helper()
 	b := newBrowser(t, s.Server)
-	status, key := b.recover(s.line(t, line.AddPasskey, email))
-	if status != http.StatusOK {
-		t.Fatalf("recovering %s: %d", email, status)
+	status, key := b.join(b.invite(email, false))
+	if status != http.StatusOK || s.approve(t) != 1 {
+		t.Fatalf("a passkey for %s: %d", email, status)
 	}
 	return b, key
 }

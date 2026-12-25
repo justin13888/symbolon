@@ -1,0 +1,136 @@
+package peers
+
+import (
+	"crypto/tls"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/justin13888/symbolon/internal/hybrid"
+	"github.com/justin13888/symbolon/internal/testkit"
+)
+
+// listen serves handler with a TLS configuration, or without TLS if it's nil, and returns the address.
+func listen(t *testing.T, secure *tls.Config, handler http.Handler) string {
+	t.Helper()
+	server := httptest.NewUnstartedServer(handler)
+	if secure == nil {
+		server.Start()
+	} else {
+		server.TLS = secure
+		server.StartTLS()
+	}
+	t.Cleanup(server.Close)
+	return server.Listener.Addr().String()
+}
+
+// TestOnlyThePeerHearsFacts puts something else where the peer should be.
+func TestOnlyThePeerHearsFacts(t *testing.T) {
+	first, second := testkit.Configs(t)
+	home, away := serve(t, first), serve(t, second)
+	check(t, home.store.Learn(t.Context(), testkit.Seed(t), nil))
+	real := second.Link.Listen
+	stranger, _ := hybrid.GenerateKey()
+	key := first.Peers[0].Key
+
+	// The relay ends the caller's TLS itself, and passes every request on to the real peer.
+	through := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	received := 0
+	relay := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			received++
+		}
+		onward, _ := http.NewRequestWithContext(r.Context(), r.Method, "https://"+real+"/facts", r.Body)
+		answer, err := through.Do(onward)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer answer.Body.Close() //nolint:errcheck // a test
+		w.WriteHeader(answer.StatusCode)
+		_, _ = io.Copy(w, answer.Body)
+	})
+	silent := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			received++
+		}
+	})
+	secure, _ := listenConfig()
+	classical := secure.Clone()
+	classical.CurvePreferences = []tls.CurveID{tls.X25519, tls.CurveP256}
+	old := secure.Clone()
+	old.MinVersion, old.MaxVersion = tls.VersionTLS12, tls.VersionTLS12
+	server, _ := away.Server()
+
+	for name, tt := range map[string]struct {
+		address string
+		key     *hybrid.PublicKey
+		want    Result
+	}{
+		"another peer":         {real, stranger.Public(), Unproven},
+		"a relay":              {listen(t, secure, relay), key, Unproven},
+		"no proof":             {listen(t, secure, silent), key, Unproven},
+		"another website":      {listen(t, secure, http.NotFoundHandler()), key, Unproven},
+		"plain HTTP":           {listen(t, nil, silent), key, Unreachable},
+		"a classical exchange": {listen(t, classical, server.Handler), key, Unreachable},
+		"nobody":               {"127.0.0.1:1", key, Unreachable},
+		"TLS 1.2":              {listen(t, old, server.Handler), key, Unreachable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			first.Peers[0].Address, first.Peers[0].Key = tt.address, tt.key
+			err := home.Talk(t.Context(), first.Peers[0].Name())
+			if got := status(t, home); err == nil || got.Result != tt.want || got.Checked == 0 || got.InStep {
+				t.Errorf("got %+v: %v", got, err)
+			}
+			if got := known(t, away); len(got.Lines) != 0 || received != 0 {
+				t.Error("it heard the facts")
+			}
+		})
+	}
+
+	// The peer doesn't accept a classical exchange either.
+	if conn, err := tls.Dial("tcp", real, &tls.Config{InsecureSkipVerify: true, CurvePreferences: []tls.CurveID{tls.X25519}}); err == nil {
+		_ = conn.Close()
+		t.Error("the peer took a classical exchange")
+	}
+	// The same setup works with nothing in between.
+	first.Peers[0].Address, first.Peers[0].Key = real, key
+	check(t, home.Talk(t.Context(), first.Peers[0].Name()))
+	if got := status(t, home); got.Result != Reached || !got.InStep {
+		t.Errorf("got %+v", got)
+	}
+}
+
+// TestStrangersCantCall has the called server refuse whoever isn't a peer, before it reads what they say.
+func TestStrangersCantCall(t *testing.T) {
+	first, second := testkit.Configs(t)
+	serve(t, second)
+	call := func(issuer string, key *hybrid.PrivateKey, otherLink bool) error {
+		t.Helper()
+		link, err := dial(t.Context(), second.Link.Listen, first.Peers[0].Key)
+		check(t, err)
+		defer link.conn.Close() //nolint:errcheck // a test
+		bound := link.bound
+		if otherLink {
+			other, err := dial(t.Context(), second.Link.Listen, first.Peers[0].Key)
+			check(t, err)
+			defer other.conn.Close() //nolint:errcheck // a test
+			bound = other.bound
+		}
+		_, err = link.exchange(t.Context(), http.MethodPost, callerProof(t, issuer, key, bound), []byte("{}"))
+		return err
+	}
+	stranger, _ := hybrid.GenerateKey()
+	for name, err := range map[string]error{
+		"an unknown server":          call("https://auth9.example.com", first.Link.Key, false),
+		"a peer's name, another key": call(first.Issuer, stranger, false),
+		"another connection's proof": call(first.Issuer, first.Link.Key, true),
+		"the server itself":          call(second.Issuer, second.Link.Key, false),
+	} {
+		if resultOf(err) != Refused {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	check(t, call(first.Issuer, first.Link.Key, false))
+}

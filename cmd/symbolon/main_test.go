@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -13,13 +11,23 @@ import (
 
 	"github.com/alecthomas/kong"
 
-	"github.com/justin13888/symbolon/internal/line"
+	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
-// symbolon runs one command and returns what it prints.
+// symbolon runs one command, which must succeed, and returns what it prints.
 func symbolon(t *testing.T, args ...string) string {
+	t.Helper()
+	text, err := try(t, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
+}
+
+// try runs one command and returns what it prints.
+func try(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	parser, err := kong.New(&cli{})
 	if err != nil {
@@ -35,16 +43,13 @@ func symbolon(t *testing.T, args ...string) string {
 	os.Stdout = write
 	err = command.Run(command)
 	_ = write.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
 	text, _ := io.ReadAll(read)
-	return string(text)
+	return string(text), err
 }
 
 func TestEndSessions(t *testing.T) {
-	c, _, _ := testkit.Configs(t)
-	command := endSessions{Config: filepath.Join(filepath.Dir(c.Database), "portal.toml")}
+	c := testkit.Servers(t, 1)[0]
+	command := endSessions{Config: filepath.Join(filepath.Dir(c.Database), "0.toml")}
 	if err := command.Run(); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("without a database: %v", err)
 	}
@@ -72,23 +77,15 @@ func TestCommands(t *testing.T) {
 	if got := symbolon(t, "public", "--key", key); !strings.HasPrefix(got, "symbolon-public-v1.") {
 		t.Errorf("public half: %s", got)
 	}
-	for _, args := range [][]string{{"unblock", "ada@example.com"}, {"start-over", "ada"}, {"set-account", "../../account.example.toml"}} {
-		got := symbolon(t, append([]string{"line", "--key", key, "--portal", "https://account.example.com"}, args...)...)
-		payload, _ := base64.RawURLEncoding.DecodeString(strings.Split(got, ".")[1])
-		if !strings.HasPrefix(got, "symbolon-line-v1.") || strings.Count(got, "\n") != 1 || !strings.Contains(string(payload), `"purpose":"`+args[0]+`"`) {
-			t.Errorf("%s: %s", args[0], got)
-		}
-	}
 	for want, args := range map[time.Duration][]string{
-		5 * time.Minute:  {"add-passkey", "ada"},
-		30 * time.Minute: {"unblock", "ada"},
-		2 * time.Minute:  {"unblock", "ada", "--valid", "2m"},
+		facts.MaxLifetime: {"set-account", "../../account.example.toml"},
+		5 * time.Minute:   {"invite", "ada", "--start-over", "--valid", "5m"},
+		2 * time.Minute:   {"remove-account", "7", "--valid", "2m"},
 	} {
-		got := symbolon(t, append([]string{"line", "--key", key, "--portal", "https://account.example.com"}, args...)...)
-		raw, _ := base64.RawURLEncoding.DecodeString(strings.Split(got, ".")[1])
-		var l line.Line
-		if err := json.Unmarshal(raw, &l); err != nil || l.Expires.Sub(l.Created) != want {
-			t.Errorf("%q: works for %s, want %s", args, l.Expires.Sub(l.Created), want)
+		got := symbolon(t, append([]string{"line", "--key", key, "--rp-id", "example.com"}, args...)...)
+		l, err := facts.Read(strings.TrimSpace(got))
+		if err != nil || strings.Count(got, "\n") != 1 || string(l.Purpose) != args[0] || l.Audience != "example.com" || time.Duration(l.Expires-l.Time)*time.Millisecond != want {
+			t.Errorf("%q: %+v, %v", args, l, err)
 		}
 	}
 	if got := symbolon(t, "keygen", "secret"); len(got) != 53 { // 52 letters of 5 bits, and a new line

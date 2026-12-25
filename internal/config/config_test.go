@@ -40,7 +40,7 @@ func TestLoad(t *testing.T) {
 	weak := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 	recovery, _ := hybrid.GenerateKey()
 	sync, _ := hybrid.GenerateKey()
-	replica, _ := hybrid.GenerateKey()
+	other, _ := hybrid.GenerateKey()
 
 	const undecided = "legacy_without_par = true\nlegacy_without_dpop = true\nid_token_algorithm = \"RS256\"\n"
 	const public = "public = true\nlegacy_without_dpop = false\nid_token_algorithm = \"RS256\"\n"
@@ -55,23 +55,26 @@ rp_id = "example.com"
 session = "12h"
 database = "symbolon.db"
 signing_keys = ["{dir}/signing.pem"]
+line_key = "` + recovery.Public().String() + `"
 [brand]
 name = "Example"
 [portal]
 url = "https://account.example.com"
-line_key = "` + recovery.Public().String() + `"
-[portal.replica]
+[link]
+key = "{dir}/sync.key"
+[[peer]]
 issuer = "https://auth2.example.com"
 address = "10.0.0.2:9443"
-key = "{dir}/sync.key"
-replica_key = "` + replica.Public().String() + `"
+key = "` + other.Public().String() + `"
+portal = "https://account2.example.com"
 [[app]]
 id = "notes"
 name = "Notes"
 ` + undecided + `secret_sha256 = "` + strings.Repeat("a1", 32) + `"
 redirect_uris = ["https://notes.example.com/callback"]
 `
-	portalTable := valid[strings.Index(valid, "[portal]"):strings.Index(valid, "[[app]]")]
+	links := valid[strings.Index(valid, "[link]"):strings.Index(valid, "[[app]]")]
+	peer := valid[strings.Index(valid, "[[peer]]"):strings.Index(valid, "[[app]]")]
 	proof := valid[strings.Index(valid, "legacy_without_par"):]
 	tests := []struct {
 		name, old, new, want string
@@ -90,7 +93,11 @@ redirect_uris = ["https://notes.example.com/callback"]
 		{"issuer with a fragment", "auth.example.com", "auth.example.com#x", "scheme and host only"},
 		{"outside rp_id", "auth.example.com", "auth.badexample.com", "isn't under rp_id"},
 		{"portal is the issuer", "https://account.", "https://auth.", "must differ"},
-		{"portal and replica", "[[app]]", "[replica]\nkey = \"\"\n[[app]]", "exactly one"},
+		{"no portal", "[portal]\nurl = \"https://account.example.com\"\n", "", ""},
+		{"no peers", links, "", ""},
+		{"a link to nobody", peer, "", "belong together"},
+		{"a peer without a link", "[link]\nkey = \"{dir}/sync.key\"\n", "", "belong together"},
+		{"no line key", "line_key", "# line_key", "line_key: public key"},
 		{"bad accent", `name = "Example"`, "name = \"Example\"\naccent = \"red;\"", "brand.accent"},
 		{"http redirect", "https://notes", "http://notes", "must be an https URL"},
 		{"a redirect to an app on this server's own device", "https://notes.example.com/callback", "http://localhost/callback", "must be an https URL"},
@@ -125,18 +132,18 @@ redirect_uris = ["https://notes.example.com/callback"]
 		{"a short hash", strings.Repeat("a1", 32), strings.Repeat("a1", 31), "secret_sha256 must be"},
 		{"a secret's file", "secret_sha256", "secret", "unknown setting app.secret"},
 		{"two apps with one ID", "[[app]]", "[[app]]\nid = \"notes\"\n[[app]]", "id must be unique"},
-		{"replica without a port", "10.0.0.2:9443", "10.0.0.2", "portal.replica.address"},
-		{"replica's issuer with a slash", "auth2.example.com", "auth2.example.com/", "portal.replica.issuer"},
-		{"replica is itself", "auth2.example.com", "auth.example.com", "must be the other server's"},
-		{"one key for both uses", "{dir}/sync.key", "{dir}/line.key", "may be the line key"},
-		{"the line key as the replica's", replica.Public().String(), recovery.Public().String(), "may be the line key"},
-		{"no key for the replica", "replica_key", "# replica_key", "public key: doesn't start"},
-		{"a private key for the replica", replica.Public().String(), replica.Encode(), "public key: doesn't start"},
-		{"its own key for the replica", replica.Public().String(), sync.Public().String(), "this server's own"},
+		{"a peer without a port", "10.0.0.2:9443", "10.0.0.2", "address must be"},
+		{"a peer's issuer with a slash", "auth2.example.com", "auth2.example.com/", "issuer: "},
+		{"a peer's portal elsewhere", "account2.example.com", "account.example.org", "portal: "},
+		{"a peer that is this server", "auth2.example.com", "auth.example.com", "also that of this server"},
+		{"a peer twice", peer, peer + peer, "also that of peer"},
+		{"the line key for the link", "{dir}/sync.key", "{dir}/line.key", "is the line key"},
+		{"the line key as a peer's", other.Public().String(), recovery.Public().String(), "also that of the line key"},
+		{"a peer without a key", "key = \"" + other.Public().String(), "# \"", "public key: doesn't start"},
+		{"a private key for a peer", other.Public().String(), other.Encode(), "public key: doesn't start"},
+		{"its own key for a peer", other.Public().String(), sync.Public().String(), "this server's own"},
 		{"a key instead of its file", "{dir}/sync.key", sync.Encode(), "must be a file"},
-		{"a replica without its key", portalTable, "[replica]\nportal_key = \"" + sync.Public().String() + "\"\n", "replica.key"},
-		{"a replica that gives up at once", portalTable, "[replica]\nmax_staleness = \"1m\"\n", "max_staleness must be at least 5m"},
-		{"a replica with its own key", portalTable, "[replica]\nkey = \"{dir}/sync.key\"\nportal_key = \"" + sync.Public().String() + "\"\n", "this server's own"},
+		{"a link without its key", "key = \"{dir}/sync.key\"\n", "", "link.key: is required"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -175,17 +182,22 @@ redirect_uris = ["https://notes.example.com/callback"]
 func TestLoadWithoutKeys(t *testing.T) {
 	own, _ := hybrid.GenerateKey()
 	other, _ := hybrid.GenerateKey()
+	line, _ := hybrid.GenerateKey()
 	text := `
 issuer = "https://auth.example.com"
 rp_id = "example.com"
 session = "12h"
 database = "symbolon.db"
 signing_keys = ["/nowhere/signing.pem"]
+line_key = "` + line.Public().String() + `"
 [brand]
 name = "Example"
-[replica]
-key = "/nowhere/replica.key"
-portal_key = "` + other.Public().String() + `"
+[link]
+key = "/nowhere/link.key"
+[[peer]]
+issuer = "https://auth2.example.com"
+address = "10.0.0.2:9443"
+key = "` + other.Public().String() + `"
 [[app]]
 id = "notes"
 name = "Notes"
@@ -221,7 +233,7 @@ redirect_uris = ["https://notes.example.com/callback"]
 
 func TestWarnings(t *testing.T) {
 	long := Duration(25 * time.Hour)
-	c := Config{Session: Duration(24 * time.Hour), Apps: []*App{{ID: "a", Session: Duration(24 * time.Hour)}}}
+	c := Config{Portal: &Portal{}, Session: Duration(24 * time.Hour), Apps: []*App{{ID: "a", Session: Duration(24 * time.Hour)}}}
 	if got := c.Warnings(); len(got) != 0 {
 		t.Errorf("warned about nothing weak: %q", got)
 	}
@@ -230,13 +242,32 @@ func TestWarnings(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 	yes := true
-	weak := Config{Apps: []*App{{ID: "e", SecretText: "x", LegacyWithoutPAR: &yes, LegacyWithoutDPoP: &yes, IDTokenAlgorithm: jose.RS256}}}
+	weak := Config{Portal: &Portal{}, Apps: []*App{{ID: "e", SecretText: "x", LegacyWithoutPAR: &yes, LegacyWithoutDPoP: &yes, IDTokenAlgorithm: jose.RS256}}}
 	if got := strings.Join(weak.Warnings(), "\n"); strings.Count(got, `app "e": `) != 4 || !strings.Contains(got, "secret_sha256") || !strings.Contains(got, "without_par") || !strings.Contains(got, "without_dpop") || !strings.Contains(got, "RS256") {
 		t.Errorf("got %q", got)
 	}
 	c.Session = long
 	if got := c.Warnings(); len(got) != 3 || !strings.HasPrefix(got[0], "session") { // b now has the server's own
 		t.Errorf("got %q", got)
+	}
+}
+
+// One portal is a warning where there are peers, and none is one anywhere.
+func TestPortalWarnings(t *testing.T) {
+	for _, tt := range []struct {
+		own, peer string
+		want      int
+	}{{"x", "x", 0}, {"x", "", 1}, {"", "x", 2}, {"", "", 2}} {
+		c := Config{Peers: []*Peer{{Portal: tt.peer}}}
+		if tt.own != "" {
+			c.Portal = &Portal{}
+		}
+		if got := c.Warnings(); len(got) != tt.want {
+			t.Errorf("%+v: %q", tt, got)
+		}
+	}
+	if got := (&Config{Portal: &Portal{}}).Warnings(); len(got) != 0 {
+		t.Errorf("a server by itself: %q", got)
 	}
 }
 

@@ -4,8 +4,13 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"errors"
 	"slices"
+	"strings"
+	"time"
 
+	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/peers"
 	"github.com/justin13888/symbolon/internal/store"
 )
 
@@ -17,14 +22,14 @@ type Passkey struct {
 	Used    int64  `json:"used" doc:"Unix milliseconds, or 0 if never used on this server."`
 }
 
-// Session is one sign-in, on either server.
+// Session is one sign-in, on any server.
 type Session struct {
 	ID      string   `json:"id"`
 	Agent   string   `json:"agent"`
 	Where   string   `json:"where"`
 	Created int64    `json:"created" doc:"Unix milliseconds."`
 	Used    int64    `json:"used" doc:"When it was last used, at most a minute behind, in Unix milliseconds."`
-	Passkey string   `json:"passkey" doc:"The name of the passkey it began with, or the start of its hash. Empty if the replica doesn't say."`
+	Passkey string   `json:"passkey" doc:"The name of the passkey it began with, or the start of its hash. Empty if the server doesn't say."`
 	Current bool     `json:"current"`
 	Apps    []string `json:"apps"`
 }
@@ -38,8 +43,29 @@ type Person struct {
 	Blocked  bool      `json:"blocked"`
 	Self     bool      `json:"self"`
 	Machine  bool      `json:"machine"`
-	Record   string    `json:"record" doc:"The whole account as TOML, to edit and sign again."`
+	Clash    bool      `json:"clash" doc:"Another account has the same username or email, so neither can be used."`
+	Record   Record    `json:"record" doc:"The whole account, to edit."`
 	Sessions []Session `json:"sessions"`
+}
+
+// Record is a whole account.
+type Record accounts.Account
+
+// AppName is an app of this server's.
+type AppName struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Change waits for approval.
+type Change struct {
+	ID      string  `json:"id"`
+	Purpose string  `json:"purpose" enum:"set-account,remove-account,unblock,add-passkey,start-over"`
+	Account string  `json:"account" doc:"The ID of the account it's about."`
+	Name    string  `json:"name" doc:"The account's name now, or the new one's."`
+	Passkey string  `json:"passkey,omitempty" doc:"The new passkey's name."`
+	Record  *Record `json:"record,omitempty" doc:"The account as it would be."`
+	Left    int64   `json:"left" doc:"How long it still waits, in milliseconds."`
 }
 
 // Portal is everything the portal shows.
@@ -47,7 +73,10 @@ type Portal struct {
 	Me       Account   `json:"me"`
 	Passkeys []Passkey `json:"passkeys"`
 	Sessions []Session `json:"sessions"`
+	Changes  []Change  `json:"changes" doc:"What waits for approval: for admins everything, and for others what's their own."`
 	People   []Person  `json:"people,omitempty" doc:"For admins only."`
+	Apps     []AppName `json:"apps,omitempty" doc:"For admins only."`
+	Version  string    `json:"version" doc:"As in Status, from just before the rest was read."`
 }
 
 // SignedIn is the portal of whoever is signed in.
@@ -57,32 +86,66 @@ type SignedIn struct {
 
 // Status is what changes while the portal is open. The page asks for it again and again.
 type Status struct {
-	Replica *Replica `json:"replica,omitempty" doc:"Absent if there is none."`
+	Servers []Peer `json:"servers" doc:"Every server, by name. Empty if this is the only one."`
+	Waits   bool   `json:"waits" doc:"This server waits for a list of every account."`
+	Version string `json:"version" doc:"Changes when the page should be drawn again."`
 }
 
-// Replica is the second server, as this one last saw it.
-type Replica struct {
-	Name      string `json:"name"`
-	Reachable bool   `json:"reachable" doc:"Whether it answered the last try, and proved who it is."`
-	InStep    bool   `json:"inStep" doc:"Whether it had every change when it last answered."`
-	Checked   int64  `json:"checked" doc:"When this server last tried, in Unix milliseconds, or 0 if it hasn't yet."`
+// Peer is a server for these people, as this one last saw it.
+type Peer struct {
+	Name    string `json:"name"`
+	Self    bool   `json:"self" doc:"It's this one."`
+	Portal  string `json:"portal,omitempty" doc:"The URL of its portal, if it has one."`
+	State   string `json:"state" enum:"checking,unreachable,behind,waits,in-step" doc:"Waits means for a list of every account."`
+	Checked int64  `json:"checked,omitempty" doc:"When this server last tried, in Unix milliseconds, or 0 if it hasn't yet."`
 }
 
-// status tells anyone signed in to the portal how the replica is.
+// status tells anyone signed in to the portal how the servers are.
 func (s *Server) status(ctx context.Context, _ *struct{}) (*Status, error) {
 	if _, _, err := s.peek(ctx); err != nil {
 		return nil, err
 	}
-	target := s.Config.Portal.Target
-	if target == nil {
-		return &Status{}, nil
+	all, err := s.Peers.Status(ctx)
+	if err != nil {
+		return nil, err
 	}
-	now, err := s.Sender.Status(ctx)
-	return &Status{&Replica{host(target.Issuer), now.Reachable, now.InStep, now.Checked}}, err
+	version, wait, err := s.Store.Version(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := &Status{Servers: []Peer{}, Waits: wait != "", Version: version}
+	if len(all) == 0 {
+		return out, nil
+	}
+	own := Peer{Name: host(s.Config.Issuer), Self: true, Portal: s.Config.Portal.URL, State: "in-step"}
+	if out.Waits {
+		own.State = "waits"
+	}
+	out.Servers = append(out.Servers, own)
+	for _, p := range all {
+		state := "behind"
+		switch {
+		case p.Checked == 0:
+			state = "checking"
+		case p.Result != peers.Reached:
+			state = "unreachable"
+		case p.Waits:
+			state = "waits"
+		case p.InStep:
+			state = "in-step"
+		}
+		out.Servers = append(out.Servers, Peer{Name: p.Name, Portal: p.Portal, State: state, Checked: p.Checked})
+	}
+	slices.SortFunc(out.Servers, func(a, b Peer) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
 }
 
 // portal collects what someone may see.
 func (s *Server) portal(ctx context.Context, me *account) (*Portal, error) {
+	version, _, err := s.Store.Version(ctx)
+	if err != nil {
+		return nil, err
+	}
 	sessions, err := s.allSessions(ctx, me)
 	if err != nil {
 		return nil, err
@@ -91,33 +154,40 @@ func (s *Server) portal(ctx context.Context, me *account) (*Portal, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &Portal{Me: me.view(), Passkeys: []Passkey{}, Sessions: orEmpty(sessions[me.ID])}
+	out := &Portal{Me: me.view(), Passkeys: []Passkey{}, Sessions: orEmpty(sessions[me.ID]), Version: version}
 	for _, p := range passkeys {
 		out.Passkeys = append(out.Passkeys, Passkey{base64.RawURLEncoding.EncodeToString(p.ID), p.Name, p.Created, p.Used})
 	}
-	if !me.Admin {
-		return out, nil
+	if out.Changes, err = s.changes(ctx, me); err != nil || !me.Admin {
+		return out, err
+	}
+	for _, app := range s.Config.Apps {
+		out.Apps = append(out.Apps, AppName{app.ID, app.Name})
 	}
 	blocked, err := s.Store.Blocked(ctx)
 	if err != nil {
 		return nil, err
 	}
-	all, err := s.Store.Accounts(ctx)
+	usable, err := s.Store.Accounts(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, person := range all {
+	known, _, wait, err := s.Store.Facts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var clashes []accounts.Account
+	if wait == "" {
+		clashes = known.State().Clashes
+	}
+	for i, person := range append(usable, clashes...) {
 		passkeys, err := s.Store.Passkeys(ctx, person.ID)
-		if err != nil {
-			return nil, err
-		}
-		record, err := person.TOML()
 		if err != nil {
 			return nil, err
 		}
 		row := Person{
 			ID: person.ID, Name: person.Name, Email: cmp.Or(person.Email, person.Username), Passkeys: len(passkeys),
-			Blocked: slices.Contains(blocked, person.ID), Self: person.ID == me.ID, Machine: person.Machine, Record: record, Sessions: []Session{},
+			Blocked: slices.Contains(blocked, person.ID), Self: person.ID == me.ID, Machine: person.Machine, Record: Record(person), Clash: i >= len(usable), Sessions: []Session{},
 		}
 		if !row.Self {
 			row.Sessions = orEmpty(sessions[person.ID])
@@ -127,16 +197,54 @@ func (s *Server) portal(ctx context.Context, me *account) (*Portal, error) {
 	return out, nil
 }
 
-// allSessions returns both servers' sessions by person, newest first.
+// changes returns what waits for approval, as far as someone may see it.
+func (s *Server) changes(ctx context.Context, me *account) ([]Change, error) {
+	pending, err := s.Store.Pending(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []Change{}
+	for _, p := range pending {
+		if !me.Admin && p.By != me.ID {
+			continue
+		}
+		c := Change{ID: p.ID, Purpose: string(p.Line.Purpose), Account: p.Account, Name: p.Account, Left: p.Expires - time.Now().UnixMilli()}
+		if p.Line.Passkey != nil {
+			c.Passkey = p.Line.Passkey.Name
+		}
+		if p.Line.Account != nil {
+			record := Record(*p.Line.Account)
+			c.Name, c.Record = p.Line.Account.Name, &record
+		}
+		if a, err := s.Store.Account(ctx, p.Account); err == nil {
+			c.Name = a.Name
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// allSessions returns every server's sessions by person, newest first.
 func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]Session, error) {
 	local, err := s.Store.Sessions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var remote []store.Session
-	if s.Config.Portal.Target != nil {
-		if remote, err = s.Store.ReplicaSessions(ctx); err != nil {
+	where := make([]string, len(local))
+	for i, session := range local {
+		if where[i] = host(s.Config.Issuer); session.Portal {
+			where[i] = host(s.Config.Portal.URL)
+		}
+	}
+	for _, p := range s.Config.Peers {
+		peer, err := s.Store.Peer(ctx, p.Name())
+		if err != nil {
 			return nil, err
+		}
+		for _, session := range peer.Sessions {
+			local, where = append(local, session), append(where, p.Name())
 		}
 	}
 	names, err := s.Store.PasskeyNames(ctx)
@@ -144,21 +252,14 @@ func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]Ses
 		return nil, err
 	}
 	byPerson := map[string][]Session{}
-	for i, session := range append(local, remote...) {
-		where := host(s.Config.Issuer)
-		switch {
-		case i >= len(local):
-			where = host(s.Config.Portal.Target.Issuer)
-		case session.Portal:
-			where = host(s.Config.Portal.URL)
-		}
+	for i, session := range local {
 		apps := make([]string, len(session.Apps))
 		for i, app := range session.Apps {
 			apps[i] = s.appName(app)
 		}
 		byPerson[session.Person] = append(byPerson[session.Person],
 			Session{
-				session.ID, session.Agent, where, session.Created, max(session.Used, session.Created),
+				session.ID, session.Agent, where[i], session.Created, max(session.Used, session.Created),
 				cmp.Or(names[session.Person][session.Passkey], session.Passkey), session.ID == me.Session, apps,
 			})
 	}

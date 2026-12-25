@@ -7,7 +7,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 	"github.com/go-webauthn/webauthn/webauthn"
 
-	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/telemetry"
 )
 
@@ -35,7 +35,7 @@ func algorithm(public []byte) string {
 }
 
 // Count returns how many passkeys there are of each algorithm.
-func Count(all []store.Passkey) map[string]int {
+func Count(all []facts.Passkey) map[string]int {
 	counts := map[string]int{}
 	for _, name := range Algorithms {
 		counts[name] = 0

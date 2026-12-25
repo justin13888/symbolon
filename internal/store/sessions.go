@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -28,7 +29,7 @@ type Session struct {
 	Apps     []string `json:"apps"`
 }
 
-// PasskeyHash names a passkey. An ID can be so long that a few hundred sessions with it wouldn't fit in the replica's answer.
+// PasskeyHash names a passkey. An ID can be so long that a few hundred sessions with it wouldn't fit in another server's answer.
 func PasskeyHash(id []byte) string { return hex.EncodeToString(hash(string(id))[:8]) }
 
 // RenewBrowser moves everything a browser has to a new ID, and returns that. The old one is worth nothing then.
@@ -150,10 +151,18 @@ func (s *Store) EndEverything(ctx context.Context) (sessions int64, err error) {
 	})
 }
 
-// EndOnReplica asks the replica to end one of its sessions.
-func (s *Store) EndOnReplica(ctx context.Context, id string) error {
-	return s.change(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "INSERT INTO ended (session) VALUES (?) ON CONFLICT DO NOTHING", id)
+// EndElsewhere asks another server to end one of its sessions.
+func (s *Store) EndElsewhere(ctx context.Context, peer, id string) error {
+	_, err := s.db.ExecContext(ctx, "INSERT INTO endings (peer, session) VALUES (?, ?) ON CONFLICT DO NOTHING", peer, id)
+	return err
+}
+
+// EndSessions ends sessions that another server asks to end.
+func (s *Store) EndSessions(ctx context.Context, ids []string) error {
+	raw, err := json.Marshal(ids)
+	if err != nil || len(ids) == 0 {
 		return err
-	})
+	}
+	_, err = s.db.ExecContext(ctx, "DELETE FROM sessions WHERE id IN (SELECT value FROM json_each(?))", string(raw))
+	return err
 }

@@ -40,6 +40,22 @@
         ],
         "type": "object"
       },
+      "AppName": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "AuthenticationExtensions": {
         "additionalProperties": false,
         "properties": {
@@ -107,6 +123,53 @@
         },
         "type": "object"
       },
+      "Change": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "description": "The ID of the account it's about.",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "left": {
+            "description": "How long it still waits, in milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "The account's name now, or the new one's.",
+            "type": "string"
+          },
+          "passkey": {
+            "description": "The new passkey's name.",
+            "type": "string"
+          },
+          "purpose": {
+            "enum": [
+              "set-account",
+              "remove-account",
+              "unblock",
+              "add-passkey",
+              "start-over"
+            ],
+            "type": "string"
+          },
+          "record": {
+            "$ref": "#/components/schemas/Record",
+            "description": "The account as it would be."
+          }
+        },
+        "required": [
+          "id",
+          "purpose",
+          "account",
+          "name",
+          "left"
+        ],
+        "type": "object"
+      },
       "Confirmation": {
         "additionalProperties": false,
         "properties": {
@@ -116,12 +179,13 @@
               "rename-passkey",
               "remove-passkey",
               "block",
+              "invite",
               "end-session"
             ],
             "type": "string"
           },
           "target": {
-            "description": "The passkey, person or session it's for. Empty for a new passkey.",
+            "description": "The passkey, person or session it's for. Empty for a new passkey of one's own.",
             "type": "string"
           }
         },
@@ -277,6 +341,83 @@
         ],
         "type": "object"
       },
+      "InviteState": {
+        "additionalProperties": false,
+        "properties": {
+          "left": {
+            "description": "How long the link still works, in milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "request": {
+            "description": "While it waits: the text for symbolon approve --request.",
+            "type": "string"
+          },
+          "state": {
+            "description": "Open until the passkey is made.",
+            "enum": [
+              "open",
+              "waiting",
+              "approved",
+              "refused"
+            ],
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "username",
+          "state",
+          "left"
+        ],
+        "type": "object"
+      },
+      "Invited": {
+        "additionalProperties": false,
+        "properties": {
+          "link": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "link"
+        ],
+        "type": "object"
+      },
+      "InvitedPasskey": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "description": "What the browser's passkey API returned, as JSON."
+          },
+          "id": {
+            "type": "string"
+          },
+          "invite": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "with": {
+            "description": "The ID of the passkey that confirmed it, once the new one is made.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "invite",
+          "name",
+          "id",
+          "answer"
+        ],
+        "type": "object"
+      },
       "LargeBlobInputs": {
         "additionalProperties": false,
         "properties": {
@@ -293,36 +434,15 @@
         },
         "type": "object"
       },
-      "LinePasskey": {
-        "additionalProperties": false,
-        "properties": {
-          "answer": {
-            "description": "What the browser's passkey API returned, as JSON."
-          },
-          "id": {
-            "type": "string"
-          },
-          "line": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "line",
-          "id",
-          "answer"
-        ],
-        "type": "object"
-      },
       "LineResult": {
         "additionalProperties": false,
         "properties": {
           "done": {
-            "description": "What has changed, or will once the passkey is made.",
             "type": "string"
           },
-          "prompt": {
-            "$ref": "#/components/schemas/Creation",
-            "description": "Absent if the line needs no passkey."
+          "invite": {
+            "description": "If the line allows making a passkey: the secret that a link would have.",
+            "type": "string"
           }
         },
         "required": [
@@ -340,6 +460,10 @@
             "type": "string"
           },
           "name": {
+            "type": "string"
+          },
+          "with": {
+            "description": "The ID of the passkey that confirmed it, once the new one is made.",
             "type": "string"
           }
         },
@@ -359,6 +483,30 @@
         },
         "required": [
           "next"
+        ],
+        "type": "object"
+      },
+      "OfChange": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "change"
+        ],
+        "type": "object"
+      },
+      "OfInvite": {
+        "additionalProperties": false,
+        "properties": {
+          "invite": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "invite"
         ],
         "type": "object"
       },
@@ -478,10 +626,52 @@
         ],
         "type": "object"
       },
+      "Peer": {
+        "additionalProperties": false,
+        "properties": {
+          "checked": {
+            "description": "When this server last tried, in Unix milliseconds, or 0 if it hasn't yet.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "portal": {
+            "description": "The URL of its portal, if it has one.",
+            "type": "string"
+          },
+          "self": {
+            "description": "It's this one.",
+            "type": "boolean"
+          },
+          "state": {
+            "description": "Waits means for a list of every account.",
+            "enum": [
+              "checking",
+              "unreachable",
+              "behind",
+              "waits",
+              "in-step"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "self",
+          "state"
+        ],
+        "type": "object"
+      },
       "Person": {
         "additionalProperties": false,
         "properties": {
           "blocked": {
+            "type": "boolean"
+          },
+          "clash": {
+            "description": "Another account has the same username or email, so neither can be used.",
             "type": "boolean"
           },
           "email": {
@@ -502,8 +692,8 @@
             "type": "integer"
           },
           "record": {
-            "description": "The whole account as TOML, to edit and sign again.",
-            "type": "string"
+            "$ref": "#/components/schemas/Record",
+            "description": "The whole account, to edit."
           },
           "self": {
             "type": "boolean"
@@ -523,6 +713,7 @@
           "blocked",
           "self",
           "machine",
+          "clash",
           "record",
           "sessions"
         ],
@@ -548,9 +739,48 @@
         ],
         "type": "object"
       },
+      "PersonInvite": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "description": "What the browser's passkey API returned, as JSON."
+          },
+          "id": {
+            "type": "string"
+          },
+          "person": {
+            "type": "string"
+          },
+          "replace": {
+            "description": "The passkey replaces all others, and lifts a block.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "person",
+          "replace",
+          "id",
+          "answer"
+        ],
+        "type": "object"
+      },
       "Portal": {
         "additionalProperties": false,
         "properties": {
+          "apps": {
+            "description": "For admins only.",
+            "items": {
+              "$ref": "#/components/schemas/AppName"
+            },
+            "type": "array"
+          },
+          "changes": {
+            "description": "What waits for approval: for admins everything, and for others what's their own.",
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            },
+            "type": "array"
+          },
           "me": {
             "$ref": "#/components/schemas/Account"
           },
@@ -572,12 +802,18 @@
               "$ref": "#/components/schemas/Session"
             },
             "type": "array"
+          },
+          "version": {
+            "description": "As in Status, from just before the rest was read.",
+            "type": "string"
           }
         },
         "required": [
           "me",
           "passkeys",
-          "sessions"
+          "sessions",
+          "changes",
+          "version"
         ],
         "type": "object"
       },
@@ -693,6 +929,56 @@
         ],
         "type": "object"
       },
+      "Record": {
+        "additionalProperties": false,
+        "properties": {
+          "admin": {
+            "type": "boolean"
+          },
+          "apps": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object"
+          },
+          "attributes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "machine": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/Secret"
+            },
+            "type": "array"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "name"
+        ],
+        "type": "object"
+      },
       "RelyingPartyEntity": {
         "additionalProperties": false,
         "properties": {
@@ -709,31 +995,20 @@
         ],
         "type": "object"
       },
-      "Replica": {
+      "Secret": {
         "additionalProperties": false,
         "properties": {
-          "checked": {
-            "description": "When this server last tried, in Unix milliseconds, or 0 if it hasn't yet.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "inStep": {
-            "description": "Whether it had every change when it last answered.",
-            "type": "boolean"
-          },
-          "name": {
+          "expires": {
+            "format": "date-time",
             "type": "string"
           },
-          "reachable": {
-            "description": "Whether it answered the last try, and proved who it is.",
-            "type": "boolean"
+          "hash": {
+            "type": "string"
           }
         },
         "required": [
-          "name",
-          "reachable",
-          "inStep",
-          "checked"
+          "hash",
+          "expires"
         ],
         "type": "object"
       },
@@ -761,7 +1036,7 @@
             "type": "string"
           },
           "passkey": {
-            "description": "The name of the passkey it began with, or the start of its hash. Empty if the replica doesn't say.",
+            "description": "The name of the passkey it began with, or the start of its hash. Empty if the server doesn't say.",
             "type": "string"
           },
           "used": {
@@ -865,9 +1140,43 @@
       "Status": {
         "additionalProperties": false,
         "properties": {
-          "replica": {
-            "$ref": "#/components/schemas/Replica",
-            "description": "Absent if there is none."
+          "servers": {
+            "description": "Every server, by name. Empty if this is the only one.",
+            "items": {
+              "$ref": "#/components/schemas/Peer"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "Changes when the page should be drawn again.",
+            "type": "string"
+          },
+          "waits": {
+            "description": "This server waits for a list of every account.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "servers",
+          "waits",
+          "version"
+        ],
+        "type": "object"
+      },
+      "Suggestion": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/Record",
+            "description": "The whole account to save, new or changed."
+          },
+          "remove": {
+            "description": "The ID of the account to remove.",
+            "type": "string"
+          },
+          "unblock": {
+            "description": "The ID of the account to unblock.",
+            "type": "string"
           }
         },
         "type": "object"
@@ -889,6 +1198,19 @@
           "name"
         ],
         "type": "object"
+      },
+      "Written": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "description": "For symbolon approve --request.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
       }
     }
   },
@@ -907,6 +1229,117 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Accounts"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/api/changes/cancel": {
+      "post": {
+        "operationId": "cancelChange",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Empty"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/api/changes/request": {
+      "post": {
+        "operationId": "writeRequest",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Written"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/api/changes/suggest": {
+      "post": {
+        "operationId": "suggestChange",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Suggestion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Empty"
                 }
               }
             },
@@ -962,14 +1395,14 @@
         }
       }
     },
-    "/api/lines/add-passkey": {
+    "/api/invites/add": {
       "post": {
-        "operationId": "addPasskeyByLine",
+        "operationId": "addInvited",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LinePasskey"
+                "$ref": "#/components/schemas/InvitedPasskey"
               }
             }
           },
@@ -981,6 +1414,117 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Empty"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/api/invites/begin": {
+      "post": {
+        "operationId": "beginInvited",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Creation"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/api/invites/look": {
+      "post": {
+        "operationId": "lookAtInvite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteState"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/api/invites/new": {
+      "post": {
+        "operationId": "newInvite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invited"
                 }
               }
             },
@@ -1224,6 +1768,18 @@
     "/api/portal": {
       "get": {
         "operationId": "portal",
+        "parameters": [
+          {
+            "description": "The page asks by itself, so it isn't use.",
+            "explode": false,
+            "in": "query",
+            "name": "alone",
+            "schema": {
+              "description": "The page asks by itself, so it isn't use.",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {

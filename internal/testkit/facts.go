@@ -1,0 +1,62 @@
+package testkit
+
+import (
+	"encoding/json"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/justin13888/symbolon/internal/facts"
+	"github.com/justin13888/symbolon/internal/hybrid"
+)
+
+// RPID is what every configuration here has as rp_id.
+const RPID = "example.com"
+
+// LineKey is one line key for all tests of one package.
+var LineKey = sync.OnceValue(func() *hybrid.PrivateKey {
+	key, err := hybrid.GenerateKey()
+	if err != nil {
+		panic(err)
+	}
+	return key
+})
+
+// clock has each line come after the last.
+var clock struct {
+	sync.Mutex
+	last int64
+}
+
+// Sign signs a line with LineKey, later than every line before.
+func Sign(t testing.TB, l facts.Line) facts.Line { return SignWith(t, LineKey(), l) }
+
+// SignWith is Sign with another key.
+func SignWith(t testing.TB, key *hybrid.PrivateKey, l facts.Line) facts.Line {
+	t.Helper()
+	clock.Lock()
+	defer clock.Unlock()
+	l.Audience = RPID
+	signed, err := facts.Sign(key, l, time.Now(), clock.last, facts.MaxLifetime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.last = signed.Time
+	return *signed
+}
+
+// Seed returns the lines that make Accounts.
+func Seed(t testing.TB) []facts.Line {
+	t.Helper()
+	var all []facts.Line
+	for _, a := range Accounts() {
+		all = append(all, Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &a}))
+	}
+	return all
+}
+
+// FakePasskey returns a passkey that a line can give someone, but nobody can use.
+func FakePasskey(person, id string) facts.Passkey {
+	raw, _ := json.Marshal(map[string][]byte{"id": []byte(id), "publicKey": []byte("public " + id)}) // bytes always marshal
+	return facts.Passkey{ID: []byte(id), Person: person, Name: id, Credential: string(raw), Created: 1}
+}

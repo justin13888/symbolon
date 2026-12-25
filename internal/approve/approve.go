@@ -1,0 +1,357 @@
+package approve
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/facts"
+	"github.com/justin13888/symbolon/internal/hybrid"
+)
+
+// World is what all servers together know, as far as it's signed.
+type World struct {
+	RPID string
+	// Held is what each server said, in the order they were asked.
+	Held []*Held
+	// Problems are what a server said that can't be true. It's ignored.
+	Problems []string
+	// Alone means that there's only a request from a file, which may leave out what was signed before.
+	Alone bool
+
+	set facts.Set
+	// signed has the content of what was signed in this run, which servers still have pending.
+	signed map[string]bool
+}
+
+// label names a server by its address, or for a request in a file, as that says.
+func (h *Held) label() string {
+	if h.Portal != "" {
+		return h.Portal
+	}
+	return show(h.Name)
+}
+
+// Merge checks every signature, and puts together what the servers know. It refuses if this machine's clock differs from all
+// of theirs, since a line would then come too early or too late.
+func Merge(key *hybrid.PublicKey, all []*Held, now time.Time) (*World, error) {
+	if len(all) == 0 {
+		return nil, errors.New("no server answered")
+	}
+	w := &World{RPID: all[0].RPID, Held: all, signed: map[string]bool{}}
+	near := false
+	for _, h := range all {
+		if h.RPID == "" || h.RPID != w.RPID {
+			return nil, fmt.Errorf("%s has rp_id %q, and %s %q: they aren't one deployment", h.label(), h.RPID, all[0].label(), w.RPID)
+		}
+		near = near || now.Sub(time.UnixMilli(h.Now)).Abs() <= facts.Skew
+		var lines []facts.Line
+		for _, text := range h.Lines {
+			l, err := facts.Verify(key, w.RPID, text)
+			if err != nil {
+				w.Problems = append(w.Problems, fmt.Sprintf("%s holds a line that this key didn't sign: %v", h.label(), err))
+				continue
+			}
+			lines = append(lines, *l)
+		}
+		w.set.Learn(lines, nil, facts.State{})
+		w.refuse(h.Refusals)
+	}
+	if !near {
+		return nil, errors.New("this machine's clock is more than a minute from that of every server")
+	}
+	return w, nil
+}
+
+// maxRefusals is how many blocks of one account a server can have that aren't lifted.
+const maxRefusals = 17
+
+// refuse adds what one server refuses. All of it, since a change must name every block that it lifts, but no more than a
+// server can have.
+func (w *World) refuse(refusals []facts.Refusal) {
+	count := map[string]int{}
+	for _, r := range refusals {
+		if r.Kind == facts.Block && !w.set.Lifted(r) {
+			if count[r.Account]++; count[r.Account] > maxRefusals {
+				continue
+			}
+		}
+		if !slices.Contains(w.set.Refusals, r) {
+			w.set.Refusals = append(w.set.Refusals, r)
+		}
+	}
+}
+
+// InDomain fails unless the portal is under the rp_id that its server claims.
+func (w *World) InDomain(portal string) error {
+	u, err := url.Parse(portal)
+	if err != nil || u.Hostname() != w.RPID && !strings.HasSuffix(u.Hostname(), "."+w.RPID) {
+		return fmt.Errorf("%s isn't under the rp_id %q that its server has", portal, w.RPID)
+	}
+	return nil
+}
+
+// Change is one pending change, ready to be shown and signed.
+type Change struct {
+	Title string `json:"title"`
+	// Text is what it does, in full.
+	Text string `json:"text"`
+	// Hash names all of it: what would be signed, and what it changes.
+	Hash string `json:"hash"`
+
+	line facts.Line
+}
+
+// Changes returns what waits at every server, each once, and why some of it can't be approved.
+func (w *World) Changes() (changes []Change, problems []string) {
+	seen := map[string]bool{}
+	for _, h := range w.Held {
+		for _, p := range h.Pending {
+			c, err := w.change(h, p)
+			if err == nil && w.signed[c.line.Content()] {
+				continue
+			}
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("%s: %v", h.label(), err))
+			} else if !seen[c.Hash] {
+				seen[c.Hash], changes = true, append(changes, *c)
+			}
+		}
+	}
+	return changes, problems
+}
+
+// find returns an account as it's signed now, or nil.
+func find(s facts.State, id string) *accounts.Account {
+	for _, a := range slices.Concat(s.Accounts, s.Clashes) {
+		if a.ID == id {
+			return &a
+		}
+	}
+	return nil
+}
+
+// change says what one pending change comes to.
+func (w *World) change(from *Held, p Pending) (*Change, error) {
+	l := p.Line
+	l.Audience, l.Lifts = w.RPID, nil // which are never the server's word
+	before := w.set.State()
+	old := find(before, l.About())
+	blocks := slices.DeleteFunc(slices.Clone(before.Blocks), func(b facts.Refusal) bool { return b.Account != l.About() })
+	if l.Purpose == facts.Unblock || l.Purpose == facts.StartOver {
+		for _, b := range blocks {
+			l.Lifts = append(l.Lifts, b.ID)
+		}
+		if l.Purpose == facts.Unblock && len(blocks) == 0 {
+			return nil, fmt.Errorf("account %s isn't blocked", show(l.About()))
+		}
+	}
+	if err := l.Check(); err != nil {
+		return nil, fmt.Errorf("a change that can't be signed: %w", err)
+	}
+
+	who := "account " + show(l.About()) // the ID comes last, since the name could look like one
+	if old != nil {
+		who = show(old.Name) + ", " + who
+	} else if w.Alone {
+		who += ", which the request has nothing signed about"
+	}
+	c := &Change{line: l}
+	var text []string
+	switch l.Purpose {
+	case facts.SetAccount:
+		if old != nil && old.Machine != l.Account.Machine {
+			return nil, fmt.Errorf("account %s would turn from a person into a machine, or the reverse", show(l.About()))
+		}
+		after := w.with(l)
+		if len(after.State().Clashes) > len(before.Clashes) {
+			return nil, fmt.Errorf("account %s would have the username or email of another", show(l.About()))
+		}
+		c.Title = "Change " + who
+		if old == nil {
+			c.Title = "New " + who
+		}
+		text = compare(old, l.Account)
+	case facts.RemoveAccount:
+		if old == nil && !w.Alone {
+			return nil, fmt.Errorf("account %s doesn't exist", show(l.About()))
+		}
+		c.Title, text = "Remove "+who, compare(old, nil)
+	case facts.Unblock:
+		c.Title, text = "Unblock "+who, w.lifts(blocks)
+	case facts.AddPasskey, facts.StartOver:
+		if old == nil && !w.Alone || old != nil && old.Machine {
+			return nil, fmt.Errorf("account %s doesn't exist, or is a machine", show(l.About()))
+		}
+		if w.set.Removed(*l.Passkey) {
+			return nil, fmt.Errorf("a passkey for account %s that was removed for good", show(l.About()))
+		}
+		if l.Purpose == facts.AddPasskey && len(blocks) > 0 {
+			return nil, fmt.Errorf("account %s is blocked", show(l.About()))
+		}
+		count := 0
+		for _, k := range before.Passkeys {
+			if k.Person == l.Who {
+				count++
+			}
+		}
+		text = append(text, "  "+describe(*l.Passkey))
+		if c.Title = "New passkey for " + who; l.Purpose == facts.StartOver {
+			c.Title = "Start over with a new passkey for " + who
+			text = append(text, fmt.Sprintf("  It ends their %s and every session.", plural(count, "other passkey")))
+			text = append(text, w.lifts(blocks)...)
+		} else {
+			text = append(text, fmt.Sprintf("  They have %s now.", plural(count, "passkey")))
+		}
+		text = append(text, "", "  WHOEVER HOLDS THIS PASSKEY CAN BE THIS PERSON. No server can prove whose it is.",
+			"  Approve only while this person is asking you now, and says that they just made it.")
+	default:
+		return nil, fmt.Errorf("%q isn't something to approve", l.Purpose)
+	}
+	asked := "whoever has the link"
+	if p.By != "" {
+		asked = "account " + show(p.By)
+		if a := find(before, p.By); a != nil {
+			asked = show(a.Name) + ", " + asked
+		}
+	}
+	head := []string{fmt.Sprintf("  Asked by %s, says %s.", asked, from.label())}
+	signed := int64(0)
+	if n := w.set.Newest(l.About()); n != nil {
+		signed = n.Time
+		head = append(head, "  What was there before was signed "+day(n.Time)+".")
+	}
+	c.Text = strings.Join(append(append(head, ""), text...), "\n")
+	raw, err := json.Marshal([]any{l.Content(), l.Lifts, w.RPID, old, signed})
+	sum := sha256.Sum256(raw)
+	c.Hash = hex.EncodeToString(sum[:])
+	return c, err
+}
+
+// with returns the set with one more line, which comes last.
+func (w *World) with(l facts.Line) *facts.Set {
+	next := facts.Set{Lines: slices.Clone(w.set.Lines), Refusals: slices.Clone(w.set.Refusals)}
+	l.ID, l.Time = "next", w.set.Latest()+1
+	next.Learn([]facts.Line{l}, nil, facts.State{})
+	return &next
+}
+
+// Sign signs a change, later than all that's signed, and counts it from then on.
+func (w *World) Sign(key *hybrid.PrivateKey, c Change) (string, error) {
+	l, err := facts.Sign(key, c.line, time.Now(), w.set.Latest(), facts.MaxLifetime)
+	if err != nil {
+		return "", err
+	}
+	w.set.Learn([]facts.Line{*l}, nil, facts.State{})
+	w.signed[c.line.Content()] = true
+	return l.Text, nil
+}
+
+// show quotes what a server said, with everything that isn't a visible character escaped.
+func show(text string) string { return strconv.Quote(text) }
+
+// day writes a time for people.
+func day(at int64) string { return time.UnixMilli(at).Local().Format("2006-01-02 15:04") }
+
+// plural counts something.
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// lifts lists the blocks a change lifts, and when servers learned of each.
+func (w *World) lifts(blocks []facts.Refusal) (text []string) {
+	for _, b := range blocks {
+		var when []string
+		for _, h := range w.Held {
+			for _, known := range h.Blocks {
+				if known.Account == b.Account && known.ID == b.ID {
+					when = append(when, fmt.Sprintf("%s since %s", h.label(), day(known.At)))
+				}
+			}
+		}
+		line := "  It lifts a block, known to " + strings.Join(when, " and ") + "."
+		if b.Rest {
+			line = "  It lifts one that stands for more blocks than a server keeps. " + strings.Join(when, " and ") + "."
+		}
+		text = append(text, line)
+	}
+	return text
+}
+
+// describe names a passkey.
+func describe(p facts.Passkey) string {
+	return fmt.Sprintf("passkey %s, made %s, %s", show(p.Name), day(p.Created), p.Key()[:16])
+}
+
+// row is one field of an account.
+type row struct{ name, value string }
+
+// rows returns everything an account says.
+func rows(a *accounts.Account) []row {
+	if a == nil {
+		return nil
+	}
+	all := []row{{"name", show(a.Name)}, {"username", show(a.Username)}, {"email", show(a.Email)}, {"admin", yes(a.Admin)}, {"machine", yes(a.Machine)}}
+	for _, app := range slices.Sorted(maps.Keys(a.Apps)) {
+		groups := make([]string, len(a.Apps[app]))
+		for i, g := range a.Apps[app] {
+			groups[i] = show(g)
+		}
+		all = append(all, row{"app " + show(app), cmp.Or(strings.Join(groups, ", "), "no groups")})
+	}
+	for _, name := range slices.Sorted(maps.Keys(a.Attributes)) {
+		all = append(all, row{"attribute " + show(name), show(a.Attributes[name])})
+	}
+	for _, s := range a.Secrets {
+		all = append(all, row{"secret " + show(s.Hash), "until " + s.Expires.UTC().Format(time.RFC3339)})
+	}
+	return all
+}
+
+// yes writes a choice.
+func yes(chosen bool) string {
+	if chosen {
+		return "yes"
+	}
+	return "no"
+}
+
+// compare shows two accounts side by side, in full, with what changes marked. Either may be nil.
+func compare(old, after *accounts.Account) []string {
+	left, right := map[string]string{}, map[string]string{}
+	var names []string
+	for _, r := range rows(old) {
+		left[r.name], names = r.value, append(names, r.name)
+	}
+	for _, r := range rows(after) {
+		if right[r.name] = r.value; left[r.name] == "" {
+			names = append(names, r.name)
+		}
+	}
+	wide, half := len("now"), len("now")
+	for _, name := range names {
+		wide, half = max(wide, len([]rune(name))), max(half, len([]rune(left[name])))
+	}
+	text := []string{fmt.Sprintf("    %-*s  %-*s  %s", wide, "", half, "now", "after")}
+	for _, name := range names {
+		mark := "  "
+		if left[name] != right[name] {
+			mark = "* "
+		}
+		text = append(text, fmt.Sprintf("  %s%-*s  %-*s  %s", mark, wide, name, half, cmp.Or(left[name], "-"), cmp.Or(right[name], "-")))
+	}
+	return text
+}

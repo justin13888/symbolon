@@ -18,8 +18,8 @@ import (
 
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/passkey"
+	"github.com/justin13888/symbolon/internal/peers"
 	"github.com/justin13888/symbolon/internal/provider"
-	"github.com/justin13888/symbolon/internal/snapshot"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
 	"github.com/justin13888/symbolon/ui"
@@ -38,7 +38,7 @@ type Server struct {
 	Store    *store.Store
 	Passkeys *passkey.Service
 	Provider *provider.Provider
-	Sender   *snapshot.Sender
+	Peers    *peers.Peers
 	Events   *telemetry.Recorder
 
 	shell  *template.Template
@@ -92,7 +92,7 @@ func (s *Server) common(mux *http.ServeMux) http.Handler {
 	return s.headers(guarded.Handler(withBrowser(mux)))
 }
 
-// headers sets the security headers, bounds the body, and counts the server's own failures. A 503 isn't one: stale_replica counts those.
+// headers sets the security headers, bounds the body, and counts the server's own failures.
 func (s *Server) headers(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -135,7 +135,7 @@ func (s *Server) headers(next http.Handler) http.Handler {
 		}
 		answer := &watched{ResponseWriter: w}
 		next.ServeHTTP(answer, r)
-		if answer.status >= http.StatusInternalServerError && answer.status != http.StatusServiceUnavailable && r.Context().Err() == nil { // not if the client left
+		if answer.status >= http.StatusInternalServerError && r.Context().Err() == nil { // not if the client left
 			s.Events.Record(r.Context(), telemetry.InternalError, "path", r.URL.Path)
 		}
 	})

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/justin13888/symbolon/internal/line"
+	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
@@ -163,12 +163,12 @@ func TestAudience(t *testing.T) {
 	// Access to the phone app isn't access to mail.
 	ada := testkit.Accounts()[0]
 	delete(ada.Apps, "mail")
-	s.use(t, line.Line{Purpose: line.SetAccount, Account: &ada})
+	s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &ada})
 	if active("mail", got.Access) {
 		t.Error("the token works without access to mail")
 	}
 	ada.Apps["mail"] = nil
-	s.use(t, line.Line{Purpose: line.SetAccount, Account: &ada})
+	s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &ada})
 	if !active("mail", got.Access) {
 		t.Error("the token doesn't work with access to mail")
 	}

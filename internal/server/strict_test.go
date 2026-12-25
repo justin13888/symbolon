@@ -338,7 +338,7 @@ func TestProofsAreChecked(t *testing.T) {
 		"no jti":                     {proof("jti", nil), false},
 		"another method":             {proof("htm", "GET"), false},
 		"another address":            {proof("htu", testkit.Issuer+"/userinfo"), false},
-		"another server":             {proof("htu", testkit.Replica+"/oauth/token"), false},
+		"another server":             {proof("htu", testkit.Other+"/oauth/token"), false},
 		"an address with a name":     {proof("htu", "https://x@auth.example.com/oauth/token"), false},
 		"no address":                 {proof("htu", nil), false},
 		"another type":               {sign(t, jose.EdDSA, mine, fields{"typ": "JWT", "jwk": jwk}, claims()), false},
@@ -394,7 +394,7 @@ func TestAssertionsAreChecked(t *testing.T) {
 		"no jti":                     {signed("jti", nil), false},
 		"for the token endpoint":     {signed("aud", testkit.Issuer+"/oauth/token"), false},
 		"for a list":                 {signed("aud", []string{testkit.Issuer}), false},
-		"for the other server":       {signed("aud", testkit.Replica), false},
+		"for the other server":       {signed("aud", testkit.Other), false},
 		"for nobody":                 {signed("aud", nil), false},
 		"from another app":           {signed("iss", "notes"), false},
 		"about another app":          {signed("sub", "notes"), false},
@@ -594,34 +594,34 @@ func TestUsedProofsOutliveTheProcess(t *testing.T) {
 	}
 }
 
-// The portal and its replica each have a store of their own, so nothing begun at one can end at the other.
+// Two servers each have a store of their own, so nothing begun at one can end at the other.
 func TestServersShareNoSignIn(t *testing.T) {
 	s, b, session := signedIn(t)
-	_, c, _ := testkit.Configs(t)
-	replica := run(t, c)
+	_, c := testkit.Configs(t)
+	second := run(t, c)
 	at := func(address string) *http.Request {
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, strings.Replace(address, testkit.Issuer, testkit.Replica, 1), nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, strings.Replace(address, testkit.Issuer, testkit.Other, 1), nil)
 		r.RequestURI = ""
 		return r
 	}
-	if response, _ := replica.RoundTrip(at(s.push(t, nil))); response.StatusCode != http.StatusBadRequest {
-		t.Errorf("a pushed request opened at the replica: %d", response.StatusCode)
+	if response, _ := second.RoundTrip(at(s.push(t, nil))); response.StatusCode != http.StatusBadRequest {
+		t.Errorf("a pushed request opened at the other: %d", response.StatusCode)
 	}
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {s.ledger(t, b, session)}, "redirect_uri": {ledgerCallback}, "code_verifier": {verifier}, "client_id": {"ledger"}, "client_assertion_type": {assertionType}}
 	redeem := func(audience string) (int, string) {
 		form.Set("client_assertion", asLedger(t, "aud", audience)[5])
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, testkit.Replica+"/oauth/token", strings.NewReader(form.Encode()))
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, testkit.Other+"/oauth/token", strings.NewReader(form.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		r.Header.Set("DPoP", prove(t, key(), "POST", "", "htu", testkit.Replica+"/oauth/token"))
-		response, _ := replica.RoundTrip(r)
+		r.Header.Set("DPoP", prove(t, key(), "POST", "", "htu", testkit.Other+"/oauth/token"))
+		response, _ := second.RoundTrip(r)
 		body, _ := io.ReadAll(response.Body)
 		return response.StatusCode, string(body)
 	}
 	if status, body := redeem(testkit.Issuer); !strings.Contains(body, "invalid_client") {
-		t.Errorf("the portal's assertion at the replica: %d %s", status, body)
+		t.Errorf("this one's assertion at the other: %d %s", status, body)
 	}
-	if status, body := redeem(testkit.Replica); !strings.Contains(body, "invalid_grant") {
-		t.Errorf("the portal's code at the replica: %d %s", status, body)
+	if status, body := redeem(testkit.Other); !strings.Contains(body, "invalid_grant") {
+		t.Errorf("this one's code at the other: %d %s", status, body)
 	}
 }
 
@@ -639,7 +639,7 @@ func TestRotatingSigningKeys(t *testing.T) {
 		return parsed.Signatures[0].Header.KeyID
 	}
 	// First the new keys sign, while apps can still check what the old ones signed.
-	_, other, _ := testkit.Configs(t)
+	_, other := testkit.Configs(t)
 	second, _ := rsa.GenerateKey(rand.Reader, 3072)
 	keys := []*config.SigningKey{other.SigningKeys[0], {Signer: second, ID: "second", Algorithm: jose.RS256}}
 	added := *s.config

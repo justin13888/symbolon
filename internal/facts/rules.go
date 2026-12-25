@@ -95,8 +95,8 @@ func (s *Set) baseline() *Line {
 // Baseline returns the waits that the newest baseline ends.
 func (s *Set) Baseline() (waits []string) { return s.baseline().Baseline.Waits }
 
-// lifted reports whether a line of the block's own account names it (rule 5).
-func (s *Set) lifted(block Refusal) bool {
+// Lifted reports whether a line of the block's own account names it (rule 5).
+func (s *Set) Lifted(block Refusal) bool {
 	return slices.ContainsFunc(s.Lines, func(l Line) bool {
 		return (l.Purpose == Unblock || l.Purpose == StartOver) && l.Who == block.Account && slices.Contains(l.Lifts, block.ID)
 	})
@@ -106,7 +106,7 @@ func (s *Set) lifted(block Refusal) bool {
 func (s *Set) Blocks() []Refusal {
 	open := []Refusal{}
 	for _, r := range s.Refusals {
-		if r.Kind == Block && !s.lifted(r) {
+		if r.Kind == Block && !s.Lifted(r) {
 			open = append(open, r)
 		}
 	}
@@ -191,6 +191,19 @@ func (s *Set) State() State {
 	return out
 }
 
+// Removed reports whether a passkey was removed for good (rule 4).
+func (s *Set) Removed(p Passkey) bool {
+	return slices.ContainsFunc(s.Refusals, Refusal{Kind: RemovedPasskey, Account: p.Person, ID: p.Key()}.same)
+}
+
+// Latest returns the latest time in any line.
+func (s *Set) Latest() (latest int64) {
+	for _, l := range s.Lines {
+		latest = max(latest, l.Time)
+	}
+	return latest
+}
+
 // Newest returns the newest line about an account, which may be a baseline, or nil.
 func (s *Set) Newest(account string) *Line {
 	newest := s.baseline()
@@ -244,7 +257,7 @@ func (s *Set) Learn(lines []Line, refusals []Refusal, held State) (fresh []Refus
 		if !r.valid() || slices.ContainsFunc(s.Refusals, r.same) || !known[r.about()] {
 			continue
 		}
-		if r.Kind == Block && !s.lifted(r) {
+		if r.Kind == Block && !s.Lifted(r) {
 			open := slices.DeleteFunc(s.Blocks(), func(b Refusal) bool { return b.Account != r.Account })
 			if len(open) >= maxBlocks {
 				if slices.ContainsFunc(open, func(b Refusal) bool { return b.Rest }) {

@@ -2,7 +2,6 @@
 package accounts
 
 import (
-	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -13,11 +12,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/BurntSushi/toml"
 )
 
-// maxSize bounds an account's JSON, which travels in a signed line and in every snapshot.
+// maxSize bounds an account's JSON, which travels in a signed line and between servers.
 const maxSize = 4 << 10
 
 // Account is a person or a machine.
@@ -27,7 +24,7 @@ type Account struct {
 	Username string `json:"username" toml:"username"`
 	Name     string `json:"name" toml:"name"`
 	Email    string `json:"email,omitempty" toml:"email,omitempty"`
-	// Admin lets a person block accounts and end sessions in the portal.
+	// Admin lets a person change accounts, block them and end sessions in the portal.
 	Admin bool `json:"admin,omitempty" toml:"admin,omitempty"`
 	// Machine accounts sign in with a secret, and have no passkeys or pages.
 	Machine bool     `json:"machine,omitempty" toml:"machine,omitempty"`
@@ -76,15 +73,6 @@ func (a *Account) Check() error {
 		fail(fmt.Sprintf("the account must fit in %d bytes", maxSize))
 	}
 	return errors.Join(errs...)
-}
-
-// TOML returns the account as a file to edit and sign again, laid out as in account.example.toml.
-func (a *Account) TOML() (string, error) {
-	var out bytes.Buffer
-	e := toml.NewEncoder(&out)
-	e.Indent = "" // it would indent what's under each table
-	err := e.Encode(a)
-	return out.String(), err
 }
 
 // CanUse reports whether the account may use the app.

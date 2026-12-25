@@ -90,8 +90,8 @@ footer { padding: 1rem; text-align: center; color: var(--muted); font-size: .85r
 .broken .right { transform: translate(13px, -3px) rotate(14deg); }
 
 /* Controls */
-button, .quiet, input, textarea { font: inherit; color: inherit; }
-button, a.quiet {
+button, .quiet, .primary, input, textarea { font: inherit; color: inherit; }
+button, a.quiet, a.primary {
   min-height: 2.75rem;
   padding: .55rem 1rem;
   border: 1px solid transparent;
@@ -105,7 +105,8 @@ button:disabled { opacity: .55; cursor: progress; }
 :focus-visible { outline: 3px solid color-mix(in oklab, var(--accent), transparent 35%); outline-offset: 2px; }
 .primary { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .primary:hover:not(:disabled) { box-shadow: 0 10px 24px -10px var(--accent); transform: translateY(-1px); }
-.quiet { color: var(--link); text-decoration: none; }
+.quiet { color: var(--link); }
+a.quiet, a.primary { text-decoration: none; }
 .quiet:hover:not(:disabled) { background: color-mix(in oklab, var(--accent), transparent 86%); }
 .danger { color: var(--danger); }
 .small { min-height: 2.25rem; padding: .3rem .8rem; }
@@ -168,6 +169,7 @@ body:has(.portal) { grid-template-rows: auto 1fr; }
 details { margin: .5rem 0 0 3.4rem; }
 summary { cursor: pointer; color: var(--link); font-size: .9rem; padding: .3rem 0; }
 details li { padding: .5rem 0; }
+.row:not(:has(.avatar)) + details { margin-left: 0; }
 .portal .status {
   position: sticky;
   bottom: 1rem;
@@ -188,15 +190,34 @@ dialog {
   color: var(--text);
 }
 dialog::backdrop { background: #060c16a6; backdrop-filter: blur(3px); }
+dialog.form { width: min(34rem, 100% - 2rem); padding-bottom: 0; scroll-padding-bottom: 6rem; }
+dialog.form menu { position: sticky; bottom: 0; padding: .8rem 0 1.2rem; background: var(--bg); }
 form { display: grid; gap: 1rem; }
+form small { font-weight: 400; }
+fieldset { display: grid; gap: .6rem; min-width: 0; padding: 0; border: 0; }
+legend { padding: 0; margin-bottom: .4rem; font-weight: 600; font-size: .9rem; }
+.rows { display: grid; gap: .6rem; }
+.rows:empty { display: none; }
+.cells { display: flex; align-items: center; gap: .5rem; }
+.cells > :is(input, .tick) { flex: 1; min-width: 0; }
+fieldset > .quiet { justify-self: start; }
+fieldset > .quiet, form > .cells .quiet { margin-left: -1rem; padding-inline: 1rem; }
+.tick { display: flex; align-items: center; gap: .7rem; min-height: 2.25rem; }
+.tick span { display: grid; }
+.tick input { flex: none; width: 1.25rem; height: 1.25rem; padding: 0; accent-color: var(--accent); }
+input:read-only:not([type="checkbox"]) { background: none; color: var(--muted); }
+.link { padding: .7rem .9rem; border-radius: .7rem; background: color-mix(in oklab, var(--accent), transparent 84%); overflow-wrap: anywhere; user-select: all; }
+.note { margin-top: .4rem; color: var(--muted); font-size: .9rem; }
 /* The main button comes first in the page, so that Enter presses it. */
-menu { display: flex; flex-direction: row-reverse; gap: .5rem; padding: 0; }
+menu { display: flex; flex-flow: row-reverse wrap; gap: .5rem; padding: 0; }
 [hidden] { display: none !important; }
 
 .late { animation: late .3s 3s backwards; }
 @keyframes late { from { visibility: hidden; opacity: 0; } }
 
 @media (max-width: 34rem) {
+  .cells:has(> :nth-child(3)) { flex-wrap: wrap; justify-content: flex-end; }
+  .cells:has(> :nth-child(3)) > input { flex-basis: 100%; }
   .portal .row { flex-wrap: wrap; justify-content: flex-end; }
   .portal .row .who { flex-basis: 12rem; }
   details { margin-left: 0; }

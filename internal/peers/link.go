@@ -1,4 +1,4 @@
-package snapshot
+package peers
 
 import (
 	"bufio"
@@ -9,7 +9,6 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -21,23 +20,20 @@ import (
 	"github.com/justin13888/symbolon/internal/hybrid"
 )
 
-// The link is TLS without certificate authorities or names: its certificate means nothing. Instead the replica signs a
-// value that only this connection's two ends share, with both algorithms of its pinned key. Someone in between has a
-// different value on each side, so can't pass a signature on. The portal then does the same, before its snapshot. The key exchange is hybrid too. What stays classical is
-// the throwaway certificate, which nothing relies on.
+// The link is TLS without certificate authorities or names: its certificate means nothing. Instead each end signs a value that
+// only this connection's two ends share, with both algorithms of its pinned key, the one that was called first. Someone in
+// between has a different value on each side, so can't pass a signature on. The key exchange is hybrid too. What stays
+// classical is the throwaway certificate, which nothing relies on.
 
 const (
-	// replicaPurpose separates the replica's proofs from every other use of a key.
-	replicaPurpose = "symbolon-replica-v1"
-	// portalPurpose does the same for the portal's.
-	portalPurpose = "symbolon-portal-v1"
+	// calledPurpose separates the proofs of the server that was called from every other use of a key.
+	calledPurpose = "symbolon-called-v2"
+	// callerPurpose does the same for the one that calls.
+	callerPurpose = "symbolon-caller-v2"
 	// bindingLabel names the value taken from the connection.
 	bindingLabel = "EXPORTER-symbolon-link-v1"
-	// proofHeader holds the portal's proof.
-	proofHeader = "Portal-Proof"
-	// hashHeader holds the hash of the state the replica now has. It's a header because older portals expect only sessions
-	// in the body.
-	hashHeader = "State-Hash"
+	// proofHeader holds the caller's proof, and callerHeader its issuer.
+	proofHeader, callerHeader = "Caller-Proof", "Caller"
 	// linkTimeout bounds one exchange, from dialling to the last byte.
 	linkTimeout = 20 * time.Second
 )
@@ -68,14 +64,14 @@ func binding(state tls.ConnectionState) ([]byte, error) {
 	return state.ExportKeyingMaterial(bindingLabel, nil, 32)
 }
 
-// link is a connection to the replica, which has proven its key on it.
+// link is a connection to a peer, which has proven its key on it.
 type link struct {
 	conn   net.Conn
 	reader *bufio.Reader
 	bound  []byte
 }
 
-// dial connects to the replica, and fails unless it proves that it holds key. Nothing is sent before that but the
+// dial connects to a peer, and fails unless it proves that it holds key. Nothing is sent before that but the
 // request for the proof. The caller closes the link, which also ends with ctx.
 func dial(ctx context.Context, address string, key *hybrid.PublicKey) (*link, error) {
 	config := linkConfig()
@@ -84,12 +80,12 @@ func dial(ctx context.Context, address string, key *hybrid.PublicKey) (*link, er
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
 	}
-	// The replica may be hostile, so all it can ever send is bounded.
-	l := &link{conn: conn, reader: bufio.NewReader(io.LimitReader(conn, 2*maxAnswer))}
+	// The peer may be hostile, so all it can ever send is bounded.
+	l := &link{conn: conn, reader: bufio.NewReader(io.LimitReader(conn, 3*maxSize))}
 	if l.bound, err = binding(conn.(*tls.Conn).ConnectionState()); err == nil {
 		var proof []byte
-		if proof, _, err = l.exchange(ctx, http.MethodGet, nil, nil); err == nil {
-			err = key.Verify(replicaPurpose, l.bound, proof)
+		if proof, err = l.exchange(ctx, http.MethodGet, nil, nil); err == nil {
+			err = key.Verify(calledPurpose, l.bound, proof)
 		}
 	}
 	if err != nil {
@@ -102,31 +98,30 @@ func dial(ctx context.Context, address string, key *hybrid.PublicKey) (*link, er
 	return l, nil
 }
 
-// exchange sends one request on the link, with the portal's proof if it has one, and returns the answer and its hashHeader.
-// It never follows a redirect or uses a proxy.
-func (l *link) exchange(ctx context.Context, method string, proof, body []byte) (answer []byte, hash string, err error) {
+// exchange sends one request on the link, and returns the answer. It never follows a redirect or uses a proxy.
+func (l *link) exchange(ctx context.Context, method string, header http.Header, body []byte) (answer []byte, err error) {
 	defer context.AfterFunc(ctx, func() { _ = l.conn.Close() })()
-	request, err := http.NewRequestWithContext(ctx, method, "https://replica/snapshot", bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(ctx, method, "https://peer/facts", bytes.NewReader(body))
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	if proof != nil {
-		request.Header.Set(proofHeader, base64.StdEncoding.EncodeToString(proof))
+	if header != nil {
+		request.Header = header
 	}
 	if err := request.Write(l.conn); err != nil {
-		return nil, "", fmt.Errorf("%w: %w", errUnreachable, err)
+		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	response, err := http.ReadResponse(l.reader, request)
 	if err != nil {
-		return nil, "", fmt.Errorf("%w: %w", errUnreachable, err)
+		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	defer response.Body.Close() //nolint:errcheck // nothing is written
 	if response.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("%w: status %d", errRefused, response.StatusCode)
+		return nil, fmt.Errorf("%w: status %d", errRefused, response.StatusCode)
 	}
-	answer, err = io.ReadAll(io.LimitReader(response.Body, maxAnswer))
+	answer, err = io.ReadAll(io.LimitReader(response.Body, maxSize))
 	if err != nil {
-		return nil, "", fmt.Errorf("%w: %w", errUnreachable, err)
+		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
 	}
-	return answer, response.Header.Get(hashHeader), nil
+	return answer, nil
 }

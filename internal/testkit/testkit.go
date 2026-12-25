@@ -31,7 +31,10 @@ import (
 // The servers, app and people in the configuration.
 const (
 	Portal  = "https://account.example.com"
-	Replica = "https://auth2.example.com"
+	Other   = "https://auth2.example.com"
+	Portal2 = "https://account2.example.com"
+	Third   = "https://auth3.example.com"
+	Portal3 = "https://account3.example.com"
 	Secret  = "0123456789abcdef0123456789abcdef"
 )
 
@@ -51,16 +54,6 @@ func Accounts() []accounts.Account {
 			ID: "3", Username: "backup", Name: "Backup", Machine: true, Apps: map[string][]string{"notes": {"reader"}},
 			Secrets: []accounts.Secret{{Hash: hex.EncodeToString(sum[:]), Expires: time.Now().Add(time.Hour).UTC()}},
 		},
-	}
-}
-
-// Seed saves Accounts with save. The ID it gives for each line is unique.
-func Seed(t *testing.T, save func(a accounts.Account, line string) error) {
-	t.Helper()
-	for _, a := range Accounts() {
-		if err := save(a, "seed "+a.ID); err != nil {
-			t.Fatal(err)
-		}
 	}
 }
 
@@ -100,13 +93,15 @@ var signing = sync.OnceValue(func() string {
 	return encode(key)
 })
 
-// Keys are the private halves of what the configurations trust.
-type Keys struct {
-	Line, Sync, Replica *hybrid.PrivateKey
+// Configs returns the configurations of two servers that are peers. A test that has them talk sets the addresses.
+func Configs(t *testing.T) (first, second *config.Config) {
+	t.Helper()
+	all := Servers(t, 2)
+	return all[0], all[1]
 }
 
-// Configs returns a portal's configuration and its replica's. A test that syncs sets the target's address.
-func Configs(t *testing.T) (portal, replica *config.Config, keys Keys) {
+// Servers returns the configurations of up to three servers, each a peer of the others.
+func Servers(t *testing.T, count int) []*config.Config {
 	t.Helper()
 	dir := t.TempDir()
 	write := func(name, content string) string {
@@ -116,23 +111,14 @@ func Configs(t *testing.T) (portal, replica *config.Config, keys Keys) {
 		}
 		return path
 	}
-	var err error
-	if keys.Line, err = hybrid.GenerateKey(); err != nil {
-		t.Fatal(err)
-	}
-	if keys.Sync, err = hybrid.GenerateKey(); err != nil {
-		t.Fatal(err)
-	}
-	if keys.Replica, err = hybrid.GenerateKey(); err != nil {
-		t.Fatal(err)
-	}
 	sum := sha256.Sum256([]byte(Secret))
 	secret := hex.EncodeToString(sum[:])
 	common := fmt.Sprintf(`
 rp_id = "example.com"
 session = "12h"
+line_key = %q
 signing_keys = [%q, %q]
-`, write("signing.pem", SigningKey()), write("rsa.pem", signing()))
+`, LineKey().Public(), write("signing.pem", SigningKey()), write("rsa.pem", signing()))
 	apps := fmt.Sprintf(`
 [brand]
 name = "Example"
@@ -186,17 +172,33 @@ legacy_without_dpop = false
 id_token_algorithm = "EdDSA"
 redirect_uris = ["http://127.0.0.1/"]
 `, secret, secret, secret, JWK(AppKey.Public().(ed25519.PublicKey)))
-	load := func(name, issuer, role string) *config.Config {
-		c, err := config.Load(write(name+".toml", fmt.Sprintf("issuer = %q\ndatabase = %q\n", issuer, filepath.Join(dir, name+".db"))+common+apps+role))
+	places := []struct{ issuer, portal string }{{Issuer, Portal}, {Other, Portal2}, {Third, Portal3}}[:count]
+	keys := make([]*hybrid.PrivateKey, count)
+	for i := range keys {
+		var err error
+		if keys[i], err = hybrid.GenerateKey(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := make([]*config.Config, count)
+	for i, own := range places {
+		role := fmt.Sprintf("[portal]\nurl = %q\n", own.portal)
+		if count > 1 {
+			role += fmt.Sprintf("[link]\nkey = %q\n", write(fmt.Sprintf("link%d.key", i), keys[i].Encode()))
+		}
+		for j, peer := range places {
+			if i != j {
+				role += fmt.Sprintf("[[peer]]\nissuer = %q\naddress = \"peer.invalid:9443\"\nkey = %q\nportal = %q\n", peer.issuer, keys[j].Public(), peer.portal)
+			}
+		}
+		text := fmt.Sprintf("issuer = %q\ndatabase = %q\n", own.issuer, filepath.Join(dir, fmt.Sprintf("%d.db", i))) + common + apps + role
+		c, err := config.Load(write(fmt.Sprintf("%d.toml", i), text))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return c
+		all[i] = c
 	}
-	portal = load("portal", Issuer, fmt.Sprintf("[portal]\nurl = %q\nline_key = %q\n[portal.replica]\nissuer = %q\naddress = %q\nkey = %q\nreplica_key = %q\n",
-		Portal, keys.Line.Public(), Replica, "replica.invalid:9443", write("sync.key", keys.Sync.Encode()), keys.Replica.Public()))
-	replica = load("replica", Replica, fmt.Sprintf("[replica]\nkey = %q\nportal_key = %q\n", write("replica.key", keys.Replica.Encode()), keys.Sync.Public()))
-	return portal, replica, keys
+	return all
 }
 
 // Passkey is a software passkey.

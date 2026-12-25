@@ -1,0 +1,458 @@
+// Package peers shares facts with the other servers: docs/peers.md. No server believes another. Each checks every signed
+// line itself, and what isn't signed can only keep someone out.
+package peers
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/config"
+	"github.com/justin13888/symbolon/internal/facts"
+	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/telemetry"
+)
+
+const (
+	// interval is how often to talk when nothing changes.
+	interval = time.Minute
+	// firstWait is how long a server that starts waits for what it missed.
+	firstWait = 10 * time.Second
+	// maxSize bounds a message, in bytes. Every fact of a few hundred people fits.
+	maxSize = 8 << 20
+	// A peer may be hostile, so what's kept of its answer is bounded, and checked.
+	maxSessions = 500
+	// maxField bounds each text in a session, and how many apps it names.
+	maxField = 200
+)
+
+// message is what a server says of its facts. Lines and Refusals are absent while the other one's Hash isn't known to differ.
+type message struct {
+	Hash     string          `json:"hash"`
+	Lines    []string        `json:"lines,omitempty"`
+	Refusals []facts.Refusal `json:"refusals,omitempty"`
+	// Told reports whether Lines and Refusals are all there is.
+	Told bool `json:"told,omitempty"`
+	// End are the other server's sessions to end. Only the caller asks.
+	End []string `json:"end,omitempty"`
+	// Sessions are its own. Only the one that was called says.
+	Sessions []store.Session `json:"sessions,omitempty"`
+	// Waits reports whether it waits for a baseline.
+	Waits bool `json:"waits,omitempty"`
+}
+
+// Result is how talking to a peer went, so that a monitor can tell a server that can't be reached from one that's wrong.
+type Result string
+
+// The results of talking to a peer.
+const (
+	// Reached means that it proved itself and answered.
+	Reached Result = "reached"
+	// Unreachable means no link, or one that broke: a server, firewall or network is down.
+	Unreachable Result = "unreachable"
+	// Unproven means that what answered doesn't hold the peer's key.
+	Unproven Result = "unproven"
+	// Refused means that the peer proved itself but refused this server. Its log says why.
+	Refused Result = "refused"
+	// Failed is anything else, such as this server's database or an answer without sense.
+	Failed Result = "failed"
+)
+
+// Results lists every result.
+var Results = []Result{Reached, Unreachable, Unproven, Refused, Failed}
+
+// errUnreachable marks the network's errors, errUnproven those of whoever answers, and errRefused the peer's once it's proven.
+var (
+	errUnreachable = errors.New("no working link")
+	errUnproven    = errors.New("the peer's proof")
+	errRefused     = errors.New("refused")
+)
+
+// resultOf sorts an error of talk.
+func resultOf(err error) Result {
+	switch {
+	case err == nil:
+		return Reached
+	case errors.Is(err, errUnreachable):
+		return Unreachable
+	case errors.Is(err, errUnproven):
+		return Unproven
+	case errors.Is(err, errRefused):
+		return Refused
+	}
+	return Failed
+}
+
+// Peers talks to every peer.
+type Peers struct {
+	config *config.Config
+	store  *store.Store
+	events *telemetry.Recorder
+	links  []*peer
+}
+
+// peer is one other server, and how this process last fared with it.
+type peer struct {
+	*config.Peer
+	changed chan struct{}
+
+	mu     sync.Mutex
+	tried  int64
+	result Result
+}
+
+// New returns what talks to the configured peers, by name.
+func New(c *config.Config, s *store.Store, events *telemetry.Recorder) *Peers {
+	p := &Peers{config: c, store: s, events: events}
+	for _, one := range c.Peers {
+		p.links = append(p.links, &peer{Peer: one, changed: make(chan struct{}, 1)})
+	}
+	slices.SortFunc(p.links, func(a, b *peer) int { return strings.Compare(a.Name(), b.Name()) })
+	return p
+}
+
+// Changed talks to every peer soon.
+func (p *Peers) Changed() {
+	for _, one := range p.links {
+		one.wake()
+	}
+}
+
+// wake talks to the peer soon.
+func (o *peer) wake() {
+	select {
+	case o.changed <- struct{}{}:
+	default: // that's already due
+	}
+}
+
+// First asks every peer what this server missed, and gives up on those that don't answer soon.
+func (p *Peers) First(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, firstWait)
+	defer cancel()
+	var wait sync.WaitGroup
+	for _, one := range p.links {
+		wait.Go(func() { _ = p.Talk(ctx, one.Name()) }) // Run says what's wrong
+	}
+	wait.Wait()
+}
+
+// Run talks to every peer on each change and once a minute, until ctx ends.
+func (p *Peers) Run(ctx context.Context) {
+	var wait sync.WaitGroup
+	for _, one := range p.links {
+		wait.Go(func() {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				if err := p.Talk(ctx, one.Name()); err != nil && ctx.Err() == nil {
+					p.events.Record(ctx, telemetry.PeerFailed, "peer", one.Name(), "error", err)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				case <-one.changed:
+				}
+			}
+		})
+	}
+	wait.Wait()
+}
+
+// Talk exchanges facts with one peer, once it has proven itself, and keeps what it says of its sessions.
+func (p *Peers) Talk(ctx context.Context, name string) error {
+	i := slices.IndexFunc(p.links, func(one *peer) bool { return one.Name() == name })
+	if i < 0 {
+		return store.ErrNotFound
+	}
+	one := p.links[i]
+	err := p.talk(ctx, one)
+	one.mu.Lock()
+	defer one.mu.Unlock()
+	one.tried, one.result = time.Now().UnixMilli(), resultOf(err)
+	return err
+}
+
+// talk is Talk without the record of how it went.
+func (p *Peers) talk(ctx context.Context, one *peer) error {
+	ctx, cancel := context.WithTimeout(ctx, linkTimeout)
+	defer cancel()
+	known, held, _, err := p.store.Facts(ctx)
+	if err != nil {
+		return err
+	}
+	ends, err := p.store.Endings(ctx, one.Name())
+	if err != nil {
+		return err
+	}
+	ask := message{Hash: known.Hash(), End: ends}
+	link, err := dial(ctx, one.Address, one.Key)
+	if err != nil {
+		return err
+	}
+	defer link.conn.Close() //nolint:errcheck // the answer is complete, or already an error
+	proof, err := p.config.Link.Key.Sign(callerPurpose, link.bound)
+	if err != nil {
+		return err
+	}
+	header := http.Header{callerHeader: {p.config.Issuer}, proofHeader: {base64.StdEncoding.EncodeToString(proof)}}
+	exchange := func() (answer message, err error) {
+		raw, err := json.Marshal(ask)
+		if err != nil {
+			return answer, err
+		}
+		if len(raw) > maxSize {
+			return answer, fmt.Errorf("the facts have %d bytes, more than a peer takes", len(raw))
+		}
+		body, err := link.exchange(ctx, http.MethodPost, header, raw)
+		if err != nil {
+			return answer, err
+		}
+		if err := json.Unmarshal(body, &answer); err != nil {
+			return answer, fmt.Errorf("the peer's answer: %w", err)
+		}
+		return answer, nil
+	}
+	answer, err := exchange()
+	if err != nil {
+		return err
+	}
+	if answer.Told {
+		if err := p.learn(ctx, one, answer); err != nil {
+			return err
+		}
+		if known, held, _, err = p.store.Facts(ctx); err != nil {
+			return err
+		}
+		// Everything, since the peer may lack what this server has.
+		if ask = tell(known); ask.Hash != answer.Hash {
+			if answer, err = exchange(); err != nil {
+				return err
+			}
+		}
+	}
+	return p.store.Heard(ctx, store.Peer{Name: one.Name(), Holds: answer.Hash, Sessions: plausible(answer.Sessions, held.Accounts), Waits: answer.Waits}, ends)
+}
+
+// tell returns everything a server knows.
+func tell(known facts.Set) message {
+	m := message{Hash: known.Hash(), Refusals: known.Refusals, Told: true}
+	for _, l := range known.Lines {
+		m.Lines = append(m.Lines, l.Text)
+	}
+	return m
+}
+
+// learn checks every line that's new here, and stores what holds. A line that doesn't is dropped by itself, so that a peer with
+// another line key can still say whom to keep out.
+func (p *Peers) learn(ctx context.Context, from *peer, m message) error {
+	known, _, _, err := p.store.Facts(ctx)
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for _, l := range known.Lines {
+		have[l.Text] = true
+	}
+	var fresh []facts.Line
+	var refused error
+	for _, text := range m.Lines {
+		if have[text] {
+			continue // checking a signature takes time
+		}
+		l, err := facts.Verify(p.config.LineKey, p.config.RPID, text)
+		if err == nil && l.Purpose == facts.Invite {
+			err = facts.ErrMalformed // which isn't for servers
+		}
+		if err != nil {
+			refused = err
+			continue
+		}
+		fresh = append(fresh, *l)
+	}
+	if refused != nil {
+		p.events.Record(ctx, telemetry.PeerRefused, "peer", from.Name(), "error", refused)
+	}
+	before := known.Hash()
+	if err := p.store.Learn(ctx, fresh, m.Refusals); err != nil {
+		return err
+	}
+	if known, _, _, err = p.store.Facts(ctx); err == nil && known.Hash() != before {
+		for _, other := range p.links { // they may not know each other
+			if other != from {
+				other.wake()
+			}
+		}
+	}
+	return err
+}
+
+// Status is what the portal and the metrics say about a peer.
+type Status struct {
+	Name string
+	// Portal is the URL of its portal, or empty.
+	Portal string
+	Result Result
+	// Checked is when this process last tried, in Unix milliseconds, or 0.
+	Checked int64
+	// InStep means that it had the same facts as this server has now, and has no sessions left to end, as of its last answer.
+	InStep bool
+	// Waits means that it waits for a baseline.
+	Waits bool
+}
+
+// recent is how old the last try may be before Status asks for another.
+const recent = 10 * time.Second
+
+// Status returns how every peer is, by name, and tries again soon where that's not known from just now.
+func (p *Peers) Status(ctx context.Context) ([]Status, error) {
+	known, _, _, err := p.store.Facts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	hash := known.Hash()
+	all := []Status{}
+	for _, one := range p.links {
+		one.mu.Lock()
+		tried, result := one.tried, one.result
+		one.mu.Unlock()
+		if time.Since(time.UnixMilli(tried)) > recent {
+			one.wake()
+		}
+		said, err := p.store.Peer(ctx, one.Name())
+		if err != nil {
+			return nil, err
+		}
+		ends, err := p.store.Endings(ctx, one.Name())
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, Status{one.Name(), one.Portal, result, tried, said.Holds == hash && len(ends) == 0, said.Waits})
+	}
+	return all, nil
+}
+
+// passkeyHash matches a store.PasskeyHash. A peer can't make people read text of its own there.
+var passkeyHash = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// plausible drops sessions the peer can't really have.
+func plausible(sessions []store.Session, known []accounts.Account) []store.Session {
+	return slices.DeleteFunc(sessions[:min(len(sessions), maxSessions)], func(one store.Session) bool {
+		return !slices.ContainsFunc(known, func(a accounts.Account) bool { return a.ID == one.Person }) || one.ID == "" || len(one.ID)+len(one.Agent) > maxField ||
+			!passkeyHash.MatchString(one.Passkey) || len(one.Apps) > maxField || slices.ContainsFunc(one.Apps, func(app string) bool { return !accounts.Identifier.MatchString(app) }) ||
+			one.Created <= 0 || max(one.Created, one.Used) > time.Now().Add(time.Hour).UnixMilli()
+	})
+}
+
+// Server returns the server that Talk talks to, with its TLS ready.
+func (p *Peers) Server() (*http.Server, error) {
+	secure, err := listenConfig()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /facts", p.prove)
+	mux.HandleFunc("POST /facts", p.receive)
+	var plain http.Protocols // HTTP/2 would let one connection send many requests at once
+	plain.SetHTTP1(true)
+	return &http.Server{Protocols: &plain, Addr: p.config.Link.Listen, Handler: mux, TLSConfig: secure, ReadHeaderTimeout: linkTimeout}, err
+}
+
+// prove signs the connection, so that the caller knows who is at this end.
+func (p *Peers) prove(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/octet-stream")
+	bound, err := binding(*r.TLS)
+	if err == nil {
+		var proof []byte
+		if proof, err = p.config.Link.Key.Sign(calledPurpose, bound); err == nil {
+			_, err = w.Write(proof) //nolint:gosec // a signature, never a page
+		}
+	}
+	if err != nil {
+		slog.ErrorContext(r.Context(), "proving this server", "error", err)
+		http.Error(w, "can't prove this server", http.StatusInternalServerError)
+	}
+}
+
+// receive learns what a peer says, and answers with this server's sessions and what the peer may lack.
+func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	from, err := p.caller(r) // before the body, so that a stranger can't make this server hold it
+	if err != nil {
+		p.events.Record(ctx, telemetry.PeerRefused, "error", err)
+		http.Error(w, "refused", http.StatusForbidden)
+		return
+	}
+	var said message
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSize))
+	if err == nil {
+		err = json.Unmarshal(body, &said)
+	}
+	if err != nil {
+		p.events.Record(ctx, telemetry.PeerRefused, "peer", from.Name(), "error", err)
+		http.Error(w, "can't read that", http.StatusBadRequest)
+		return
+	}
+	answer, err := p.answer(ctx, from, said)
+	if err != nil {
+		slog.ErrorContext(ctx, "answering a peer", "peer", from.Name(), "error", err)
+		http.Error(w, "can't answer", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(answer); err != nil {
+		slog.WarnContext(ctx, "answering a peer", "peer", from.Name(), "error", err)
+	}
+}
+
+// answer is what receive does once it has read everything.
+func (p *Peers) answer(ctx context.Context, from *peer, said message) (message, error) {
+	if err := p.store.EndSessions(ctx, said.End); err != nil {
+		return message{}, err
+	}
+	if said.Told {
+		if err := p.learn(ctx, from, said); err != nil {
+			return message{}, err
+		}
+	}
+	known, _, wait, err := p.store.Facts(ctx)
+	if err != nil {
+		return message{}, err
+	}
+	answer := message{Hash: known.Hash()}
+	if answer.Hash != said.Hash && !said.Told {
+		answer = tell(known)
+	}
+	answer.Waits = wait != ""
+	answer.Sessions, err = p.store.Sessions(ctx)
+	answer.Sessions = answer.Sessions[:min(len(answer.Sessions), maxSessions)]
+	return answer, err
+}
+
+// caller returns the peer at the other end, or fails if it's none.
+func (p *Peers) caller(r *http.Request) (*peer, error) {
+	for _, one := range p.links {
+		if one.Issuer != r.Header.Get(callerHeader) {
+			continue
+		}
+		bound, err := binding(*r.TLS)
+		if err != nil {
+			return nil, err
+		}
+		proof, err := base64.StdEncoding.DecodeString(r.Header.Get(proofHeader))
+		if err != nil {
+			return nil, err
+		}
+		return one, one.Key.Verify(callerPurpose, bound, proof)
+	}
+	return nil, errors.New("no such peer")
+}

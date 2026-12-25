@@ -1,5 +1,6 @@
 import { api, ok, Refused, type Schemas } from "./api";
-import { ask, button, h, join, leave, run, say, showCard, showSections } from "./page";
+import { accountForm, type Record as Account } from "./editor";
+import { ask, button, fill, h, join, leave, run, say, showCard, showSections } from "./page";
 import { ahead, createPasskey, usePasskey, type Answered } from "./passkey";
 import { avatar, signIn, signOut } from "./signin";
 
@@ -23,30 +24,36 @@ const range = (from: number, to: number) => {
 /** Shows a count with its noun. */
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
-/** How often the open portal asks how the replica is. */
-const interval = 10_000;
+/** How often the open portal asks how the servers are, and whether anything changed. */
+const interval = 5_000;
 
-/** Says how the replica is. */
-function describe({ reachable, inStep, checked }: Schemas["Replica"]): [state: string, detail: string] {
-  if (!checked) return ["Checking", "Not tried yet"];
-  if (!reachable) return ["Unreachable", inStep ? "It had every change when it last answered" : "Changes wait until it answers"];
-  return inStep ? ["In step", "It has every change"] : ["Behind", "A change is on its way"];
+const states: Record<Schemas["Peer"]["state"], [state: string, detail: string]> = {
+  checking: ["Checking", "Not tried yet"],
+  unreachable: ["Unreachable", "It gets every change once it answers"],
+  behind: ["Behind", "A change is on its way"],
+  waits: ["Waiting", "It needs the list of all accounts approved"],
+  "in-step": ["In step", "It has every change"],
+};
+
+/** Shows one server. */
+function server({ name, self, portal, state, checked }: Schemas["Peer"]) {
+  const [label, detail] = self && state === "in-step" ? ["This one", "You're here"] : states[state];
+  return h("li", { className: "row" },
+    h("span", { className: "who" }, h("strong", {}, name, h("em", { className: state === "unreachable" || state === "waits" ? "tag danger" : "tag" }, label)),
+      h("small", {}, detail, ...(checked ? [" · checked ", time(checked)] : []))),
+    portal !== undefined && !self && h("a", { className: "quiet", href: portal }, "Open"));
 }
 
-/** Makes a card that shows how the replica is, or nothing if there's none, and what updates it. */
-function replica() {
+/** Makes a card that shows how every server is, or nothing if there's one, and what updates it. */
+function servers() {
   const card = h("section", { className: "card", hidden: true });
   /** Shows an answer, or that there was none. */
   const update = (data?: Schemas["Status"]) => {
-    const now = data?.replica;
-    if (data) card.hidden = !now;
-    if (now) {
-      const [state, detail] = describe(now);
-      card.replaceChildren(h("header", {}, h("h2", {}, "Second server")), h("ul", {}, h("li", { className: "row" },
-        h("span", { className: "who" }, h("strong", {}, now.name, h("em", { className: now.reachable ? "tag" : "tag danger" }, state)),
-          h("small", {}, detail, ...(now.checked ? [" · checked ", time(now.checked)] : []))))));
-    } else if (!data) {
-      card.querySelector(".tag")?.replaceWith(h("em", { className: "tag danger" }, "Unknown"));
+    if (data) {
+      card.hidden = !data.servers.length;
+      card.replaceChildren(h("header", {}, h("h2", {}, "Servers")), h("ul", {}, ...data.servers.map(server)));
+    } else {
+      for (const tag of card.querySelectorAll(".tag")) tag.replaceWith(h("em", { className: "tag danger" }, "Unknown"));
     }
   };
   return { card, update };
@@ -70,14 +77,14 @@ const idle = 15 * 60_000;
 // Use is any call but the page's own polling. Every tab of the portal is one session, so they share when that was.
 api.use({
   onResponse({ request, response }) {
-    if (response.ok && !request.url.endsWith("/api/status")) localStorage["used"] = String(Date.now());
+    if (response.ok && !/\/api\/(status|portal\?alone=true)$/.test(request.url)) localStorage["used"] = String(Date.now());
   },
 });
 
 let watching: AbortController | undefined;
 
 /** Polls the server while the portal is open, and signs out once it's idle, or once the server says it has. */
-function watch(me: Schemas["Account"], update: (data?: Schemas["Status"]) => void) {
+function watch({ me, version }: Schemas["Portal"], update: (data?: Schemas["Status"]) => void) {
   const { signal } = (watching = new AbortController());
   const leaveIdle = () => {
     watching?.abort();
@@ -93,8 +100,9 @@ function watch(me: Schemas["Account"], update: (data?: Schemas["Status"]) => voi
     }
     const { data, response } = await api.GET("/api/status", { signal });
     if (signal.aborted) return;
-    if (response.status === 401) await leaveIdle();
-    else update(data);
+    if (response.status === 401) return void (await leaveIdle());
+    update(data);
+    if (data && data.version !== version && !document.querySelector("dialog") && !document.body.classList.contains("waiting")) await portalPage(true);
   };
   const run = () => void check().catch(() => signal.aborted || update());
   run();
@@ -103,16 +111,22 @@ function watch(me: Schemas["Account"], update: (data?: Schemas["Status"]) => voi
   document.addEventListener("visibilitychange", run, { signal }); // timers sleep with the device
 }
 
-/** The portal, or its sign-in page. */
-export async function portalPage() {
-  const { portal } = await ok(api.GET("/api/portal"));
+/** The accounts whose sessions are unfolded, which drawing the page again mustn't fold. */
+const unfolded = new Set<string>();
+
+/** The portal, or its sign-in page. alone means that nobody asked for it, so that it isn't use. */
+export async function portalPage(alone = false) {
+  const { portal } = await ok(api.GET("/api/portal", alone ? { params: { query: { alone } } } : {}));
   watching?.abort();
   if (!portal) return signInPage("Passkeys, sessions and profile");
-  const { me, people } = portal;
-  const { card, update } = replica();
-  watch(me, update);
-  const unnamed = portal.passkeys.find(({ id }) => id === sessionStorage["unnamed"]);
-  delete sessionStorage["unnamed"]; // it's offered once
+  const { me, people, changes } = portal;
+  const { card, update } = servers();
+  const waits = h("p", { className: "warning", hidden: true }, "This server waits until the list of all accounts is approved, with ", h("code", {}, "symbolon approve --baseline"),
+    ". Until then, only blocking and removing passkeys work here.");
+  watch(portal, (data) => {
+    if (data) waits.hidden = !data.waits;
+    update(data);
+  });
   const out = button("Sign out", "quiet", async () => {
     await signOut(me);
     await portalPage();
@@ -120,29 +134,87 @@ export async function portalPage() {
   await showSections("Your account", out,
     h("section", { className: "card profile" }, avatar(me.name),
       h("div", {}, h("h1", {}, me.name), h("p", {}, me.email), h("p", {}, h("small", {}, me.username)))),
-    passkeys(portal.passkeys),
+    ...(people ? [waits] : []),
+    ...(changes.length ? [pending(changes, people)] : []),
+    passkeys(portal.passkeys, changes.some(({ account, passkey }) => passkey !== undefined && (!people || people.some(({ id, self }) => self && id === account)))),
     section("Sessions", portal.sessions.map((one) => session(one, () => endSession(one)))),
     card,
-    ...(people ? [section("Accounts", people.map(person))] : []));
-  if (unnamed) {
-    void run(() => rename(unnamed, { title: "Name your new passkey", accept: "Save name", cancel: "Not now", name: "",
-      text: `It works already, as “${unnamed.name}”. A name tells you later where you keep it. Your passkey confirms the change.` }));
-  }
+    ...(people ? [section("Accounts", people.map((one) => person(one, changes, portal.apps ?? [])),
+      button("Add an account", "primary small", () => edit(undefined, portal.apps ?? [])))] : []));
 }
+
+/** Counts down in minutes and seconds, and stops once it's off the page. */
+function countdown(left: number) {
+  const end = performance.now() + left; // the server's clock may differ from this one's
+  const text = h("time");
+  const tick = () => {
+    const seconds = Math.max(0, Math.round((end - performance.now()) / 1000));
+    text.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  };
+  tick();
+  const timer = setInterval(() => (text.isConnected ? tick() : clearInterval(timer)), 1000);
+  return text;
+}
+
+/** Names what a change would do. */
+const deeds: Record<Schemas["Change"]["purpose"], string> = {
+  "set-account": "Change", "remove-account": "Remove", unblock: "Unblock", "add-passkey": "New passkey for", "start-over": "Start over for",
+};
+
+const labels: Record<string, string> = { name: "name", username: "username", email: "email", admin: "admin", apps: "apps", attributes: "attributes", secrets: "secrets" };
+
+/** Names the fields that a change touches. The approver sees what they'd be. */
+function touched({ record }: Schemas["Change"], old?: Account) {
+  const text = (value: unknown) => JSON.stringify(value ?? null, (_, inner: unknown) =>
+    inner && typeof inner === "object" && !Array.isArray(inner) ? Object.fromEntries(Object.entries(inner).sort()) : inner);
+  return Object.keys(labels).filter((key) => text(record?.[key as keyof Account] || null) !== text(old?.[key as keyof Account] || null)).map((key) => labels[key]).join(", ");
+}
+
+/** Lists what waits for approval. */
+function pending(changes: Schemas["Change"][], people?: Schemas["Person"][]) {
+  const rows = changes.map((one) => {
+    const old = people?.find(({ id }) => id === one.account)?.record;
+    const deed = one.purpose === "set-account" && !old ? "Add" : deeds[one.purpose];
+    const detail = one.passkey ?? (one.record && old && touched(one, old));
+    return h("li", {}, h("div", { className: "row" },
+      h("span", { className: "who" }, h("strong", {}, people ? `${deed} ${one.name}` : `New passkey ${one.passkey ?? ""}`),
+        h("small", {}, people && detail ? `${detail} · ` : "", countdown(one.left), " left")),
+      button("Cancel", "quiet danger", async () => {
+        await ok(api.POST("/api/changes/cancel", { body: { change: one.id } }));
+        await portalPage();
+      })),
+      people && byHand(async () => (await ok(api.POST("/api/changes/request", { body: { change: one.id } }))).text));
+  });
+  const made = section("Waiting for approval", rows);
+  made.firstElementChild?.after(h("p", { className: "note" }, ...(people
+    ? ["Nothing has changed yet. Run ", h("code", {}, "symbolon approve"), " where the line key is."]
+    : ["It works once an admin has approved it. Ask them now."])));
+  return made;
+}
+
+/** Offers the way for when `symbolon approve` can't reach this server. */
+const byHand = (request: () => Promise<string>) =>
+  h("details", {}, h("summary", {}, "Can't reach this server from there?"),
+    h("p", { className: "note" }, "Copy the request to a file there, run ", h("code", {}, "symbolon approve --request FILE"), ", and paste the line it prints under ",
+      h("a", { href: "/line" }, "signed lines"), "."),
+    button("Copy the request", "quiet small", async () => {
+      await navigator.clipboard.writeText(await request());
+      say("Copied the request.");
+    }));
 
 /** Makes a section with a list. */
 const section = (title: string, rows: Node[], corner?: Node) =>
   h("section", { className: "card" }, h("header", {}, h("h2", {}, title), corner), h("ul", {}, ...rows));
 
 /** Lists one's own passkeys. */
-function passkeys(list: Schemas["Passkey"][]) {
+function passkeys(list: Schemas["Passkey"][], waits: boolean) {
   const rows = list.map((passkey) => h("li", { className: "row" },
     h("span", { className: "who" }, h("strong", {}, passkey.name),
       h("small", {}, "Added ", time(passkey.created), ...(passkey.used ? [" · used here ", time(passkey.used)] : []))),
     button("Rename", "quiet", () => rename(passkey)),
     list.length > 2 && button("Remove", "quiet danger", () => remove(passkey))));
-  const made = section("Passkeys", rows, button("Add a passkey", "primary small", add));
-  if (list.length < 2) {
+  const made = section("Passkeys", rows, waits ? undefined : button("Add a passkey", "primary small", add));
+  if (list.length < 2 && !waits) {
     made.firstElementChild?.after(h("p", { className: "warning" }, "Add a second passkey, so that losing one device doesn't lock you out."));
   }
   return made;
@@ -158,22 +230,74 @@ const session = (one: Session, end: () => Promise<void>) =>
     button("End", "quiet danger", end));
 
 /** Shows someone an admin looks after. */
-const person = (one: Schemas["Person"]) =>
-  h("li", {},
+function person(one: Schemas["Person"], changes: Schemas["Change"][], apps: Schemas["AppName"][]) {
+  const waits = changes.some(({ account }) => account === one.id); // only one change of an account can wait
+  const sessions = one.sessions.length > 0 && h("details", { open: unfolded.has(one.id) }, h("summary", {}, count(one.sessions.length, "session")),
+    h("ul", {}, ...one.sessions.map((theirs) => session(theirs, () => endTheirs(one, theirs)))));
+  if (sessions) sessions.ontoggle = () => unfolded[sessions.open ? "add" : "delete"](one.id);
+  return h("li", {},
     h("div", { className: "row" }, avatar(one.name),
       h("span", { className: "who" },
         h("strong", {}, one.name, one.machine && h("em", { className: "tag" }, "Machine"),
-          one.blocked && h("em", { className: "tag danger" }, "Blocked")),
+          one.blocked && h("em", { className: "tag danger" }, "Blocked"), one.clash && h("em", { className: "tag danger" }, "Name taken twice")),
         h("small", {}, one.machine ? one.email : `${one.email} · ${count(one.passkeys, "passkey")}`)),
-      button("Copy", "quiet", () => copy(one)),
+      !waits && button("Edit", "quiet", () => edit(one, apps)),
+      !waits && one.blocked && button("Unblock", "quiet", () => suggest({ unblock: one.id })),
       !one.blocked && !one.self && button("Block", "quiet danger", () => block(one))),
-    one.sessions.length > 0 && h("details", {}, h("summary", {}, count(one.sessions.length, "session")),
-      h("ul", {}, ...one.sessions.map((theirs) => session(theirs, () => endTheirs(one, theirs))))));
+    sessions);
+}
 
-/** Copies an account as TOML, to edit and sign again. */
-async function copy({ name, record }: Schemas["Person"]) {
-  await navigator.clipboard.writeText(record);
-  say(`Copied ${name}'s account.`);
+/** Has a change wait for approval. */
+async function suggest(body: Schemas["Suggestion"]) {
+  await ok(api.POST("/api/changes/suggest", { body }));
+  await showPending();
+}
+
+/** Shows what waits. */
+async function showPending() {
+  await portalPage();
+  scrollTo({ top: 0 }); // it's up there
+}
+
+/** Edits an account, or a new one. */
+async function edit(one: Schemas["Person"] | undefined, apps: Schemas["AppName"][]) {
+  if (one) return editor(`Edit ${one.name}`, one.record, one, apps);
+  const machine = h("input", { type: "checkbox" });
+  const go = await ask({ title: "Add an account", accept: "Continue", more: [h("label", { className: "tick" }, machine,
+    h("span", {}, "It's a machine", h("small", {}, "It signs in with a secret, and has no passkeys")))] }, async () => true);
+  // Random, so that nobody gets the ID of someone who left.
+  const id = [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  if (go) editor(machine.checked ? "New machine" : "New person", { id, username: "", name: "", ...(machine.checked && { machine: true }) }, undefined, apps);
+}
+
+/** Opens the form for an account. */
+function editor(title: string, account: Account, one: Schemas["Person"] | undefined, apps: Schemas["AppName"][]) {
+  const { read, fields } = accountForm(account, !one, apps);
+  /** Makes a button that closes the form and does something else. */
+  const instead = (label: string, look: string, task: () => Promise<unknown>) =>
+    h("button", { type: "button", className: look, onclick: () => {
+      dialog.close();
+      void run(task);
+    } }, label);
+  const dialog = fill(title, fields, "Save for approval", async () => ok(api.POST("/api/changes/suggest", { body: { account: read() } })), showPending,
+    ...(one && !one.machine ? [instead("Passkey link", "quiet", () => invite(one))] : []),
+    ...(one && !one.self ? [instead("Remove", "quiet danger", async () => {
+      const sure = await ask({ title: `Remove ${one.name}?`, text: "Once approved, the account is gone with its passkeys and sessions, everywhere.", accept: "Remove" }, async () => true);
+      if (sure) await suggest({ remove: one.id });
+    })] : []));
+}
+
+/** Makes a link with which someone makes a passkey, confirmed with one's own. */
+async function invite({ id, name }: Schemas["Person"]) {
+  const prompt = await confirmation("invite", id);
+  const replace = h("input", { type: "checkbox" });
+  const proof = await ask({ title: `A passkey for ${name}`, text: "Makes a link that works once, for 30 minutes. The new passkey then waits for approval.", accept: "Make the link",
+    more: [h("label", { className: "tick" }, replace, h("span", {}, "Start over", h("small", {}, "It replaces all their passkeys, and lifts a block")))] },
+  () => usePasskey(prompt));
+  if (!proof) return;
+  const { link } = await ok(api.POST("/api/invites/new", { body: { ...proof, person: id, replace: replace.checked } }));
+  await ask({ title: `A link for ${name}`, text: "Send it to them alone. Whoever opens it first makes the passkey.", accept: "Copy the link", cancel: "Close",
+    more: [h("code", { className: "link" }, link)] }, () => navigator.clipboard.writeText(link));
 }
 
 // Each prompt is fetched before its dialog opens, so that the dialog's button goes straight to the browser.
@@ -183,22 +307,24 @@ async function add() {
   const prompt = await confirmation("add-passkey");
   const text = "Confirm with a passkey you have, then create the new one.";
   const confirmed = await ask({ title: "Add a passkey", text, accept: "Continue", name: "" },
-    async (name) => ({ proof: await usePasskey(prompt), name }));
+    async (name) => {
+      const proof = await usePasskey(prompt);
+      return { proof, name };
+    });
   if (!confirmed) return;
   const { name } = confirmed;
   const creation = await ok(api.POST("/api/passkeys/begin", { body: { ...confirmed.proof, name } }));
   const made = await ask({ title: `Create ${name}`, text: "Choose a password manager, phone or security key that has none of your passkeys. One that does may replace yours.", accept: "Create" },
     () => createPasskey(creation));
   if (!made) return;
-  await ok(api.POST("/api/passkeys/add", { body: { ...made, name } }));
+  await ok(api.POST("/api/passkeys/add", { body: { ...made, name, with: confirmed.proof.answer.id } }));
   await portalPage();
 }
 
 /** Renames a passkey, confirmed with any. */
-async function rename({ id, name: old }: Schemas["Passkey"], question: Parameters<typeof ask>[0] = { title: "Rename passkey", accept: "Rename", name: old }) {
+async function rename({ id, name: old }: Schemas["Passkey"]) {
   const prompt = await confirmation("rename-passkey", id);
-  const renamed = await ask(question,
-    async (name) => ({ ...(await usePasskey(prompt)), name }));
+  const renamed = await ask({ title: "Rename passkey", accept: "Rename", name: old }, async (name) => ({ ...(await usePasskey(prompt)), name }));
   if (!renamed) return;
   await ok(api.POST("/api/passkeys/rename", { body: { passkey: id, ...renamed } }));
   await portalPage();
@@ -207,7 +333,7 @@ async function rename({ id, name: old }: Schemas["Passkey"], question: Parameter
 /** Removes a passkey, confirmed with any. */
 async function remove({ id, name }: Schemas["Passkey"]) {
   const prompt = await confirmation("remove-passkey", id);
-  const proof = await ask({ title: `Remove ${name}?`, text: "It stops working, and every session it started ends.", accept: "Remove" },
+  const proof = await ask({ title: `Remove ${name}?`, text: "It stops working for good on every server, and every session it started ends.", accept: "Remove" },
     () => usePasskey(prompt));
   if (!proof) return;
   await ok(api.POST("/api/passkeys/remove", { body: { passkey: id, ...proof } }));
@@ -230,7 +356,7 @@ async function endSession({ id }: Session, proof?: Answered) {
 
 /** Blocks someone, confirmed with a passkey. */
 async function block({ id, name }: Schemas["Person"]) {
-  const text = "Every session of theirs ends, and they can't sign in until a signed line unblocks them.";
+  const text = "Every session of theirs ends, and they can't sign in anywhere until unblocking them is approved.";
   const prompt = await confirmation("block", id);
   const proof = await ask({ title: `Block ${name}?`, text, accept: "Block" }, () => usePasskey(prompt));
   if (!proof) return;
@@ -241,22 +367,10 @@ async function block({ id, name }: Schemas["Person"]) {
 /** The page for signed lines. The server says what a line is for, once it has checked it. */
 export async function linePage() {
   const use = button("Continue", "primary", async () => {
-    const body = { line: line.value };
-    const { done, prompt } = await ok(api.POST("/api/lines/use", { body }));
-    if (prompt) {
-      const made = await ask({ title: "Create your passkey", text: "Choose where to keep it. A password manager or key that has one of your passkeys may replace it. The line works for a few minutes.", accept: "Create" },
-        () => createPasskey(prompt));
-      if (!made) return; // the line isn't used up until a passkey is stored
-      // The portal offers to name it, if it's there. Set first, since the answer may get lost once it's stored.
-      sessionStorage["unnamed"] = made.answer.id;
-      await ok(api.POST("/api/lines/add-passkey", { body: { ...body, ...made } })).catch((error: unknown) => {
-        if (error instanceof Refused) throw error;
-        throw new Refused("The server didn't answer. Your passkey may work already: go back and try it before you use the line again.");
-      });
-    }
+    const { done, invite } = await ok(api.POST("/api/lines/use", { body: { line: line.value } }));
     await join();
+    if (invite !== undefined) await leave(`/join#${invite}`);
     say(done);
-    if (prompt) await leave("/");
     line.value = "";
   });
   const line = h("textarea", {
@@ -267,7 +381,46 @@ export async function linePage() {
       use.click();
     },
   });
-  await showCard("Use a signed line", "", h("p", { className: "lead" }, "Paste the line an admin gave you. It works once, and only for a few minutes."),
+  await showCard("Use a signed line", "", h("p", { className: "lead" }, "Paste the line an admin gave you. It works for up to 30 minutes."),
     h("form", { onsubmit: (event) => event.preventDefault() }, h("label", {}, "Signed line", line), use),
     h("a", { className: "quiet", href: "/" }, "Back"));
+}
+
+/** The page that a link opens, where someone makes a passkey and waits for its approval. */
+export async function joinPage() {
+  const invite = location.hash.slice(1);
+  const look = () => ok(api.POST("/api/invites/look", { body: { invite } }));
+  /** Shows how far it has got, and asks again while it waits. */
+  const show = async ({ name, state, left, request }: Schemas["InviteState"]): Promise<void> => {
+    if (state === "open") {
+      const creation = await ok(api.POST("/api/invites/begin", { body: { invite } }));
+      const make = button("Create your passkey", "primary", async () => {
+        const made = await ask({ title: "Create your passkey", text: "Name it after where you keep it. A password manager or key that has one of your passkeys may replace it.", accept: "Create", name: "" },
+          async (label) => ({ ...(await createPasskey(creation)), name: label }));
+        if (!made) return;
+        await ok(api.POST("/api/invites/add", { body: { invite, ...made } }));
+        await show(await look());
+      });
+      make.autofocus = true;
+      return showCard(`Hello, ${name}`, "", h("p", { className: "lead" }, "A passkey is how you sign in."), make);
+    }
+    if (state === "waiting") {
+      await showCard("Tell your admin now", "", h("p", { className: "lead" }, "Your passkey works once they approve it. Keep this page open."),
+        h("p", {}, countdown(left), " left"), request !== undefined && byHand(async () => request));
+      let now = await look();
+      while (now.state === "waiting") {
+        await new Promise((done) => setTimeout(done, 3000));
+        now = await look().catch((error: unknown) => {
+          if (error instanceof Refused) throw error;
+          return now; // the network may come back
+        });
+      }
+      return show(now);
+    }
+    if (state === "refused") throw new Refused("Your passkey wasn't approved. Ask an admin for a new link.");
+    await join();
+    const go = h("a", { className: "primary", href: "/" }, "Go to your account");
+    return showCard("Your passkey works", "joined", h("p", { className: "lead" }, `Welcome, ${name}.`), go);
+  };
+  await show(await look());
 }

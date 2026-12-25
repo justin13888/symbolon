@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"time"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
@@ -143,17 +142,6 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	grant := oidc.GrantType(r.PostFormValue("grant_type"))
-	if grant == oidc.GrantTypeRefreshToken || grant == oidc.GrantTypeClientCredentials {
-		err := p.Fresh(r.Context())
-		if errors.Is(err, ErrStale) {
-			http.Error(w, err.Error(), http.StatusServiceUnavailable) // invalid_grant would end the app's session
-			return
-		}
-		if err != nil {
-			p.refuse(w, r, oidc.ErrServerError().WithParent(err))
-			return
-		}
-	}
 	switch grant {
 	case oidc.GrantTypeCode, oidc.GrantTypeRefreshToken:
 		tokens, err := p.trade(r, grant)
@@ -199,36 +187,10 @@ func (p *Provider) Usable(r *Request, app *config.App, sessions []store.Session)
 var (
 	ErrNoAccess = errors.New("no access to this app")
 	ErrTooOld   = errors.New("the app wants a newer sign-in")
-	// ErrStale is also what Fresh returns.
-	ErrStale = errors.New("this replica's copy of the accounts is too old")
 )
-
-// clockSkew is how far ahead a copy may seem. One that's further ahead came while a clock was wrong, so its age is unknown.
-const clockSkew = 2 * time.Minute
-
-// Fresh returns ErrStale if this is a replica whose copy is older than it may be, so that nobody gets in who may have been
-// blocked since.
-func (p *Provider) Fresh(ctx context.Context) error {
-	replica := p.storage.config.Replica
-	if replica == nil || replica.MaxStaleness == 0 {
-		return nil
-	}
-	_, _, applied, err := p.storage.store.Times(ctx)
-	if err != nil {
-		return err
-	}
-	if age := time.Since(time.UnixMilli(applied)); age > time.Duration(replica.MaxStaleness) || age < -clockSkew {
-		p.storage.events.Record(ctx, telemetry.StaleReplica, "age", age.Round(time.Second).String())
-		return ErrStale
-	}
-	return nil
-}
 
 // Continue signs a session in to the app that made the request, and returns where to send the browser.
 func (p *Provider) Continue(ctx context.Context, r *Request, app *config.App, s store.Session) (string, error) {
-	if err := p.Fresh(ctx); err != nil {
-		return "", err
-	}
 	person, err := p.storage.store.Account(ctx, s.Person)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return "", err

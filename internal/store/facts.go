@@ -1,0 +1,403 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/facts"
+	"github.com/justin13888/symbolon/internal/hybrid"
+)
+
+// The values of its own that the store keeps in meta. Those of 0.5 are left as they are, for a way back.
+const (
+	// metaKey is the line key that every stored line was checked with.
+	metaKey = "line_key"
+	// metaWritten is the hash of the accounts, passkeys and blocks as this version last wrote them.
+	metaWritten = "written"
+	// metaWait is the ID of the wait for a baseline, or empty.
+	metaWait = "wait"
+)
+
+// get reads one of the store's own values, or nothing.
+func get(ctx context.Context, db queryer, key string) (string, error) {
+	found, err := query(ctx, db, func(rows *sql.Rows, value *string) error { return rows.Scan(value) }, "SELECT value FROM meta WHERE key = ?", key)
+	if err != nil || len(found) == 0 {
+		return "", err
+	}
+	return found[0], nil
+}
+
+// set writes one of the store's own values.
+func set(ctx context.Context, tx *sql.Tx, key, value string) error {
+	_, err := tx.ExecContext(ctx, "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2", key, value)
+	return err
+}
+
+// loadFacts returns every fact.
+func loadFacts(ctx context.Context, db queryer) (facts.Set, error) {
+	lines, err := query(ctx, db, func(rows *sql.Rows, l *facts.Line) error {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return err
+		}
+		read, err := facts.Read(text)
+		if err == nil {
+			*l = *read
+		}
+		return err
+	}, "SELECT text FROM signed")
+	if err != nil {
+		return facts.Set{}, err
+	}
+	refusals, err := query(ctx, db, func(rows *sql.Rows, r *facts.Refusal) error {
+		return rows.Scan(&r.Kind, &r.Account, &r.ID, &r.Rest)
+	}, "SELECT kind, account, id, rest FROM refusals")
+	return facts.Set{Lines: lines, Refusals: refusals}, err
+}
+
+// loadTables returns the accounts and passkeys that count now, and who is blocked.
+func loadTables(ctx context.Context, db queryer) (facts.State, []string, error) {
+	people, err := query(ctx, db, scanAccount, selectAccounts+"ORDER BY id")
+	if err != nil {
+		return facts.State{}, nil, err
+	}
+	passkeys, err := query(ctx, db, func(rows *sql.Rows, p *facts.Passkey) error {
+		return rows.Scan(&p.ID, &p.Person, &p.Name, &p.Credential, &p.Created)
+	}, "SELECT id, person, name, credential, created FROM passkeys ORDER BY id")
+	if err != nil {
+		return facts.State{}, nil, err
+	}
+	out, err := blocked(ctx, db)
+	return facts.State{Accounts: people, Passkeys: passkeys}, out, err
+}
+
+// hashTables names what the tables hold, but for the names of passkeys, which an older version may change.
+func hashTables(held facts.State, blocked []string) string {
+	held.Passkeys = slices.Clone(held.Passkeys)
+	for i := range held.Passkeys {
+		held.Passkeys[i].Name = ""
+	}
+	if len(held.Accounts)+len(held.Passkeys)+len(blocked) == 0 {
+		return "" // as in a new database
+	}
+	raw, _ := json.Marshal([]any{held.Accounts, held.Passkeys, blocked}) // plain fields always marshal
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// Trust has the store take lines by key only, from now on. Those of an earlier key are forgotten, and the server then waits
+// for a baseline. It must be called before anything changes.
+func (s *Store) Trust(ctx context.Context, key *hybrid.PublicKey, audience string) error {
+	sum := sha256.Sum256([]byte(key.String()))
+	s.key = hex.EncodeToString(sum[:])
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		before, err := get(ctx, tx, metaKey)
+		if err != nil || before == s.key {
+			return err
+		}
+		known, err := loadFacts(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, l := range known.Lines {
+			if _, err := facts.Verify(key, audience, l.Text); err != nil {
+				if _, err := tx.ExecContext(ctx, "DELETE FROM signed WHERE id = ?", l.ID); err != nil {
+					return err
+				}
+			}
+		}
+		if before != "" {
+			if err := set(ctx, tx, metaWait, rand.Text()); err != nil {
+				return err
+			}
+		}
+		return set(ctx, tx, metaKey, s.key)
+	})
+	if err != nil {
+		return err
+	}
+	return s.Learn(ctx, nil, nil) // notices what an older version did
+}
+
+// Learn adds what another server knows. The caller has checked the lines.
+func (s *Store) Learn(ctx context.Context, lines []facts.Line, refusals []facts.Refusal) error {
+	return s.change(ctx, func(_ *sql.Tx, set *facts.Set, held facts.State) ([]facts.Refusal, error) {
+		return set.Learn(lines, refusals, held), nil
+	})
+}
+
+// Enter adds a line that a person brought, and returns whether this server still waits, so that it has no effect here yet.
+// A line that wouldn't be the newest about its account would change nothing, so it's refused, as is one that gives two
+// accounts one name.
+func (s *Store) Enter(ctx context.Context, l facts.Line) (waiting bool, err error) {
+	err = s.change(ctx, func(_ *sql.Tx, set *facts.Set, held facts.State) ([]facts.Refusal, error) {
+		if slices.ContainsFunc(set.Lines, func(known facts.Line) bool { return known.ID == l.ID }) {
+			return nil, nil // from another server, just now
+		}
+		for i := range set.Lines {
+			known := &set.Lines[i]
+			about := known.About() == l.About() || known.Purpose == facts.Baseline || l.Purpose == facts.Baseline
+			if about && known.Time >= l.Time {
+				return nil, ErrOlder
+			}
+		}
+		clashes := len(set.State().Clashes)
+		fresh := set.Learn([]facts.Line{l}, nil, held)
+		if len(set.State().Clashes) > clashes {
+			return nil, ErrTaken
+		}
+		return fresh, nil
+	})
+	if err != nil {
+		return false, err
+	}
+	wait, err := s.Wait(ctx)
+	return wait != "", err
+}
+
+// Wait returns the ID of the wait for a baseline, or nothing if there's none.
+func (s *Store) Wait(ctx context.Context) (string, error) { return get(ctx, s.read, metaWait) }
+
+// Facts returns every fact as of one moment, what counts now, and the wait's ID or nothing.
+func (s *Store) Facts(ctx context.Context) (known facts.Set, held facts.State, wait string, err error) {
+	err = s.view(ctx, func(tx *sql.Tx) error {
+		if known, err = loadFacts(ctx, tx); err != nil {
+			return err
+		}
+		if held, _, err = loadTables(ctx, tx); err != nil {
+			return err
+		}
+		wait, err = get(ctx, tx, metaWait)
+		return err
+	})
+	return known, held, wait, err
+}
+
+// Version changes whenever the accounts, passkeys, blocks or pending changes do. It also returns the wait's ID or nothing.
+func (s *Store) Version(ctx context.Context) (version, wait string, err error) {
+	written, err := get(ctx, s.read, metaWritten)
+	if err != nil {
+		return "", "", err
+	}
+	if wait, err = s.Wait(ctx); err != nil {
+		return "", "", err
+	}
+	pending, err := s.Pending(ctx)
+	for _, p := range pending {
+		written += p.ID
+	}
+	return PasskeyHash([]byte(written + wait)), wait, err
+}
+
+// Learned returns when this server learned of each block that isn't lifted, by account.
+func (s *Store) Learned(ctx context.Context) (map[string][]Learned, error) {
+	known, err := loadFacts(ctx, s.read)
+	if err != nil {
+		return nil, err
+	}
+	times := map[string]int64{}
+	if _, err := query(ctx, s.read, func(rows *sql.Rows, _ *struct{}) error {
+		var name string
+		var at int64
+		err := rows.Scan(&name, &at)
+		times[name] = at
+		return err
+	}, "SELECT account || ' ' || id, learned FROM refusals WHERE kind = ?", facts.Block); err != nil {
+		return nil, err
+	}
+	all := map[string][]Learned{}
+	for _, b := range known.Blocks() {
+		all[b.Account] = append(all[b.Account], Learned{b, times[b.Account+" "+b.ID]})
+	}
+	return all, nil
+}
+
+// Learned is a block, and when this server learned of it.
+type Learned struct {
+	facts.Refusal
+	At int64 `json:"at"`
+}
+
+// change is the only way to change facts. do adds to them, and returns the refusals that are new. The tables then hold what
+// the facts come to, or while the server waits, what they held before, without what's refused.
+func (s *Store) change(ctx context.Context, do func(tx *sql.Tx, set *facts.Set, held facts.State) ([]facts.Refusal, error)) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if key, err := get(ctx, tx, metaKey); err != nil || key != s.key {
+			return errors.Join(err, ErrOtherKey) // a process with another key runs beside this one
+		}
+		known, err := loadFacts(ctx, tx)
+		if err != nil {
+			return err
+		}
+		before := facts.Set{Lines: slices.Clone(known.Lines), Refusals: slices.Clone(known.Refusals)}
+		held, out, err := loadTables(ctx, tx)
+		if err != nil {
+			return err
+		}
+		written, err := get(ctx, tx, metaWritten)
+		if err != nil {
+			return err
+		}
+		var fresh []facts.Refusal
+		if hashTables(held, out) != written {
+			// An older version wrote these. What it blocked becomes a fact.
+			if err := set(ctx, tx, metaWait, rand.Text()); err != nil {
+				return err
+			}
+			open := known.Blocks()
+			for _, person := range out {
+				if !slices.ContainsFunc(open, func(b facts.Refusal) bool { return b.Account == person }) {
+					fresh = append(fresh, known.Learn(nil, []facts.Refusal{{Kind: facts.Block, Account: person, ID: rand.Text()}}, held)...)
+				}
+			}
+		}
+		more, err := do(tx, &known, facts.State{Accounts: held.Accounts, Passkeys: slices.Clone(held.Passkeys)})
+		if err != nil {
+			return err
+		}
+		if err := saveFacts(ctx, tx, before, known); err != nil {
+			return err
+		}
+		if err := endRefused(ctx, tx, append(fresh, more...)); err != nil {
+			return err
+		}
+
+		wait, err := get(ctx, tx, metaWait)
+		if err != nil {
+			return err
+		}
+		if wait != "" && slices.Contains(known.Baseline(), wait) {
+			wait = ""
+			if err := set(ctx, tx, metaWait, ""); err != nil {
+				return err
+			}
+		}
+		state := known.State()
+		if wait != "" {
+			state = facts.State{Accounts: held.Accounts, Passkeys: slices.DeleteFunc(slices.Clone(held.Passkeys), known.Removed), Blocks: state.Blocks}
+		}
+		return writeTables(ctx, tx, held, state)
+	})
+}
+
+// saveFacts stores what was added to the facts, and deletes what was forgotten.
+func saveFacts(ctx context.Context, tx *sql.Tx, before, after facts.Set) error {
+	for _, l := range before.Lines {
+		if !slices.ContainsFunc(after.Lines, func(kept facts.Line) bool { return kept.ID == l.ID }) {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM signed WHERE id = ?", l.ID); err != nil {
+				return err
+			}
+		}
+	}
+	for _, l := range after.Lines {
+		if slices.ContainsFunc(before.Lines, func(old facts.Line) bool { return old.ID == l.ID }) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO signed (id, text) VALUES (?, ?)", l.ID, l.Text); err != nil {
+			return err
+		}
+		waiting, err := query(ctx, tx, scanPending, selectPending+"WHERE account = ?", l.About())
+		if err != nil {
+			return err
+		}
+		for _, one := range waiting {
+			if one.Line.Content() == l.Content() { // it's approved
+				if _, err := tx.ExecContext(ctx, "DELETE FROM pending WHERE id = ?", one.ID); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for _, r := range after.Refusals[len(before.Refusals):] {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO refusals (kind, account, id, rest, learned) VALUES (?, ?, ?, ?, ?)", r.Kind, r.Account, r.ID, r.Rest, now()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// endRefused ends what a new refusal keeps out, also if a line has lifted it by now (rule 6). A removed passkey's sessions
+// go with it.
+func endRefused(ctx context.Context, tx *sql.Tx, fresh []facts.Refusal) error {
+	for _, r := range fresh {
+		ends := []string{"DELETE FROM ceremonies WHERE person = ?"} // it may have allowed a passkey that isn't made yet
+		if r.Kind == facts.Block {
+			ends = append(ends, "DELETE FROM sessions WHERE person = ?", "DELETE FROM machine_tokens WHERE account = ?",
+				"DELETE FROM invites WHERE account = ?", "DELETE FROM pending WHERE account = ? AND line ->> 'passkey' IS NOT NULL")
+		}
+		for _, end := range ends {
+			if _, err := tx.ExecContext(ctx, end, r.Account); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// writeTables brings the tables from one state to another, and remembers what they hold.
+func writeTables(ctx context.Context, tx *sql.Tx, from, to facts.State) error {
+	// All that change go first, since two accounts may have swapped names.
+	same := func(a, b any) bool {
+		x, _ := json.Marshal(a) // plain fields always marshal
+		y, _ := json.Marshal(b)
+		return string(x) == string(y)
+	}
+	for _, old := range from.Accounts {
+		if !slices.ContainsFunc(to.Accounts, func(a accounts.Account) bool { return same(a, old) }) {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM accounts WHERE id = ?", old.ID); err != nil {
+				return err
+			}
+		}
+	}
+	for _, a := range to.Accounts {
+		if !slices.ContainsFunc(from.Accounts, func(old accounts.Account) bool { return same(a, old) }) {
+			if err := putAccount(ctx, tx, a); err != nil {
+				return err
+			}
+		}
+	}
+	alike := func(a, b facts.Passkey) bool {
+		return string(a.ID) == string(b.ID) && a.Person == b.Person && a.Credential == b.Credential && a.Created == b.Created
+	}
+	for _, old := range from.Passkeys {
+		if !slices.ContainsFunc(to.Passkeys, func(p facts.Passkey) bool { return alike(p, old) }) {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM passkeys WHERE id = ?", old.ID); err != nil { // and its sessions
+				return err
+			}
+		}
+	}
+	for _, p := range to.Passkeys {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO passkeys (id, person, name, credential, created) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+			p.ID, p.Person, p.Name, p.Credential, p.Created); err != nil {
+			return err
+		}
+	}
+	out := []string{}
+	for _, b := range to.Blocks {
+		out = append(out, b.Account)
+	}
+	kept, _ := json.Marshal(out)
+	for _, change := range []string{
+		"DELETE FROM blocks WHERE person NOT IN (SELECT value FROM json_each(?1))",
+		"INSERT INTO blocks (person, created) SELECT DISTINCT value, unixepoch() * 1000 FROM json_each(?1) WHERE true ON CONFLICT DO NOTHING",
+	} {
+		if _, err := tx.ExecContext(ctx, change, string(kept)); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM machine_tokens WHERE account NOT IN (SELECT id FROM accounts) OR account IN (SELECT person FROM blocks)"); err != nil {
+		return err
+	}
+	held, blocked, err := loadTables(ctx, tx)
+	if err != nil {
+		return err
+	}
+	return set(ctx, tx, metaWritten, hashTables(held, blocked))
+}

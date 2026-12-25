@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
@@ -23,9 +23,7 @@ func TestFloodOfProofsHoldsNobodyUp(t *testing.T) {
 	s, b, session := signedIn(t)
 	ben := testkit.Accounts()[1]
 	ben.Apps = map[string][]string{"tablet": {}}
-	if err := s.store.SetAccount(t.Context(), ben, store.Line{ID: "ben", Created: time.Now().UnixMilli()}); err != nil {
-		t.Fatal(err)
-	}
+	s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &ben})
 	other, benKey := s.member(t, "ben@example.com")
 	_, benSession := other.signIn(testkit.Issuer, benKey)
 

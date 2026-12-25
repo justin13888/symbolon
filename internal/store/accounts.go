@@ -47,58 +47,15 @@ func (s *Store) account(ctx context.Context, where string, arg any) (*accounts.A
 	return &found[0], nil
 }
 
-// SetAccount saves an account as a signed line gives it, and uses up the line.
-func (s *Store) SetAccount(ctx context.Context, a accounts.Account, line Line) error {
-	return s.change(ctx, func(tx *sql.Tx) error {
-		if err := useLine(ctx, tx, a.ID, line); err != nil {
-			return err
-		}
-		// Another account may have the username or email. A person can't become a machine, or the reverse.
-		var taken bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE
-			CASE id WHEN ? THEN coalesce(data ->> 'machine', 0) <> ? ELSE username = ? OR email = ? END)`,
-			a.ID, a.Machine, a.Username, strings.ToLower(a.Email)).Scan(&taken); err != nil {
-			return err
-		}
-		if taken {
-			return ErrTaken
-		}
-		return putAccount(ctx, tx, a)
-	})
-}
-
-// putAccount inserts or replaces an account.
+// putAccount inserts an account.
 func putAccount(ctx context.Context, tx *sql.Tx, a accounts.Account) error {
 	raw, err := json.Marshal(a)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO accounts (id, username, email, data) VALUES (?1, ?2, nullif(?3, ''), ?4)
-		ON CONFLICT (id) DO UPDATE SET username = ?2, email = nullif(?3, ''), data = ?4`,
+	_, err = tx.ExecContext(ctx, `INSERT INTO accounts (id, username, email, data) VALUES (?, ?, nullif(?, ''), ?)`,
 		a.ID, a.Username, strings.ToLower(a.Email), string(raw))
 	return err
-}
-
-// RemoveAccount deletes an account with everything it has, and uses up the line that asks for it.
-func (s *Store) RemoveAccount(ctx context.Context, id string, line Line) error {
-	return s.change(ctx, func(tx *sql.Tx) error {
-		if err := useLine(ctx, tx, id, line); err != nil {
-			return err
-		}
-		for _, remove := range []string{
-			"DELETE FROM passkeys WHERE person = ?", // and the sessions they started
-			"DELETE FROM machine_tokens WHERE account = ?",
-			"DELETE FROM blocks WHERE person = ?",
-		} {
-			if _, err := tx.ExecContext(ctx, remove, id); err != nil {
-				return err
-			}
-		}
-		if err := endAccess(ctx, tx, id); err != nil {
-			return err
-		}
-		return one(tx.ExecContext(ctx, "DELETE FROM accounts WHERE id = ?", id))
-	})
 }
 
 // CreateMachineToken records that a machine proved a secret, to use one app.

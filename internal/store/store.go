@@ -24,7 +24,10 @@ var (
 	ErrTooLong  = errors.New("too long to store")
 	ErrBusy     = errors.New("too many at once")
 	ErrTaken    = errors.New("another account has this username or email, or this one is of the other kind")
-	ErrStale    = errors.New("older than what's stored")
+	ErrOlder    = errors.New("older than what's stored")
+	ErrPending  = errors.New("another change of this account waits for approval")
+	ErrWaiting  = errors.New("this server waits for a list of every account")
+	ErrOtherKey = errors.New("another process trusts another line key")
 	ErrKnown    = errors.New("this passkey is already stored")
 )
 
@@ -33,14 +36,14 @@ const (
 	maxPending = 10_000
 	// maxPendingSize bounds each of them, in bytes.
 	maxPendingSize = 8 << 10
-	// MaxPasskeys bounds what one person adds to every snapshot.
+	// MaxPasskeys bounds what one person may have.
 	MaxPasskeys = 20
 	// maxSessions is per person, so that nobody's sessions crowd out others in what the portal lists.
 	maxSessions = 100
 )
 
 // migrations are applied in order. Only ever append, and only ever add to the schema.
-var migrations = []string{schema, accountsSchema, refreshesSchema, usedSchema, boundSchema, proofsSchema}
+var migrations = []string{schema, accountsSchema, refreshesSchema, usedSchema, boundSchema, proofsSchema, factsSchema}
 
 // schema is the first migration.
 //
@@ -72,6 +75,11 @@ var boundSchema string
 //go:embed proofs.sql
 var proofsSchema string
 
+// factsSchema is the seventh.
+//
+//go:embed facts.sql
+var factsSchema string
+
 // Store is the database. Its methods are safe for concurrent use, also by another process.
 type Store struct {
 	db   *sql.DB // one connection, for writes
@@ -79,6 +87,8 @@ type Store struct {
 
 	// Writes that need no session wait here, so that a flood of them can't hold up those that do.
 	requests, prompts, machines turns
+
+	key string // names the line key, once Trust has set it
 }
 
 // turns lets a few wait, and turns the rest away.
@@ -113,7 +123,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, errors.Join(err, db.Close())
 	}
 	read.SetMaxOpenConns(4)
-	s := &Store{db, read, make(turns, maxWaiting), make(turns, maxWaiting), make(turns, maxWaiting)}
+	s := &Store{db: db, read: read, requests: make(turns, maxWaiting), prompts: make(turns, maxWaiting), machines: make(turns, maxWaiting)}
 	if err := s.migrate(ctx); err != nil {
 		return nil, errors.Join(fmt.Errorf("database %s: %w", path, err), s.Close())
 	}
@@ -182,7 +192,7 @@ func within(ctx context.Context, db *sql.DB, options *sql.TxOptions, do func(*sq
 // Purge deletes everything that has expired, and portal sessions left idle.
 func (s *Store) Purge(ctx context.Context) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		for _, table := range []string{"tokens", "machine_tokens", "requests", "grants", "sessions", "ceremonies", "lines", "pushed", "proofs"} {
+		for _, table := range []string{"tokens", "machine_tokens", "requests", "grants", "sessions", "ceremonies", "lines", "pushed", "proofs", "pending", "invites"} {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE expires <= ?", now()); err != nil { //nolint:gosec // fixed names
 				return err
 			}

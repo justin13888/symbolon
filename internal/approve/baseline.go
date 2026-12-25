@@ -1,0 +1,170 @@
+package approve
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/facts"
+)
+
+// Difference is something that the chosen server doesn't have as another one does, or as it was signed.
+type Difference struct {
+	Text string
+	// account or passkey is what to leave out if the answer is no. If neither is set, only the whole list can be refused.
+	account string
+	passkey string
+}
+
+// Baseline is a list of every account and passkey, ready to be shown and signed.
+type Baseline struct {
+	Differences []Difference
+	list        facts.List
+	world       *World
+}
+
+// Baseline takes the list from the server with this portal. Every server that another one names must have answered, or be
+// among those left out.
+func (w *World) Baseline(portal string, without []string) (*Baseline, error) {
+	var from *Held
+	answered := slices.Clone(without)
+	for _, h := range w.Held {
+		if h.Portal == portal {
+			from = h
+		}
+		answered = append(answered, h.Name)
+	}
+	if from == nil {
+		return nil, fmt.Errorf("%s didn't answer", portal)
+	}
+	b := &Baseline{world: w, list: facts.List{Accounts: from.Accounts, Passkeys: from.Passkeys}}
+	for _, h := range w.Held {
+		for _, p := range h.Peers {
+			if !slices.Contains(answered, p) {
+				return nil, fmt.Errorf("%s has another server in its list, %s. Give its portal too. If it's gone or has none, use --without %s: what only it knows may then be lost", h.label(), show(p), show(p))
+			}
+		}
+		if h.Wait != "" {
+			b.list.Waits = append(b.list.Waits, h.Wait)
+		}
+	}
+	for _, h := range w.Held {
+		if h != from {
+			b.compareWith(h.label()+" has", h.Accounts, h.Passkeys)
+		}
+	}
+	signed := w.set.State()
+	people, passkeys := slices.Concat(signed.Accounts, signed.Clashes), signed.Passkeys
+	if w.set.Baseline() == nil { // then what no line is about was never signed
+		for _, a := range from.Accounts {
+			if w.set.Newest(a.ID) == nil {
+				people = append(people, a)
+			}
+		}
+		for _, p := range from.Passkeys {
+			if !slices.ContainsFunc(w.set.Lines, func(l facts.Line) bool {
+				return l.About() == p.Person && (l.Purpose == facts.StartOver || l.Purpose == facts.RemoveAccount)
+			}) {
+				passkeys = append(passkeys, p)
+			}
+		}
+	}
+	b.compareWith("What was signed has", people, passkeys)
+	return b, nil
+}
+
+// compareWith adds what differs from another list.
+func (b *Baseline) compareWith(who string, people []accounts.Account, passkeys []facts.Passkey) {
+	add := func(account, passkey, format string, args ...any) {
+		b.Differences = append(b.Differences, Difference{fmt.Sprintf(format, args...), account, passkey})
+	}
+	for _, a := range b.list.Accounts {
+		i := slices.IndexFunc(people, func(other accounts.Account) bool { return other.ID == a.ID })
+		if i < 0 {
+			add(a.ID, "", "%s no account %s. Keep it?\n%s", who, show(a.ID), strings.Join(compare(nil, &a), "\n"))
+		} else if text := compare(&people[i], &a); strings.Contains(strings.Join(text, "\n"), "\n  * ") {
+			add(a.ID, "", "%s account %s in another form, on the left. Keep the one on the right?\n%s", who, show(a.ID), strings.Join(text, "\n"))
+		}
+	}
+	for _, a := range people {
+		if !slices.ContainsFunc(b.list.Accounts, func(own accounts.Account) bool { return own.ID == a.ID }) {
+			add("", "", "%s an account %s that the list doesn't. It will be gone. Go on?\n%s", who, show(a.ID), strings.Join(compare(&a, nil), "\n"))
+		}
+	}
+	for _, p := range b.list.Passkeys {
+		if !slices.ContainsFunc(passkeys, func(other facts.Passkey) bool { return other.Person == p.Person && other.Key() == p.Key() }) {
+			add("", p.Key(), "%s no such passkey for account %s. Keep it?\n  %s", who, show(p.Person), describe(p))
+		}
+	}
+	for _, p := range passkeys {
+		if !slices.ContainsFunc(b.list.Passkeys, func(own facts.Passkey) bool { return own.Person == p.Person && own.Key() == p.Key() }) {
+			add("", "", "%s a passkey for account %s that the list doesn't. It will be gone. Go on?\n  %s", who, show(p.Person), describe(p))
+		}
+	}
+}
+
+// Leave takes what a difference is about out of the list. It reports whether the rest can still be signed.
+func (b *Baseline) Leave(d Difference) bool {
+	if d.account == "" && d.passkey == "" {
+		return false
+	}
+	b.list.Accounts = slices.DeleteFunc(slices.Clone(b.list.Accounts), func(a accounts.Account) bool { return a.ID == d.account })
+	b.list.Passkeys = slices.DeleteFunc(slices.Clone(b.list.Passkeys), func(p facts.Passkey) bool {
+		return p.Person == d.account || p.Key() == d.passkey
+	})
+	return true
+}
+
+// Gone reports whether a difference is about something that was left out already.
+func (b *Baseline) Gone(d Difference) bool {
+	return d.account != "" && !slices.ContainsFunc(b.list.Accounts, func(a accounts.Account) bool { return a.ID == d.account }) ||
+		d.passkey != "" && !slices.ContainsFunc(b.list.Passkeys, func(p facts.Passkey) bool { return p.Key() == d.passkey })
+}
+
+// Change returns the list as it is now, to show and sign.
+func (b *Baseline) Change() (*Change, error) {
+	c := &Change{Title: fmt.Sprintf("A list of everything: %s and %s, in place of all that was signed before",
+		plural(len(b.list.Accounts), "account"), plural(len(b.list.Passkeys), "passkey"))}
+	var text []string
+	for _, a := range b.list.Accounts {
+		text = append(text, "Account "+show(a.ID))
+		for _, r := range rows(&a) {
+			text = append(text, "    "+r.name+": "+r.value)
+		}
+		for _, p := range b.list.Passkeys {
+			if p.Person == a.ID {
+				text = append(text, "    "+describe(p))
+			}
+		}
+	}
+	list := b.list
+	c.line = facts.Line{Audience: b.world.RPID, Purpose: facts.Baseline, Baseline: &list}
+	if err := c.line.Check(); err != nil {
+		return nil, err
+	}
+	c.Text = strings.Join(text, "\n")
+	raw, err := json.Marshal([]any{c.line.Content(), b.Differences, b.world.set.Latest()})
+	sum := sha256.Sum256(raw)
+	c.Hash = hex.EncodeToString(sum[:])
+	return c, err
+}
+
+// Same reports whether another look at the servers found what this one did, for all that a baseline replaces.
+func (w *World) Same(other *World) bool {
+	if len(w.Held) != len(other.Held) || w.set.Hash() != other.set.Hash() {
+		return false
+	}
+	for i, h := range w.Held {
+		o := other.Held[i]
+		a, _ := json.Marshal([]any{h.Name, h.Wait, h.Accounts, h.Passkeys}) // plain fields always marshal
+		b, _ := json.Marshal([]any{o.Name, o.Wait, o.Accounts, o.Passkeys})
+		if string(a) != string(b) {
+			return false
+		}
+	}
+	return true
+}

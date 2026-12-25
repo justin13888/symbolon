@@ -8,10 +8,12 @@ import { join } from "node:path";
 import { chromium, type Page } from "playwright";
 
 const picture = process.argv[2];
+const shots = process.env["SHOTS"]; // a directory for pictures of what changes most
 const binary = join(import.meta.dirname, "../bin/symbolon");
 const dir = mkdtempSync(join(tmpdir(), "symbolon-"));
 const auth = "http://auth.demo.localhost:28080";
 const account = "http://account.demo.localhost:28080";
+const account2 = "http://account2.demo.localhost:28081";
 const app = "http://notes.demo.localhost:28080/callback"; // the server answers 421, which is enough to see a code arrive
 
 const symbolon = (...args: string[]) => execFileSync(binary, args, { stdio: ["ignore", "pipe", "ignore"] }).toString();
@@ -24,13 +26,22 @@ const accounts = [
   { file: "ada.toml", text: `id = "1"\nusername = "ada"\nname = "Ada Lovelace"\nemail = "ada@example.com"\nadmin = true\napps = { notes = [] }\n` },
   { file: "grace.toml", text: `id = "2"\nusername = "grace"\nname = "Grace Hopper"\nemail = "grace@example.com"\napps = { notes = [] }\n` },
 ];
-const line = (...args: string[]) => symbolon("line", "--key", lineKey, "--portal", account, ...args);
+const line = (...args: string[]) => symbolon("line", "--key", lineKey, "--rp-id", "demo.localhost", ...args);
 const publicKey = (path: string) => symbolon("public", "--key", path).trim();
-const syncKey = file("sync.key", symbolon("keygen", "hybrid"));
-const replicaKey = file("replica.key", symbolon("keygen", "hybrid"));
+const link = file("link.key", symbolon("keygen", "hybrid"));
+const link2 = file("link2.key", symbolon("keygen", "hybrid"));
+const servers = ["--server", `${account}=http://127.0.0.1:28080`, "--server", `${account2}=http://127.0.0.1:28081`];
+/** Approves everything that waits, as an admin does on a machine with the line key. Returns what each change is called. */
+const approve = () => {
+  const args = ["approve", "--key", lineKey, ...servers];
+  const changes = JSON.parse(symbolon(...args, "--show")) as { title: string; hash: string }[];
+  if (changes.length) symbolon(...args, ...changes.flatMap(({ hash }) => ["--approve", hash]));
+  return changes.map(({ title }) => title);
+};
 const common = `
 rp_id = "demo.localhost"
 session = "12h"
+line_key = "${publicKey(lineKey)}"
 signing_keys = ["${file("signing.pem", symbolon("keygen", "signing"))}"]
 [brand]
 name = "Example"
@@ -41,10 +52,16 @@ database = "${join(dir, "second.db")}"
 listen = "127.0.0.1:28081"
 internal_listen = "127.0.0.1:28091"
 ${common}
-[replica]
-listen = "127.0.0.1:28443"
-key = "${replicaKey}"
-portal_key = "${publicKey(syncKey)}"
+[portal]
+url = "${account2}"
+[link]
+listen = "127.0.0.1:28444"
+key = "${link2}"
+[[peer]]
+issuer = "${auth}"
+address = "127.0.0.1:28443"
+key = "${publicKey(link)}"
+portal = "${account}"
 `);
 const config = file("config.toml", `
 issuer = "${auth}"
@@ -54,12 +71,14 @@ internal_listen = "127.0.0.1:28090"
 ${common}
 [portal]
 url = "${account}"
-line_key = "${publicKey(lineKey)}"
-[portal.replica]
+[link]
+listen = "127.0.0.1:28443"
+key = "${link}"
+[[peer]]
 issuer = "http://auth2.demo.localhost:28081"
-address = "127.0.0.1:28443"
-key = "${syncKey}"
-replica_key = "${publicKey(replicaKey)}"
+address = "127.0.0.1:28444"
+key = "${publicKey(link2)}"
+portal = "${account2}"
 [[app]]
 id = "notes"
 name = "Notes"
@@ -73,7 +92,7 @@ legacy_without_pkce = true
 
 const serve = (path: string) => spawn(binary, ["serve", "--config", path], { stdio: ["ignore", "ignore", "inherit"] });
 const server = serve(config);
-const replica = serve(second);
+const other = serve(second);
 const browser = await chromium.launch();
 try {
   for (let tries = 0; !(await fetch("http://127.0.0.1:28090/healthz").catch(() => null))?.ok; tries++) {
@@ -117,8 +136,12 @@ try {
     });
     await page.press("dialog input", "Enter");
     await page.click("dialog >> button:text-is('Create')");
-    await page.waitForSelector(`strong:text-is('${name}')`);
+    await page.waitForSelector(`text=New passkey for Ada Lovelace`);
+    assert.deepEqual(approve(), [`New passkey for "Ada Lovelace", account "1"`]);
+    await page.waitForSelector(`strong:text-is('${name}')`); // the page finds out by itself
   };
+  /** Fails if the page is wider than its window. */
+  const fits = async (what: string) => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${what} is too wide`);
   const request = `${auth}/authorize?${new URLSearchParams({ client_id: "notes", redirect_uri: app, response_type: "code", scope: "openid", state: "s" })}`;
   const arrived = () => page.waitForURL((url) => url.href.startsWith(app) && url.searchParams.has("code"));
 
@@ -127,20 +150,18 @@ try {
   for (const { file: name, text } of accounts) {
     await page.fill("textarea", line("set-account", file(name, text)));
     await page.click("text=Continue");
-    await page.waitForSelector("text=Saved new account");
+    await page.waitForSelector("text=Done.");
   }
-  assert.equal(await page.locator("input").count(), 0, "it asks for more than a line");
-  // The passkey is stored, but the page never hears of it.
-  await page.route("**/api/lines/add-passkey", async (route) => {
-    await route.fetch();
-    await route.abort();
-  }, { times: 1 });
-  await page.fill("textarea", line("add-passkey", "ada@example.com"));
+  await page.fill("textarea", line("invite", "ada@example.com"));
   await page.press("textarea", "Enter");
-  await page.click("dialog >> button:text-is('Create')");
-  await page.waitForSelector("text=Your passkey may work already");
-  assert(problems.pop()?.includes("ERR_FAILED"));
-  await page.click("text=Back");
+  await page.click("text=Create your passkey");
+  await page.fill("dialog input", "Laptop");
+  await page.press("dialog input", "Enter");
+  await page.waitForSelector("text=Tell your admin now");
+  await page.reload();
+  await page.waitForSelector("text=Tell your admin now");
+  assert.deepEqual(approve(), [`New passkey for "Ada Lovelace", account "1"`]);
+  await page.click("text=Go to your account");
   await page.waitForURL(`${account}/`);
   await devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified: false });
   await page.click("text=Use your passkey");
@@ -148,23 +169,6 @@ try {
   await devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified: true });
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Add a second passkey");
-  await page.waitForSelector("strong:text-is('New passkey')");
-  await page.fill("dialog input", "Laptop");
-  await page.press("dialog input", "Enter");
-  await page.waitForSelector("strong:text-is('Laptop')");
-
-  // Another, which stays unnamed.
-  await devices.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: device });
-  device = await plugIn();
-  await page.goto(`${account}/line`);
-  await page.fill("textarea", line("add-passkey", "ada"));
-  await page.click("text=Continue");
-  await page.click("dialog >> button:text-is('Create')");
-  await page.waitForSelector("text=Name your new passkey");
-  await page.click("text=Not now");
-  await page.reload();
-  await page.waitForSelector("strong:text-is('New passkey')");
-  assert.equal(await page.locator("dialog").count(), 0, "it asks for a name again");
 
   // More, and one less.
   await addPasskey("Phone");
@@ -179,12 +183,82 @@ try {
   await page.click("dialog button.primary");
   await page.waitForSelector("strong:text-is('iPhone')", { state: "detached" });
 
-  // Keeping someone out.
+  // Changing an account, on a phone. A refusal keeps the form as it is.
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.click("li:has-text('Grace') >> text=Edit");
+  await page.fill("dialog >> label:has-text('Username') >> input", "ada");
+  await page.fill("dialog >> label:has-text('Name') >> nth=0 >> input", "Rear Admiral Grace Hopper");
+  await page.fill("dialog >> [aria-label='Groups in Notes']", "readers, on call");
+  await page.click("text=Add an attribute");
+  await page.fill("dialog >> [aria-label='Name']", "team");
+  await page.fill("dialog >> [aria-label='Value']", "compilers");
+  if (shots) await page.screenshot({ path: join(shots, "form-phone.png") });
+  await fits("the form");
+  await page.click("text=Save for approval");
+  await page.waitForSelector("text=Another account has that username");
+  assert(problems.pop()?.includes("409"));
+  await page.fill("dialog >> label:has-text('Username') >> input", "grace");
+  await page.click("text=Save for approval");
+  await page.waitForSelector("text=name, apps, attributes");
+  if (shots) await page.waitForTimeout(800);
+  if (shots) await page.screenshot({ path: join(shots, "pending-phone.png") });
+  await fits("the portal");
+  await page.setViewportSize({ width: 760, height: 720 });
+  await page.click("li:has-text('Change Grace') >> text=Cancel");
+  await page.waitForSelector("text=Waiting for approval", { state: "detached" });
+  assert.deepEqual(approve(), []);
+  await page.click("li:has-text('Grace') >> text=Edit");
+  await page.click("dialog >> text=Admin");
+  if (shots) await page.screenshot({ path: join(shots, "form.png") });
+  await page.click("text=Save for approval");
+  await page.waitForSelector("text=Change Grace Hopper");
+  if (shots) await page.waitForTimeout(800);
+  if (shots) await page.screenshot({ path: join(shots, "pending.png") });
+  assert.deepEqual(approve(), [`Change "Grace Hopper", account "2"`]);
+  await page.waitForSelector("text=Waiting for approval", { state: "detached" });
+
+  // A machine, which has other fields.
+  await page.click("text=Add an account");
+  await page.click("dialog >> text=It's a machine");
+  await page.click("text=Continue");
+  await page.fill("dialog >> label:has-text('Username') >> input", "backup");
+  await page.fill("dialog >> label:has-text('Name') >> nth=0 >> input", "Backup");
+  await page.click("text=Add a secret");
+  await page.fill("dialog >> [aria-label='Hash']", "b2".repeat(32));
+  await page.fill("dialog >> [aria-label='Last day']", "2099-01-01");
+  if (shots) await page.screenshot({ path: join(shots, "machine.png") });
+  await page.click("text=Save for approval");
+  await page.waitForSelector("text=Add Backup");
+  assert.equal(approve().length, 1);
+  await page.waitForSelector("li:has-text('Backup') >> text=Machine");
+  await page.click("li:has-text('Backup') >> text=Edit");
+  await page.click("dialog >> button:text-is('Remove') >> nth=-1");
+  await page.click("dialog >> button.primary");
+  await page.waitForSelector("text=Remove Backup");
+  assert.equal(approve().length, 1);
+  await page.waitForSelector("li:has-text('Backup')", { state: "detached" });
+
+  // A link for someone else.
+  await page.click("li:has-text('Grace') >> text=Edit");
+  await page.click("text=Passkey link");
+  await page.click("text=Make the link");
+  const invitation = await page.textContent("dialog code");
+  await page.click("dialog >> text=Close");
+  const guest = await browser.newPage();
+  await guest.goto(invitation ?? "");
+  await guest.waitForSelector("text=Hello, Grace Hopper");
+  await guest.close();
+
+  // Keeping someone out, and letting them in again.
   await page.click("li:has-text('Grace') >> text=Block");
   await page.click("dialog >> text=Cancel");
   await page.click("li:has-text('Grace') >> text=Block");
   await page.click("dialog button.primary");
   await page.waitForSelector("li:has-text('Grace') >> text=Blocked");
+  await page.click("li:has-text('Grace') >> text=Unblock");
+  await page.waitForSelector("text=Waiting for approval");
+  assert.deepEqual(approve(), [`Unblock "Grace Hopper", account "2"`]);
+  await page.waitForSelector("li:has-text('Grace') >> text=Blocked", { state: "detached" });
 
   // An app: not after all, then with a passkey, then with the account it left signed in.
   await page.goto(request);
@@ -203,10 +277,16 @@ try {
   await page.goto(`${auth}/login`);
   await page.waitForSelector("text=No app is waiting");
 
-  // The second server, as it is now.
+  // The servers, by name. Every one has a portal that knows all of this.
   await page.goto(account);
   await page.waitForSelector("li:has-text('auth2.demo.localhost') >> text=In step");
-  replica.kill();
+  assert.deepEqual(await page.locator("section:has(h2:text-is('Servers')) li strong").allTextContents(), ["auth.demo.localhost:28080This one", "auth2.demo.localhost:28081In step"]);
+  if (shots) await page.screenshot({ path: join(shots, "servers.png"), fullPage: true });
+  const there = await context.newPage();
+  await there.goto(account2);
+  await there.waitForSelector("text=Use your passkey");
+  await there.close();
+  other.kill();
   await page.waitForSelector("li:has-text('auth2.demo.localhost') >> text=Unreachable", { timeout: 40_000 });
 
   // Left alone, the page signs out by its own clock, though the server's says it's early. The sign-in for apps stays.
@@ -261,7 +341,7 @@ try {
 } finally {
   await browser.close();
   server.kill();
-  replica.kill();
+  other.kill();
   rmSync(dir, { recursive: true });
 }
 

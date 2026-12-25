@@ -1,0 +1,336 @@
+package approve
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/facts"
+	"github.com/justin13888/symbolon/internal/hybrid"
+	"github.com/justin13888/symbolon/internal/testkit"
+)
+
+// held returns what an honest server with testkit's accounts says.
+func held(t *testing.T, name string, lines []facts.Line, pending ...facts.Line) *Held {
+	t.Helper()
+	h := &Held{Portal: "https://" + name + ".example.com", Name: name, RPID: testkit.RPID, Now: time.Now().UnixMilli(), Accounts: testkit.Accounts()}
+	for _, l := range lines {
+		h.Lines = append(h.Lines, l.Text)
+	}
+	for _, l := range pending {
+		h.Pending = append(h.Pending, Pending{Line: l, By: "1"})
+	}
+	return h
+}
+
+func merge(t *testing.T, all ...*Held) *World {
+	t.Helper()
+	w, err := Merge(testkit.LineKey().Public(), all, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// one returns the only change there is.
+func one(t *testing.T, w *World) Change {
+	t.Helper()
+	changes, problems := w.Changes()
+	if len(changes) != 1 || len(problems) != 0 {
+		t.Fatalf("%d changes, %q", len(changes), problems)
+	}
+	return changes[0]
+}
+
+// promoted is Ben as an admin.
+func promoted() facts.Line {
+	ben := testkit.Accounts()[1]
+	ben.Admin = true
+	return facts.Line{Purpose: facts.SetAccount, Account: &ben}
+}
+
+func TestShowsBothSides(t *testing.T) {
+	c := one(t, merge(t, held(t, "a", testkit.Seed(t), promoted())))
+	if c.Title != `Change "Ben", account "2"` {
+		t.Errorf("got %s", c.Title)
+	}
+	var admin, name string
+	for _, line := range strings.Split(c.Text, "\n") {
+		switch fields := strings.Fields(strings.TrimPrefix(strings.TrimSpace(line), "* ")); {
+		case len(fields) == 3 && fields[0] == "admin":
+			admin = line
+		case len(fields) == 3 && fields[0] == "name":
+			name = line
+		}
+	}
+	if !strings.HasPrefix(admin, "  * ") || strings.Join(strings.Fields(admin)[2:], " ") != "no yes" {
+		t.Errorf("the change isn't marked: %q", admin)
+	}
+	if strings.Contains(name, "*") || strings.Count(name, `"Ben"`) != 2 {
+		t.Errorf("what stays: %q", name)
+	}
+	if !strings.Contains(c.Text, `Asked by "Ada", account "1"`) {
+		t.Errorf("got %s", c.Text)
+	}
+}
+
+// Whatever a server that was taken over says, the old side comes from signed lines.
+func TestServerCantHideAChange(t *testing.T) {
+	h := held(t, "a", testkit.Seed(t), promoted())
+	h.Accounts[1].Admin = true // "Ben has always been an admin"
+	other, _ := hybrid.GenerateKey()
+	forged := promoted()
+	h.Lines = append(h.Lines, testkit.SignWith(t, other, forged).Text)
+	w := merge(t, h)
+	if len(w.Problems) != 1 {
+		t.Errorf("the forged line: %q", w.Problems)
+	}
+	if c := one(t, w); !strings.Contains(c.Text, "* admin") {
+		t.Errorf("got %s", c.Text)
+	}
+
+	// Another server that knows better is enough.
+	seed := testkit.Seed(t)
+	ben := testkit.Accounts()[1]
+	ben.Email = "new@example.com"
+	newer := testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &ben})
+	behind, ahead := held(t, "a", seed, promoted()), held(t, "b", append(slices.Clone(seed), newer))
+	if c := one(t, merge(t, behind, ahead)); !strings.Contains(c.Text, `"new@example.com"`) {
+		t.Errorf("a newer line at another server isn't shown: %s", c.Text)
+	}
+}
+
+// What a server says is printed on a terminal and in a dialog.
+func TestNothingEscapesItsQuotes(t *testing.T) {
+	l := promoted()
+	l.Account.Attributes = map[string]string{"x": "\x1b[2J\n\u202eadmin  no\u200b"}
+	h := held(t, "a\x1b]0;\n", testkit.Seed(t), l)
+	h.Portal = "" // which would come from the command line
+	c := one(t, merge(t, h))
+	for _, r := range c.Title + c.Text {
+		if r != '\n' && (r < ' ' || r == 0x7f || r == '\u202e' || r == '\u200b') {
+			t.Errorf("%q gets through", r)
+		}
+	}
+	if strings.Contains(c.Text, "\nadmin") {
+		t.Error("a line break gets through")
+	}
+}
+
+// The hash names all that's shown, so that nothing can be swapped between showing and signing.
+func TestHashCoversWhatIsShown(t *testing.T) {
+	seed := testkit.Seed(t)
+	before := one(t, merge(t, held(t, "a", seed, promoted()))).Hash
+	if again := one(t, merge(t, held(t, "a", seed, promoted()))).Hash; again != before {
+		t.Error("the same change has another hash")
+	}
+	swapped := promoted()
+	swapped.Account.Apps = map[string][]string{"notes": {}}
+	if one(t, merge(t, held(t, "a", seed, swapped))).Hash == before {
+		t.Error("another change has the same hash")
+	}
+	ben := testkit.Accounts()[1]
+	ben.Name = "Benjamin"
+	newer := append(slices.Clone(seed), testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &ben}))
+	if one(t, merge(t, held(t, "a", newer, promoted()))).Hash == before {
+		t.Error("the same change of something else has the same hash")
+	}
+}
+
+func TestSignedChangeCounts(t *testing.T) {
+	seed := testkit.Seed(t)
+	w := merge(t, held(t, "a", seed, promoted()))
+	text, err := w.Sign(testkit.LineKey(), one(t, w))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := facts.Verify(testkit.LineKey().Public(), testkit.RPID, text)
+	if err != nil || l.Usable(time.Now()) != nil || l.Time <= seed[len(seed)-1].Time || !l.Account.Admin {
+		t.Errorf("got %+v, %v", l, err)
+	}
+	if left, _ := w.Changes(); len(left) != 0 {
+		t.Errorf("it's asked again: %+v", left)
+	}
+}
+
+// A hostile server may call itself what another one is called.
+func TestBaselineComesFromTheChosenAddress(t *testing.T) {
+	a, b := held(t, "a", nil), held(t, "b", nil)
+	b.Name, b.Accounts[1].Admin = "a", true
+	list, err := merge(t, a, b).Baseline("https://a.example.com", nil)
+	if err != nil || list.list.Accounts[1].Admin {
+		t.Errorf("got %+v, %v", list, err)
+	}
+}
+
+// What was signed about someone while a server waited is asked about, and what never was isn't.
+func TestBaselineShowsWhatItUndoes(t *testing.T) {
+	a := held(t, "a", nil)
+	a.Passkeys = []facts.Passkey{testkit.FakePasskey("1", "x"), testkit.FakePasskey("2", "y")}
+	a.Lines = []string{testkit.Sign(t, facts.Line{Purpose: facts.RemoveAccount, Who: "2"}).Text}
+	list, err := merge(t, a).Baseline("https://a.example.com", nil)
+	if err != nil || len(list.Differences) != 2 {
+		t.Fatalf("%+v, %v", list, err)
+	}
+	for _, d := range list.Differences {
+		if !strings.Contains(d.Text, `account "2"`) {
+			t.Errorf("got %s", d.Text)
+		}
+	}
+}
+
+func TestSameChangeAtTwoServersIsAskedOnce(t *testing.T) {
+	seed := testkit.Seed(t)
+	one(t, merge(t, held(t, "a", seed, promoted()), held(t, "b", seed, promoted())))
+}
+
+func TestUnblockLiftsWhatEveryServerKnows(t *testing.T) {
+	seed := testkit.Seed(t)
+	unblock := facts.Line{Purpose: facts.Unblock, Who: "2", Lifts: []string{"made up"}}
+	a, b := held(t, "a", seed, unblock), held(t, "b", seed)
+	a.Refusals = []facts.Refusal{{Kind: facts.Block, Account: "2", ID: "first"}}
+	b.Refusals = []facts.Refusal{{Kind: facts.Block, Account: "2", ID: "other"}, {Kind: facts.Block, Account: "1", ID: "ada's"}}
+	c := one(t, merge(t, a, b))
+	slices.Sort(c.line.Lifts)
+	if !slices.Equal(c.line.Lifts, []string{"first", "other"}) {
+		t.Errorf("it lifts %q", c.line.Lifts)
+	}
+}
+
+func TestWhatCantBeApproved(t *testing.T) {
+	taken := accounts.Account{ID: "9", Username: "ben", Name: "Eve", Email: "eve@example.com"}
+	machine := testkit.Accounts()[1]
+	machine.Email, machine.Machine = "", true
+	key, nobody := testkit.FakePasskey("2", "key"), testkit.FakePasskey("9", "key")
+	for name, l := range map[string]facts.Line{
+		"a name someone has":         {Purpose: facts.SetAccount, Account: &taken},
+		"a person as a machine":      {Purpose: facts.SetAccount, Account: &machine},
+		"removing nobody":            {Purpose: facts.RemoveAccount, Who: "9"},
+		"unblocking who isn't":       {Purpose: facts.Unblock, Who: "2"},
+		"a passkey for nobody":       {Purpose: facts.AddPasskey, Who: "9", Passkey: &nobody},
+		"a passkey for someone else": {Purpose: facts.AddPasskey, Who: "1", Passkey: &key},
+		"a baseline":                 {Purpose: facts.Baseline, Baseline: &facts.List{}},
+		"an invite":                  {Purpose: facts.Invite, Who: "2"},
+		"nothing":                    {},
+	} {
+		if changes, problems := merge(t, held(t, "a", testkit.Seed(t), l)).Changes(); len(changes) != 0 || len(problems) != 1 {
+			t.Errorf("%s: %+v, %q", name, changes, problems)
+		}
+	}
+	h := held(t, "a", testkit.Seed(t), facts.Line{Purpose: facts.AddPasskey, Who: "2", Passkey: &key})
+	h.Refusals = []facts.Refusal{{Kind: facts.RemovedPasskey, Account: "2", ID: key.Key()}}
+	if changes, _ := merge(t, h).Changes(); len(changes) != 0 {
+		t.Error("a passkey that was removed")
+	}
+}
+
+func TestNewPasskeySaysWhatItMeans(t *testing.T) {
+	key := testkit.FakePasskey("2", "key")
+	c := one(t, merge(t, held(t, "a", testkit.Seed(t), facts.Line{Purpose: facts.AddPasskey, Who: "2", Passkey: &key})))
+	if !strings.Contains(c.Text, "Approve only while this person is asking you now") {
+		t.Errorf("got %s", c.Text)
+	}
+}
+
+func TestMergeRefuses(t *testing.T) {
+	seed := testkit.Seed(t)
+	other := held(t, "b", nil)
+	other.RPID = "example.org"
+	late := held(t, "a", seed)
+	late.Now -= (2 * time.Minute).Milliseconds()
+	for name, all := range map[string][]*Held{"nobody": nil, "two deployments": {held(t, "a", seed), other}, "a clock that differs from all": {late}} {
+		if _, err := Merge(testkit.LineKey().Public(), all, time.Now()); err == nil {
+			t.Error(name)
+		}
+	}
+	// One server that lies about the time mustn't stop anyone.
+	if _, err := Merge(testkit.LineKey().Public(), []*Held{late, held(t, "b", seed)}, time.Now()); err != nil {
+		t.Error(err)
+	}
+	w := merge(t, held(t, "a", seed))
+	for portal, ok := range map[string]bool{testkit.Portal: true, "https://example.com": true, "https://example.org": false, "https://notexample.com": false} {
+		if err := w.InDomain(portal); (err == nil) != ok {
+			t.Errorf("%s: %v", portal, err)
+		}
+	}
+}
+
+func TestBaseline(t *testing.T) {
+	a, b := held(t, "a", nil), held(t, "b", nil)
+	a.Peers, b.Peers, a.Wait, b.Wait = []string{"b"}, []string{"a", "c"}, "wait-a", "wait-b"
+	a.Passkeys = []facts.Passkey{testkit.FakePasskey("1", "x"), testkit.FakePasskey("2", "y")}
+	b.Passkeys = a.Passkeys[:1]
+	eve := accounts.Account{ID: "4", Username: "eve", Name: "Eve", Email: "eve@example.com"}
+	a.Accounts = append(a.Accounts, eve)
+	if _, err := merge(t, a, b).Baseline("https://a.example.com", nil); err == nil || !strings.Contains(err.Error(), `--without "c"`) {
+		t.Errorf("a server that didn't answer: %v", err)
+	}
+	if _, err := merge(t, a, b).Baseline("https://c.example.com", []string{"c"}); err == nil {
+		t.Error("the list of a server that didn't answer")
+	}
+	w := merge(t, a, b)
+	list, err := w.Baseline("https://a.example.com", []string{"c"})
+	if err != nil || len(list.Differences) != 2 {
+		t.Fatalf("%+v, %v", list, err)
+	}
+	all, err := list.Change()
+	if err != nil || all.line.Baseline.Waits[0] != "wait-a" || all.line.Baseline.Waits[1] != "wait-b" || len(all.line.Baseline.Accounts) != 4 {
+		t.Fatalf("%+v, %v", all, err)
+	}
+	for _, d := range list.Differences {
+		if !list.Leave(d) || !list.Gone(d) {
+			t.Errorf("can't leave out: %s", d.Text)
+		}
+	}
+	less, err := list.Change()
+	if err != nil || less.Hash == all.Hash || len(less.line.Baseline.Accounts) != 3 || len(less.line.Baseline.Passkeys) != 1 {
+		t.Errorf("%+v, %v", less, err)
+	}
+
+	// What only the other one has can't be left out, since nothing of it goes in.
+	list, err = w.Baseline("https://b.example.com", []string{"c"})
+	if err != nil || len(list.Differences) != 2 || list.Leave(list.Differences[0]) {
+		t.Errorf("%+v, %v", list, err)
+	}
+	if !w.Same(merge(t, a, b)) {
+		t.Error("another look finds something else")
+	}
+	changed := held(t, "b", nil)
+	changed.Peers, changed.Wait, changed.Passkeys = b.Peers, b.Wait, a.Passkeys
+	if merge(t, a, changed).Same(w) {
+		t.Error("a change between looking and signing goes unnoticed")
+	}
+}
+
+func TestParseServer(t *testing.T) {
+	for text, ok := range map[string]bool{
+		"https://account.example.com": true, "https://account.example.com/": true, "https://account.example.com=http://localhost:8080": true,
+		"https://account.example.com=http://127.0.0.1:8080": true, "http://account.localhost:8080": true, "https://account.example.com=https://other.example.net": true,
+		"https://account.example.com=http://host.containers.internal:8080": true, "https://account.example.com=http://evil.internal:8080": false,
+		"http://account.example.com": false, "https://account.example.com=http://example.net": false, "https://account.example.com/path": false,
+		"account.example.com": false, "": false, "https://u:p@account.example.com": false, "ftp://localhost": false,
+	} {
+		if s, err := ParseServer(text); (err == nil) != ok {
+			t.Errorf("%q: %+v, %v", text, s, err)
+		}
+	}
+}
+
+func TestRequest(t *testing.T) {
+	text, err := WriteRequest(*held(t, "a", testkit.Seed(t), promoted()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := ReadRequest(text[:50] + "\n  " + text[50:] + "\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	one(t, merge(t, read))
+	for _, bad := range []string{"", "nonsense", text[1:], text[:len(text)-10], requestPrefix} {
+		if _, err := ReadRequest(bad); err == nil {
+			t.Errorf("%.30q", bad)
+		}
+	}
+}

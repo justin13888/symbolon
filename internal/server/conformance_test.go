@@ -22,7 +22,7 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 
-	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
@@ -81,9 +81,7 @@ func (s *site) suiteApps(t *testing.T) (basic, strict fields) {
 			"jwks": jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: private, KeyID: id, Algorithm: "EdDSA", Use: "sig"}}},
 		}
 	})
-	if err := s.store.SetAccount(t.Context(), ada, store.Line{ID: "suite", Created: time.Now().UnixMilli()}); err != nil {
-		t.Fatal(err)
-	}
+	s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &ada})
 	return basic, strict
 }
 

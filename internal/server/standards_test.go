@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/justin13888/symbolon/internal/line"
+	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
@@ -228,7 +228,7 @@ func TestWhatTokensSay(t *testing.T) {
 	}
 	ada := testkit.Accounts()[0]
 	ada.Apps["notes"], ada.Attributes = nil, nil
-	s.use(t, line.Line{Purpose: line.SetAccount, Account: &ada})
+	s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &ada})
 	answer, _, id = s.tell(t, b.open(b.begin("scope", "openid profile"), session))
 	_, info = s.userinfo(t, answer["access_token"].(string))
 	for _, claims := range []fields{id, info} {
