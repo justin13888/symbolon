@@ -5,15 +5,14 @@
 ![Signing in to an app, and the portal](docs/screenshot.jpg)
 
 - **Apps come from a file.** Nothing at runtime can add one.
-- **Accounts change by signed lines.** Each is made offline, pasted into the portal, and works once, for minutes. The
-  server can't make a valid one, and an old one can't undo a later change.
-- **One portal** for people to manage their passkeys and sessions, and for admins to block someone.
+- **Accounts and passkeys need a signature.** An admin fills in a form in the portal, and `symbolon approve` shows the change on another
+  machine, asks, and signs it. No server can make a valid one.
+- **A portal** for people to manage their passkeys and sessions, and for admins to edit accounts and block someone.
 - **Machines** get short tokens for one app, in return for a secret that ends.
 - **Apps prove themselves with a key,** push their requests and bind their tokens to a key, as [FAPI 2.0](docs/standards.md) asks. One
   that can't needs a named exception.
-- **A second server** can get a signed copy of the accounts. It can't change them, and has its own signing key.
-- **Passkeys can't differ between servers:** only the portal adds or removes them. The second server has no portal, and
-  each copy replaces the last one whole, so it can be behind but never different.
+- **Several servers** can serve the same people. Each works alone, and none believes another: a hostile one can lock people out everywhere,
+  but lets nobody in elsewhere.
 
 ## Run
 
@@ -34,23 +33,33 @@ whom it trusts with what, how to swap versions, how to verify an image, and what
 
 ## Accounts
 
-Whoever holds the line key signs each change, on any machine. Paste the line into the portal's `/line` page.
+An admin changes, adds or removes an account in the portal. That changes nothing yet: it waits there for 30 minutes. Then, on a
+machine that has the line key:
 
 ```sh
-symbolon line --key line.key --portal https://account.example.com set-account ada.toml
-symbolon line --key line.key --portal https://account.example.com add-passkey ada@example.com
+symbolon approve --key line.key --server https://account.example.com --server https://account2.example.com
 ```
 
-| Command | The line |
-| --- | --- |
-| `set-account` | Saves an account, new or changed, from a file like [`account.example.toml`](account.example.toml) |
-| `add-passkey` | Adds a passkey: the first one, or after losing one |
-| `start-over` | Replaces every passkey with a new one, and lifts a block: after a theft |
-| `unblock` | Lifts a block |
-| `remove-account` | Removes an account with everything it has |
+It fetches what waits at every portal, shows old and new side by side from signatures it checked itself, asks about each change, and sends what
+it signed to all of them. The portal's page then goes on by itself. **A new passkey needs this too.** Approve one only while that person is asking
+you: whoever holds it can be them.
 
-A line that lets someone in, `add-passkey` or `start-over`, works for 5 minutes, and the others for 30. `--valid` sets
-another time, up to 30 minutes.
+| Option | For |
+| --- | --- |
+| `--key -` | Reading the key from standard input |
+| `--server https://account.example.com=http://localhost:8080` | A portal that's reached in another way, such as a tunnel |
+| `--show`, then `--approve HASH` | A program that asks in a dialog of its own |
+| `--request FILE` | A request that was copied from the portal, if it can't be reached. Prints the line to paste at `/line` |
+| `--baseline https://account.example.com` | Signing every account and passkey at once, after an upgrade or with a new line key |
+
+**With no account yet, or nobody who can sign in,** sign a line and paste it at the portal's `/line` within 30 minutes:
+
+```sh
+symbolon line --key line.key --rp-id example.com set-account ada.toml        # like account.example.toml
+symbolon line --key line.key --rp-id example.com invite ada@example.com      # lets them make a passkey, which then waits for approval
+```
+
+`invite --start-over` replaces all their passkeys and lifts a block, and `remove-account` takes an account's ID.
 
 ## Secrets
 
@@ -63,7 +72,7 @@ the secret itself. Don't choose one yourself: the hash protects only a random on
 ## Machines
 
 A machine has an account with the hash of its secret. The machine trades it for a token that
-lasts 10 minutes and works at one app. Use one account per server: a secret works at both.
+lasts 10 minutes and works at one app. Use one account per server: a secret works at all of them.
 
 ```sh
 curl -u backup:SECRET -d grant_type=client_credentials -d audience=notes https://auth.example.com/oauth/token
@@ -79,23 +88,22 @@ are for as its `audience`. That server asks `/oauth/introspect` about each token
 what for. To any other app that asks, the token is worth nothing. Whoever holds one can read `/userinfo` with it, and end a
 public app's access at `/oauth/revoke`, which is where an app gives up its own.
 
-## Second server
+## Several servers
 
-The portal sends the copy on every change and once a minute, and shows everyone signed in whether the second server answers
-and has every change. First, each side proves who it is:
+Each has its own name, signing keys, apps and sessions, and the same `rp_id` and `line_key`. They tell each other about accounts, passkeys and blocks
+at once, and check on each other every minute. Everyone signed in sees whether each server answers and has every change.
+[`docs/peers.md`](docs/peers.md) has the rules, and what an attacker can do with each part.
 
-- **The replica** signs the connection with its own key, which the portal's configuration names. Until then the portal
-  sends nothing, so a wrong address, a redirected name or someone in between learns nothing.
-- **The portal** signs the connection the same way, and each copy for that one replica. The replica takes nothing from
-  anyone else, and refuses an older copy.
+- **Both ends prove who they are,** by signing the connection with a key that the other's configuration names. Until then nothing is sent.
+- **Each checks the line key's signature** on whatever lets someone in, whoever passed it on. A block or a removed passkey needs none, and wins.
 
 Both signatures are Ed25519 and ML-DSA-65 together, and the link is TLS 1.3 with X25519MLKEM768 only. It uses no
 certificate authority: its certificate is a throwaway, classical, and trusted by neither side. Anyone who can reach
-the replica's port can get a proof of who it is, but nothing else, so open it to the portal only.
+the port can get a proof of who the server is, but nothing else, so open it to the other servers only.
 
 ```sh
-symbolon keygen hybrid > own.key   # on each server, its own
-symbolon public --key own.key      # goes in the other server's configuration
+symbolon keygen hybrid > link.key   # on each server, its own
+symbolon public --key link.key      # goes in the others' configurations
 ```
 
 ## Develop
@@ -114,11 +122,12 @@ symbolon public --key own.key      # goes in the other server's configuration
 | `accounts` | What an account is |
 | `config` | The server and its apps |
 | `hybrid` | Ed25519 and ML-DSA-65 signatures, both required |
-| `line` | Signed lines |
+| `facts` | Signed lines, what only keeps people out, and what they come to together |
+| `approve` | What `symbolon approve` fetches, checks, shows and signs |
 | `store` | SQLite: accounts, passkeys, sessions, grants |
 | `passkey` | WebAuthn ceremonies |
 | `provider` | OpenID Connect, on `zitadel/oidc`, and tokens for machines |
-| `snapshot` | The copy to the second server, and the link it takes |
+| `peers` | What servers tell each other, and the link it takes |
 | `web` | The pages' API, on `huma` |
 
 `docs/standards` holds the standards as published. A test fails if one changes, or if `docs/standards.md` names a test that isn't there.

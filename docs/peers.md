@@ -1,7 +1,6 @@
-# Peers: a design
+# Peers
 
-> **Not built yet.** This describes the version after 0.5. It replaces the portal and its replica with servers that are all alike, and lets an
-> admin edit accounts in the portal, with each change approved on another machine.
+How servers for the same people share accounts, passkeys and blocks without believing each other, and how a change is approved.
 
 ## What it's for
 
@@ -10,8 +9,7 @@
   account there.
 - **One command approves.** It shows what would change, asks, signs and sends. The key never leaves the machine it runs on.
 
-**The line key decides who gets in.** Today a server believes the portal that a passkey is someone's. From now on each server checks the line key's
-signature on it.
+**The line key decides who gets in.** Each server checks its signature on every account and passkey.
 
 ## What the servers share
 
@@ -30,7 +28,7 @@ A set of facts, of two kinds. Two servers that hold the same facts come to the s
 
 Facts that let someone in are signed, and each server checks the signature itself. Each names the deployment's `rp_id`, so another deployment with the same key can't use it, and names accounts by their ID.
 Facts that only keep someone out aren't signed, so a server can always act at once. Sessions, tokens, codes and signing keys are no facts: they stay on their server. So does the
-name that someone gives a passkey later.
+name that someone gives a passkey later: its first one goes with it.
 
 ## The rules
 
@@ -54,7 +52,7 @@ still more. So none is dropped without an admin lifting that one knowingly. An `
 
 **What's forgotten** changes nothing: a `set-account` that has a newer one, and what a `baseline` replaced, but for the blocks it lifted.
 
-**Sign counters** aren't kept today, since passkeys that are synced between devices have none. Nothing changes: a copied hardware key isn't noticed, on one server or several.
+**Sign counters** aren't kept, since passkeys that are synced between devices have none. A copied hardware key isn't noticed, on one server or several.
 
 **Issuers stay apart.** Each server has its own name, signing keys, apps and sessions. An ID token of one is worth nothing at an app of another. A passkey's answer counts only
 at the server whose page asked for it.
@@ -72,7 +70,7 @@ and a Cancel. There's at most one for each account, and another has to wait unti
 | Someone without one | A link that works once, for 30 minutes. An admin makes it in the portal, confirmed with their passkey |
 | Nobody can sign in | `symbolon line invite`, signed and pasted at `/line`. It allows making a passkey, as the link does, and lets nobody in by itself |
 
-The page then waits, and goes on by itself once it's approved. The pending passkey goes away if its account is blocked, or if the passkey or session that allowed it ends.
+The page then waits, and goes on by itself once it's approved. The pending passkey goes away if its account is blocked, or if the passkey that allowed it is removed.
 
 **`symbolon approve`** takes the line key on standard input, and the address of every server's portal:
 
@@ -91,14 +89,14 @@ change from the others.
 **For a dialog,** another program can ask the question: `--show` prints the changes, each with the SHA-256 of its kind, old side and new side. `--approve HASH` fetches again, and signs only what has
 that hash.
 
-**Without a way to a server,** `/line` gives the pending change as text, `symbolon approve --request FILE` prints the signed line, and it's pasted at `/line`, on any server. `symbolon line` still signs `set-account` and
+**Without a way to a server,** the portal gives the pending change as text, `symbolon approve --request FILE` prints the signed line, and it's pasted at `/line`, on any server. `symbolon line` still signs `set-account` and
 `remove-account` with no pending change.
 
 **A block or a removed passkey needs no approval,** so it goes only to the server it was made on, and from there to the others. If that server may be hostile, look at another's portal too.
 
 ## How servers talk
 
-Each has a list of the others, with their public keys. The link stays as it is: TLS 1.3 with a hybrid key exchange, on which both ends prove their key by signing a value that only this
+Each has a list of the others, with their public keys. The link is TLS 1.3 with a hybrid key exchange, on which both ends prove their key by signing a value that only this
 connection has.
 
 Once a minute, and after each change, a server sends each other one the hash of its facts, without unsigned ones about what it doesn't know. If the other's hash differs, both send all their facts. The answer also has the other's sessions, for the portal
@@ -145,18 +143,18 @@ a new passkey, for those whose passkeys it removed.
 
 ## From 0.5, and back
 
-The new version adds tables and changes none. It keeps the present ones filled with the result of the facts, so an older version can use them, and saves their hash, without the names and last use of passkeys. **If the tables don't
+0.6 adds tables and changes none. It keeps the present ones filled with the result of the facts, so an older version can use them, and saves their hash, without the names and last use of passkeys. **If the tables don't
 match it, an older version wrote them, and the server waits for a `baseline`.** It checks that in every transaction that writes either. It also waits if its `line_key` changes. While it waits:
 
-- It works from the tables, as 0.5 did, and never fills them from signed facts. An older process that still runs during the swap loses nothing.
-- Signed facts are kept and passed on, and count for nothing here yet, but for the blocks they lift. So an old one can't undo what 0.5 did.
+- It works from the tables, as 0.5 did. No signed fact gives anyone an account or passkey there. An older process that still runs during the swap loses nothing.
+- Signed facts are kept and passed on, and count for nothing here yet, but for the blocks they lift, which go from the tables at once. So an old one can't undo what 0.5 did.
 - Blocks and removed passkeys count at once, here and at the others. They're written to the tables too, so they also keep people out of an older version. A block that 0.5 made becomes a fact.
 - The portal says that it waits, and takes no other change.
 
 **Each wait has a random ID, and only a `baseline` that names it ends it.** So one from before can't, whoever sends it. The ID is a new one whenever the tables changed since they were last checked, also during a
 wait, and the server checks in the same transaction that takes the `baseline`. So nothing that 0.5 did after the list was fetched is lost: the wait goes on, and the command says so.
 
-`symbolon approve --baseline ADDRESS` makes one. Without that option the command never signs one, whatever a server offers. It takes the accounts and passkeys from the server at that address, and the waits from all. Then:
+`symbolon approve --baseline URL` makes one. Without that option the command never signs one, whatever a server offers. It takes the accounts and passkeys from the server at that address, and the waits from all. Then:
 
 - **Every server must answer.** Each names the others in its list, and the command refuses if one of those wasn't given. For one that's gone, or has no portal, `--without NAME` says so, and then its changes may be lost.
 - **It lists every account in full, and every passkey with its date.**
@@ -182,7 +180,7 @@ unblocked is blocked again until an `unblock`, since 0.5 leaves nothing that pro
 
 **A database from a backup** that's older than the upgrade waits too, with accounts that were removed since. If another server has the facts, start with an empty one instead.
 
-## What goes
+## What went
 
 - The replica's setup, its signed copies, and `max_staleness`: a server that stops when the others are gone doesn't work alone.
 - The list of used lines, and the times that kept an old line from undoing a block.

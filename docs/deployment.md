@@ -7,8 +7,8 @@ What symbolon assumes, what it needs from where it runs, and what each failure c
 1. **Strict by default.** Each weaker option has its own named setting. `symbolon check` prints a warning for each one in
    use, and the server logs them when it starts.
 2. **Nothing half-configured runs.** An unknown setting, a missing key or a malformed hash stops the server from starting.
-3. **Apps and keys change only by a deploy, accounts only by signed lines.** The portal can add and remove passkeys, end
-   sessions and block people. It can't create an account, change one or unblock one without a line.
+3. **Apps and keys change only by a deploy, accounts and passkeys only with the line key.** The portal can end sessions, block people and
+   remove passkeys. It can ask for the rest, and only a signature by the line key makes it so.
 4. **Secrets are stored as hashes,** so reading the configuration or the database lets nobody in. Only the key files are
    secret.
 
@@ -40,32 +40,25 @@ session: the sign-in for apps lasts as configured.
 | The database | Sign-ins, renewals and token checks fail. Apps get a server error, not "this session has ended" |
 | A flood of sign-ins | A few wait, and the rest get an error at once |
 | The whole server | Apps keep the sessions they have until they next renew. Nobody new gets in |
-| The replica, or the way to it | The portal works as before. Changes wait |
-| The portal, or the way to the replica | The replica works from its last copy. Someone blocked since then still gets in there. With `max_staleness`, it refuses sign-ins, machines and renewals once its copy is older than that |
-| What answers for the replica can't prove it | The portal sends nothing |
+| The other servers, or the way to them | Each works as before, and takes changes. Someone blocked elsewhere since then still gets in here |
+| What answers for another server can't prove it | Nothing is sent to it |
 
-A replica takes no copy older than its last. If it took one while a clock was ahead, it refuses all later ones until that
-time has passed, and with `max_staleness` it also refuses sign-ins. Correct the clock and wait, or start the replica with an empty
-database: the next copy fills it, and people sign in there again.
-
-`max_staleness` is off by default, since it turns a long portal outage into an outage of the replica. Without it, alert on
-the copy's age.
+A server that starts asks the others first, for up to 10 seconds. Alert on a server that's not in step for longer than an outage you know of.
 
 ## Who is trusted with what
 
 | What an attacker gets | What they can do |
 | --- | --- |
-| **The line key** | Become anyone, through the portal. Keep it off every server |
-| **The portal's host** | Become anyone at every app of both servers: it signs tokens for its own, and copies for the replica |
-| **The replica's host** | Become anyone at the replica's apps, not at the portal's. They also see any machine secret that's sent there, so give a machine one account per server |
+| **The line key** | Become anyone, everywhere. Keep it off every server |
+| **One server's host** | Become anyone at that server's apps. At the others: lock people out, but let nobody in. They also see any machine secret that's sent there, so give a machine one account per server. [`peers.md`](peers.md#who-can-do-what) has the whole list |
 | **A signing key** | Make ID tokens for that server's apps, until it's replaced and the apps have fetched the new keys |
 | **The proxy** | Use what passes through while they have it: cookies, codes, secrets. Not the keys |
 | **The domain or its DNS** | Get a certificate and be the proxy. A passkey used there can be passed on to the real server |
 | **Another name under `rp_id`** | No sign-in: only the server's own pages are accepted. It can get a browser to drop passkeys |
 | **A copy of the database** | Read names, emails, groups, attributes and who was signed in. Nothing in it signs anyone in: cookies, codes, tokens and secrets are hashed, and session and request IDs work only with the browser's cookie |
-| **A way to write the database** | Become anyone at that server's apps, and from the portal's, at the replica's too |
+| **A way to write the database** | The same as with that server's host, but for its signing keys |
 | **An app's key or secret** | Act as the app: use a code or refresh token stolen from it, and check machine tokens for it. It signs nobody in |
-| **A machine's secret** | Be that machine, at both servers, until the secret ends |
+| **A machine's secret** | Be that machine, at every server, until the secret ends |
 | **This repository or GitHub's builds** | Everything. Deploy by digest, and read what you deploy |
 
 ## What the deployment must provide
@@ -77,13 +70,12 @@ the copy's age.
 - **An honest `X-Forwarded-For`.** Security events log the client's address. List the proxy in `trusted_proxies`, or the
   events show the proxy's. From a listed peer, the last address that isn't listed counts, so the proxy must add the one it
   sees at the end or replace the header. Never list a range that others can connect from.
-- **Private ports.** The internal port (`:9090`) has no sign-in: only the monitor may reach it. Only the portal may reach the
-  replica's `:9443`.
+- **Private ports.** The internal port (`:9090`) has no sign-in: only the monitor may reach it. Only the other servers may reach
+  `:9443`.
 - **Random secrets.** `symbolon keygen secret` makes one. Its hash is a plain SHA-256, which is safe only for a random secret
   of 32 bytes or more.
-- **Correct clocks, also at apps.** What an app signs is refused if it's more than 30 seconds ahead, or a proof if it's over a minute old. A line signed more than 5 seconds ahead of the portal's clock is refused, and so is a copy more than 2 minutes
-  off the replica's. Lines count in the order they were signed, so a block made while the portal's clock was ahead holds lines
-  off until then.
+- **Correct clocks, also at apps.** What an app signs is refused if it's more than 30 seconds ahead, or a proof if it's over a minute old. A line
+  signed over a minute ahead of a server's clock is refused there. Between servers, no clock decides anything.
 - **A local disk.** SQLite isn't safe on a network file system. One server uses one file, except during a swap.
 - **Backups** of the database and the key files. Copy the database with a file system snapshot or SQLite's own backup, not
   file by file: the newest changes are in the `-wal` file beside it.
@@ -95,13 +87,12 @@ passkeys and accounts that were removed. Before anyone can reach it:
 
 1. Stop the server, put the backup back, remove any `-wal` and `-shm` file that isn't the backup's own, and run
    `symbolon end-sessions --config FILE`. It ends every session and token on this server, so everyone signs in again.
-2. Start it where only you can reach it. Repeat every block, `remove-account`, `start-over` and `set-account` since, and
-   remove each passkey that was removed since. A person can do that only themselves, so use `start-over` if the passkey was
-   stolen.
-3. Wait until the lines signed since the backup have expired, at most 30 minutes: the server has forgotten which were used, and which of the apps' proofs.
+2. Start it. If another server has the facts, it fetches all of them before it answers anyone, and it's done.
+3. If there's no other, start it where only you can reach it. Repeat every block, removal and other change since. An account's owner removes their
+   own passkeys, so use `start-over` if one was stolen.
+4. Wait until the lines signed since the backup have expired, at most 30 minutes: the server has forgotten which links were made with one, and which of the apps' proofs were used.
 
-A restored portal sends its accounts to the replica as soon as it starts, so stop the replica until step 2 is done. If it's the replica that was restored, do step 1 and wait for a
-copy, which brings the rest up to date.
+With several servers, an empty database is better than an old one: it fills itself from the others.
 
 ## Swapping versions
 
@@ -129,6 +120,7 @@ symbolon check --without-keys --config FILE
 
 | Upgrade | What people notice |
 | --- | --- |
+| 0.5 to 0.6 | Nothing. Changes of accounts and new passkeys wait for the step in [From 0.5 to 0.6](#from-05-to-06) |
 | 0.4 to 0.5 | Access tokens from the other version don't work, so an app may need to renew, and a sign-in during the swap may need a second try. Everyone stays signed in |
 | 0.3 to 0.4 | Access tokens from the other version don't work, so a sign-in during the swap may need a second try. Portal sign-ins over 15 minutes old end; apps stay signed in |
 | 0.4.0 to 0.4.1 | An app that asks for a fresh passkey (`prompt=login` or `max_age`) may ask for it twice during the swap. A `/line` page that was already open needs a reload |
@@ -142,10 +134,37 @@ Change `portal.url` to any other name under `rp_id`. Point DNS and the proxy at 
 | Stays | Ends |
 | --- | --- |
 | Accounts, passkeys and blocks | Sign-ins to the portal. People sign in there again, with the same passkey |
-| Sign-ins and tokens of every app | Lines signed for the old name. Sign with `--portal` and the new one |
-| The replica's configuration, which doesn't name the portal | The old address: symbolon answers 421 there. The proxy can redirect it |
+| Sign-ins and tokens of every app | The old address: symbolon answers 421 there. The proxy can redirect it |
+| Signed lines, which are for the `rp_id` | Links for new passkeys that weren't used yet |
 
 Apps' `redirect_uris` don't change either: those are the apps' own, and the issuer keeps its name.
+
+### From 0.5 to 0.6
+
+**A portal and its replica become servers that are alike.** 0.4.1 can go straight to 0.6 in the same way, with the steps for 0.5 below as well.
+
+| Setting | From | To |
+| --- | --- | --- |
+| The line key | `portal.line_key` | `line_key`, at the top, on both |
+| The portal | `[portal]` with `[portal.replica]`, on one | `[portal]` with only `url`, on each |
+| This end of the link | `portal.replica.key`, or `replica.listen` and `replica.key` | `[link]` with `listen` and `key`, on each. The same keys will do |
+| The other end | The rest of `[portal.replica]`, and `replica.portal_key` | `[[peer]]`, on each |
+| `max_staleness` | A choice | Gone: each server works alone |
+
+1. Give the second portal a name under `rp_id`, with the proxy in front of it, and open each server's `:9443` to the other.
+2. Upgrade both, in any order. **Everyone stays signed in, and both serve as before.** Each says that it waits, and takes no changes but blocks and removed passkeys.
+3. Run `symbolon approve --baseline` with the address of the former portal, and `--server` for both. It asks about each thing the two don't agree on, then
+   about the whole list. Both then work from what it signed. **Nobody makes a new passkey.**
+
+**If the two didn't talk before the upgrade,** the list of the former portal counts. **Going back** is the older version with its configuration, on both, at any time: the database
+suits both. Upgrading again takes a new baseline.
+
+| Changed | From | To |
+| --- | --- | --- |
+| `symbolon line` | `--portal`, with `add-passkey`, `start-over`, `unblock` | `--rp-id`, with `invite`. Unblocking is in the portal. `remove-account` takes only an ID |
+| Metrics | `symbolon_delivery_*`, `symbolon_state_*_timestamp_seconds` | `symbolon_peer_*`, `symbolon_waiting` |
+| Events | `snapshot_*`, `stale_replica` | `peer_*`, `change_asked`, `approver_refused` |
+| Paths, if the proxy lists them | | `/approver` and `/join`, on a portal |
 
 ### From 0.4 to 0.5
 
@@ -239,21 +258,20 @@ Scrape `/metrics` on the internal port.
 | `symbolon_signing_key_info{kid,alg}` | Each signing key it loaded |
 | `symbolon_events_total{event}` | Security events since the start. Each is also a JSON log line with the account's ID and the client's address |
 | `symbolon_machine_secret_expires_timestamp_seconds{account}` | When the machine's last secret ends |
-| `symbolon_state_info{hash}` | Names the accounts, passkeys and blocks. Equal on both servers once a copy has arrived |
-| `symbolon_state_changed_timestamp_seconds` | Portal: when they last changed |
-| `symbolon_state_delivered_timestamp_seconds` | Portal: from when the last copy is that the replica took. If it's older than the last change, the replica is behind |
-| `symbolon_state_applied_timestamp_seconds` | Replica: from when its copy is, by the portal's clock. `time()` minus this is its age, normally under a minute |
-| `symbolon_delivery_attempt_timestamp_seconds` | Portal: when it last tried. If it stands still, the portal is what's broken |
-| `symbolon_delivery_result{result}` | Portal: 1 for how that went, 0 for the rest |
+| `symbolon_state_info{hash}` | Names what the server was told about accounts, passkeys and blocks. Equal on every server once they're in step |
+| `symbolon_peer_in_step{peer}` | 1 if that server had the same when it last answered |
+| `symbolon_peer_attempt_timestamp_seconds{peer}` | When this one last tried. If it stands still, this server is what's broken |
+| `symbolon_peer_result{peer,result}` | 1 for how that went, 0 for the rest |
+| `symbolon_waiting`, `symbolon_peer_waiting{peer}` | 1 if that server waits for `symbolon approve --baseline` |
+| `symbolon_clashes` | Accounts that can't be used, since another has the same username or email. Change one of each |
 
 | `result` | Look at |
 | --- | --- |
-| `delivered` | Nothing |
-| `unreachable` | The network, the firewall, or whether the replica runs |
-| `unproven` | The address and `replica_key`. If both are right, something else is answering for the replica |
-| `refused` | The replica's log: the portal's key, the clocks or the issuer |
-| `empty` | The portal has no accounts, so it sent nothing. Is this the right database? |
-| `failed` | The portal's log |
+| `reached` | Nothing |
+| `unreachable` | The network, the firewall, or whether that server runs |
+| `unproven` | The address and `key` of that `[[peer]]`. If both are right, something else is answering for it |
+| `refused` | The other server's log: this one's key or issuer |
+| `failed` | This server's log |
 
 Alert on any increase of these events:
 
@@ -263,8 +281,7 @@ Alert on any increase of these events:
 | `code_replayed` | A code was used twice |
 | `proof_replayed` | Something an app signed, to prove itself or a key, arrived twice: it was copied, or the app sends the same one again |
 | `line_refused` | Someone tried a whole line that's expired, used, forged or out of order. Text that isn't a line counts as `line_malformed`, which needs no alert: anyone can send it |
-| `snapshot_refused` | Something other than the portal talks to the replica, or the clocks differ |
-| `stale_replica` | The replica turned someone away for its old copy |
+| `peer_refused` | Something that isn't one of the other servers talks to this one as if it were |
 | `internal_error` | A fault of symbolon's or of its disk |
 
 ### What is really used
