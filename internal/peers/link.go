@@ -64,11 +64,16 @@ func binding(state tls.ConnectionState) ([]byte, error) {
 	return state.ExportKeyingMaterial(bindingLabel, nil, 32)
 }
 
+// maxHeader bounds the start of an answer.
+const maxHeader = 32 << 10
+
 // link is a connection to a peer, which has proven its key on it.
 type link struct {
 	conn   net.Conn
 	reader *bufio.Reader
-	bound  []byte
+	// left is how much more the peer may send.
+	left  *io.LimitedReader
+	bound []byte
 }
 
 // dial connects to a peer, and fails unless it proves that it holds key. Nothing is sent before that but the
@@ -81,7 +86,8 @@ func dial(ctx context.Context, address string, key *hybrid.PublicKey) (*link, er
 		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	// The peer may be hostile, so all it can ever send is bounded.
-	l := &link{conn: conn, reader: bufio.NewReader(io.LimitReader(conn, 3*maxSize))}
+	left := &io.LimitedReader{R: conn}
+	l := &link{conn: conn, reader: bufio.NewReader(left), left: left}
 	if l.bound, err = binding(conn.(*tls.Conn).ConnectionState()); err == nil {
 		var proof []byte
 		if proof, err = l.exchange(ctx, http.MethodGet, nil, nil); err == nil {
@@ -111,17 +117,19 @@ func (l *link) exchange(ctx context.Context, method string, header http.Header, 
 	if err := request.Write(l.conn); err != nil {
 		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
 	}
+	l.left.N = maxHeader
 	response, err := http.ReadResponse(l.reader, request)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
+		return nil, fmt.Errorf("%w: no answer in HTTP", errUnreachable) // the error quotes it, and it goes into the log
 	}
 	defer response.Body.Close() //nolint:errcheck // nothing is written
+	l.left.N = 2 * maxSize      // with what chunks add
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: status %d", errRefused, response.StatusCode)
 	}
 	answer, err = io.ReadAll(io.LimitReader(response.Body, maxSize))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errUnreachable, err)
+		return nil, fmt.Errorf("%w: the answer broke off", errUnreachable)
 	}
 	return answer, nil
 }

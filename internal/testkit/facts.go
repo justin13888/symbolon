@@ -1,6 +1,8 @@
 package testkit
 
 import (
+	"crypto/sha256"
+	"encoding/base32"
 	"encoding/json"
 	"sync"
 	"testing"
@@ -59,4 +61,10 @@ func Seed(t testing.TB) []facts.Line {
 func FakePasskey(person, id string) facts.Passkey {
 	raw, _ := json.Marshal(map[string][]byte{"id": []byte(id), "publicKey": []byte("public " + id)}) // bytes always marshal
 	return facts.Passkey{ID: []byte(id), Person: person, Name: id, Credential: string(raw), Created: 1}
+}
+
+// BlockID returns an ID in the form of a block's, for a name that's easy to read.
+func BlockID(name string) string {
+	sum := sha256.Sum256([]byte(name))
+	return base32.StdEncoding.EncodeToString(sum[:])[:26]
 }

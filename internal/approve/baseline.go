@@ -28,8 +28,9 @@ type Baseline struct {
 	Unheard []string
 	list    facts.List
 	// others are the waits of those that weren't asked, by name, as the chosen server heard them.
-	others map[string]string
-	world  *World
+	others  map[string]string
+	without []string
+	world   *World
 }
 
 // Baseline takes the list from the server with this portal. Every server that another one names must have answered, or be
@@ -46,7 +47,7 @@ func (w *World) Baseline(portal string, without []string) (*Baseline, error) {
 	if from == nil {
 		return nil, fmt.Errorf("%s didn't answer", portal)
 	}
-	b := &Baseline{world: w, others: map[string]string{}, list: facts.List{Accounts: from.Accounts, Passkeys: from.Passkeys}}
+	b := &Baseline{world: w, others: map[string]string{}, without: without, list: facts.List{Accounts: from.Accounts, Passkeys: from.Passkeys}}
 	for _, h := range w.Held {
 		for _, p := range h.Peers {
 			if !slices.Contains(answered, p) {
@@ -153,9 +154,8 @@ func (b *Baseline) Change() (*Change, error) {
 			}
 		}
 	}
-	names := slices.Sorted(maps.Keys(b.others))
-	for _, name := range names {
-		text = append(text, "It also ends the wait of "+show(name)+", which wasn't asked.")
+	for _, name := range b.without {
+		text = append(text, "If "+show(name)+" waits, this ends it. It wasn't asked.")
 	}
 	list := b.list
 	c.line = facts.Line{Audience: b.world.RPID, Purpose: facts.Baseline, Baseline: &list}
@@ -164,9 +164,9 @@ func (b *Baseline) Change() (*Change, error) {
 	}
 	c.Text = strings.Join(text, "\n")
 	// The waits of the others stay out of the hash, or one of those servers could stop this for ever by changing its own.
-	raw, err := json.Marshal([]any{c.line.Content(), names, b.Differences, b.world.set.Latest()})
+	raw, err := json.Marshal([]any{c.line.Content(), b.without, b.Differences, b.world.set.Latest()})
 	list.Waits = slices.Clone(list.Waits)
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(b.others)) {
 		list.Waits = append(list.Waits, b.others[name])
 	}
 	sum := sha256.Sum256(raw)
@@ -174,9 +174,10 @@ func (b *Baseline) Change() (*Change, error) {
 	return c, err
 }
 
-// Same reports whether another look at the servers found what this one did, for all that a baseline replaces.
+// Same reports whether another look at the servers found what this one did, for all that a baseline replaces. Refusals aren't
+// among it, and a hostile server could stop the list by making more.
 func (w *World) Same(other *World) bool {
-	if len(w.Held) != len(other.Held) || w.set.Hash() != other.set.Hash() {
+	if len(w.Held) != len(other.Held) || (&facts.Set{Lines: w.set.Lines}).Hash() != (&facts.Set{Lines: other.set.Lines}).Hash() {
 		return false
 	}
 	for i, h := range w.Held {

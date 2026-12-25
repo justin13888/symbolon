@@ -2,8 +2,10 @@ package peers
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
@@ -205,6 +207,35 @@ func TestPeerIsNotTrusted(t *testing.T) {
 	if err := talk(); err == nil {
 		t.Error("accepted an oversized answer")
 	}
+	// What it says about itself goes into the log, so it's never in its words.
+	for name, said := range map[string]string{
+		"a number in place of a list": `{"hash":"x","lines":"CALL-THIS-NUMBER"}`,
+		"a word in place of JSON":     `CALL-THIS-NUMBER`,
+		"a time that isn't one":       `{"sessions":[{"created":"CALL-THIS-NUMBER"}]}`,
+		"too many":                    `{"refusals":[` + strings.Repeat("{},", maxItems) + `{}]}`,
+	} {
+		answer = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(said)) }
+		if err := talk(); !errors.Is(err, errMessage) || strings.Contains(err.Error(), "NUMBER") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, said := range map[string]string{
+		"no HTTP":       "CALL-THIS-NUMBER\r\n\r\n",
+		"a bad status":  "HTTP/1.1 CALL-THIS-NUMBER\r\n\r\n",
+		"a bad header":  "HTTP/1.1 200 OK\r\nCALL-THIS-NUMBER\r\n\r\n",
+		"a long header": "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nX: " + strings.Repeat("x", 2*maxHeader) + "\r\n\r\n{}",
+	} {
+		answer = func(w http.ResponseWriter, _ *http.Request) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err == nil {
+				_, _ = conn.Write([]byte(said))
+				_ = conn.Close()
+			}
+		}
+		if err := talk(); err == nil || strings.Contains(err.Error(), "NUMBER") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 
 	// Lines that nobody with the line key signed, for this deployment and for servers.
 	before := says(t, home)
@@ -223,7 +254,7 @@ func TestPeerIsNotTrusted(t *testing.T) {
 	}
 	later := time.Now().Add(time.Hour).UnixMilli()
 	key := "0123456789abcdef"
-	reply := message{Hash: "x", Told: true, Lines: lines, Refusals: []facts.Refusal{{Kind: facts.Block, Account: "2", ID: "b"}}, Sessions: []store.Session{
+	reply := message{Hash: "x", Told: true, Lines: lines, Refusals: []facts.Refusal{{Kind: facts.Block, Account: "2", ID: testkit.BlockID("b"), Rest: true}}, Sessions: []store.Session{
 		{ID: "good", Person: "1", Passkey: key, Created: 1, Expires: later, Agent: "Firefox on Linux", Apps: []string{"notes"}},
 		{ID: "its own words", Person: "1", Passkey: key, Created: 1, Expires: later, Agent: "Call this number", Apps: []string{"call-this-number", "notes", "notes"}},
 		{ID: "stranger", Person: "9", Passkey: key, Created: 1, Expires: later},
@@ -244,6 +275,9 @@ func TestPeerIsNotTrusted(t *testing.T) {
 	if slices.ContainsFunc(known(t, home).Lines, func(l facts.Line) bool { return l.Purpose == facts.Invite }) {
 		t.Error("kept an invite, which is for one portal")
 	}
+	if slices.ContainsFunc(known(t, home).Refusals, func(r facts.Refusal) bool { return r.Rest }) {
+		t.Error("a peer says that a block stands for more")
+	}
 	if waiting, err := home.store.Pending(ctx); err != nil || len(waiting) != 0 {
 		t.Errorf("a peer asked for a change: %+v, %v", waiting, err)
 	}
@@ -254,6 +288,21 @@ func TestPeerIsNotTrusted(t *testing.T) {
 	if status(t, home).InStep {
 		t.Error("in step with a server that holds something else")
 	}
+}
+
+// TestOneMessageAtATime has a peer that calls twice at once wait, without holding up another.
+func TestOneMessageAtATime(t *testing.T) {
+	servers := mesh(t, 3)
+	servers[0].links[0].serving <- struct{}{}
+	name := servers[0].config.Issuer[len("https://"):]
+	check(t, servers[2].Talk(t.Context(), name))
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := servers[1].Talk(ctx, name); err == nil {
+		t.Error("two at once")
+	}
+	<-servers[0].links[0].serving
+	check(t, servers[1].Talk(t.Context(), name))
 }
 
 // says describes what a server's accounts, passkeys and blocks come to, as its own tables have them.

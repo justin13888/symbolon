@@ -81,17 +81,17 @@ const maxRefusals = 17
 // refuse adds what one server refuses. All of it, since a change must name every block that it lifts, but no more than a
 // server can have.
 func (w *World) refuse(refusals []facts.Refusal) {
-	count := map[string]int{}
+	count, lifted := map[string]int{}, w.set.Lifted()
 	for _, r := range refusals {
 		if !r.Valid() {
 			continue
 		}
-		if r.Kind == facts.Block && !w.set.Lifted(r) {
+		if r.Kind == facts.Block && !lifted(r) {
 			if count[r.Account]++; count[r.Account] > maxRefusals {
 				continue
 			}
 		}
-		if !slices.Contains(w.set.Refusals, r) {
+		if !slices.ContainsFunc(w.set.Refusals, r.Same) {
 			w.set.Refusals = append(w.set.Refusals, r)
 		}
 	}

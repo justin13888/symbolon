@@ -3,6 +3,7 @@
 package peers
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -40,18 +41,43 @@ const (
 
 // message is what a server says of its facts. Lines and Refusals are absent while the other one's Hash isn't known to differ.
 type message struct {
-	Hash     string          `json:"hash"`
-	Lines    []string        `json:"lines,omitempty"`
-	Refusals []facts.Refusal `json:"refusals,omitempty"`
+	Hash     string              `json:"hash"`
+	Lines    list[string]        `json:"lines,omitempty"`
+	Refusals list[facts.Refusal] `json:"refusals,omitempty"`
 	// Told reports whether Lines and Refusals are all there is.
 	Told bool `json:"told,omitempty"`
 	// End are the other server's sessions to end. Only the caller asks, and only if it has a portal, where someone would.
-	End []string `json:"end,omitempty"`
+	End list[string] `json:"end,omitempty"`
 	// Sessions are its own. Only the one that was called says, and only to one with a portal, which shows them.
-	Sessions []store.Session `json:"sessions,omitempty"`
+	Sessions list[store.Session] `json:"sessions,omitempty"`
 	// Wait is the ID of its wait for a baseline, or empty. The approver needs it for a server without a portal.
 	Wait string `json:"wait,omitempty"`
 }
+
+// maxItems is how many of one thing a message may have. A few bytes of JSON can take hundreds in memory.
+const maxItems = 100_000
+
+// list is a slice that stops reading at maxItems.
+type list[T any] []T
+
+// UnmarshalJSON reads one item after the other.
+func (l *list[T]) UnmarshalJSON(raw []byte) error {
+	in := json.NewDecoder(bytes.NewReader(raw))
+	if start, err := in.Token(); err != nil || start != json.Delim('[') {
+		return errMessage
+	}
+	for *l = nil; in.More(); {
+		var one T
+		if len(*l) == maxItems || in.Decode(&one) != nil {
+			return errMessage
+		}
+		*l = append(*l, one)
+	}
+	return nil
+}
+
+// errMessage is all that's said of a message without sense, since an error of the decoder's quotes it into the log.
+var errMessage = errors.New("the peer's message can't be read, or has too much in it")
 
 // Result is how talking to a peer went, so that a monitor can tell a server that can't be reached from one that's wrong.
 type Result string
@@ -107,6 +133,7 @@ type Peers struct {
 type peer struct {
 	*config.Peer
 	changed chan struct{}
+	serving chan struct{}
 
 	mu     sync.Mutex
 	tried  int64
@@ -117,7 +144,7 @@ type peer struct {
 func New(c *config.Config, s *store.Store, events *telemetry.Recorder) *Peers {
 	p := &Peers{config: c, store: s, events: events}
 	for _, one := range c.Peers {
-		p.links = append(p.links, &peer{Peer: one, changed: make(chan struct{}, 1)})
+		p.links = append(p.links, &peer{Peer: one, changed: make(chan struct{}, 1), serving: make(chan struct{}, 1)})
 	}
 	slices.SortFunc(p.links, func(a, b *peer) int { return strings.Compare(a.Name(), b.Name()) })
 	return p
@@ -221,8 +248,8 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 		if err != nil {
 			return answer, err
 		}
-		if err := json.Unmarshal(body, &answer); err != nil {
-			return answer, fmt.Errorf("the peer's answer: %w", err)
+		if json.Unmarshal(body, &answer) != nil {
+			return answer, errMessage
 		}
 		return answer, nil
 	}
@@ -244,7 +271,7 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 			}
 		}
 	}
-	if answer.Wait != "" && !waitID.MatchString(answer.Wait) {
+	if answer.Wait != "" && !facts.RandomID.MatchString(answer.Wait) {
 		return errors.New("the peer's wait has no ID that could be one")
 	}
 	return p.store.Heard(ctx, store.Peer{Name: one.Name(), Holds: answer.Hash, Sessions: plausible(answer.Sessions, held.Accounts), Wait: answer.Wait}, ends)
@@ -288,6 +315,9 @@ func (p *Peers) learn(ctx context.Context, from *peer, m message) error {
 	}
 	if refused != nil {
 		p.events.Record(ctx, telemetry.PeerRefused, "peer", from.Name(), "error", refused)
+	}
+	for i := range m.Refusals {
+		m.Refusals[i].Rest = false // it stands for what that server didn't keep, and this one makes its own
 	}
 	before := known.Hash()
 	if err := p.store.Learn(ctx, fresh, m.Refusals); err != nil {
@@ -348,9 +378,6 @@ func (p *Peers) Status(ctx context.Context) ([]Status, error) {
 	return all, nil
 }
 
-// waitID matches the ID of a wait, as rand.Text makes it. It ends up in what's signed, so it can't be anything else.
-var waitID = regexp.MustCompile(`^[A-Z2-7]{26}$`)
-
 // passkeyHash matches a store.PasskeyHash. A peer can't make people read text of its own there.
 var passkeyHash = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
@@ -382,7 +409,7 @@ func (p *Peers) Server() (*http.Server, error) {
 	mux.HandleFunc("POST /facts", p.receive)
 	var plain http.Protocols // HTTP/2 would let one connection send many requests at once
 	plain.SetHTTP1(true)
-	return &http.Server{Protocols: &plain, Addr: p.config.Link.Listen, Handler: mux, TLSConfig: secure, ReadHeaderTimeout: linkTimeout}, err
+	return &http.Server{Protocols: &plain, Addr: p.config.Link.Listen, Handler: mux, TLSConfig: secure, ReadHeaderTimeout: linkTimeout, ReadTimeout: linkTimeout}, err
 }
 
 // prove signs the connection, so that the caller knows who is at this end.
@@ -410,10 +437,20 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "refused", http.StatusForbidden)
 		return
 	}
+	// One at a time from each, so that many can't fill the memory together.
+	select {
+	case from.serving <- struct{}{}:
+		defer func() { <-from.serving }()
+	case <-time.After(linkTimeout):
+		http.Error(w, "busy", http.StatusServiceUnavailable)
+		return
+	}
 	var said message
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSize))
 	if err == nil {
-		err = json.Unmarshal(body, &said)
+		if json.Unmarshal(body, &said) != nil {
+			err = errMessage
+		}
 	}
 	if err != nil {
 		p.events.Record(ctx, telemetry.PeerRefused, "peer", from.Name(), "error", err)

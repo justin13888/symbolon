@@ -191,11 +191,11 @@ func TestUnblockLiftsWhatEveryServerKnows(t *testing.T) {
 	seed := testkit.Seed(t)
 	unblock := facts.Line{Purpose: facts.Unblock, Who: "2", Lifts: []string{"made up"}}
 	a, b := held(t, "a", seed, unblock), held(t, "b", seed)
-	a.Refusals = []facts.Refusal{{Kind: facts.Block, Account: "2", ID: "first"}}
-	b.Refusals = []facts.Refusal{{Kind: facts.Block, Account: "2", ID: "other"}, {Kind: facts.Block, Account: "1", ID: "ada's"}}
+	a.Refusals = []facts.Refusal{{Kind: facts.Block, Account: "2", ID: testkit.BlockID("first")}}
+	b.Refusals = []facts.Refusal{{Kind: facts.Block, Account: "2", ID: testkit.BlockID("other")}, {Kind: facts.Block, Account: "1", ID: testkit.BlockID("ada's")}}
 	c := one(t, merge(t, a, b))
 	slices.Sort(c.line.Lifts)
-	if !slices.Equal(c.line.Lifts, []string{"first", "other"}) {
+	if !slices.Equal(c.line.Lifts, slices.Sorted(slices.Values([]string{testkit.BlockID("first"), testkit.BlockID("other")}))) {
 		t.Errorf("it lifts %q", c.line.Lifts)
 	}
 }
@@ -240,9 +240,9 @@ func TestUnblockNamesOnlyRealBlocks(t *testing.T) {
 	h := held(t, "a", testkit.Seed(t), facts.Line{Purpose: facts.Unblock, Who: "2"})
 	h.Refusals = []facts.Refusal{{Kind: facts.Block, Account: "2", ID: strings.Repeat("x", 1<<20)}, {Kind: facts.Block, Account: "2", ID: ""}}
 	for i := range 100 {
-		h.Refusals = append(h.Refusals, facts.Refusal{Kind: facts.Block, Account: "2", ID: fmt.Sprint("b", i)})
+		h.Refusals = append(h.Refusals, facts.Refusal{Kind: facts.Block, Account: "2", ID: testkit.BlockID(fmt.Sprint("b", i))})
 	}
-	if c := one(t, merge(t, h)); len(c.line.Lifts) != maxRefusals || c.line.Lifts[0] != "b0" {
+	if c := one(t, merge(t, h)); len(c.line.Lifts) != maxRefusals || !slices.Contains(c.line.Lifts, testkit.BlockID("b0")) {
 		t.Errorf("lifts %d", len(c.line.Lifts))
 	}
 }
@@ -250,7 +250,7 @@ func TestUnblockNamesOnlyRealBlocks(t *testing.T) {
 func TestBlockedPersonGetsNoPasskey(t *testing.T) {
 	key := testkit.FakePasskey("2", "key")
 	h := held(t, "a", testkit.Seed(t), facts.Line{Purpose: facts.AddPasskey, Who: "2", Passkey: &key})
-	h.Refusals = []facts.Refusal{{Kind: facts.Block, Account: "2", ID: "b"}}
+	h.Refusals = []facts.Refusal{{Kind: facts.Block, Account: "2", ID: testkit.BlockID("b")}}
 	if changes, problems := merge(t, h).Changes(); len(changes) != 0 || len(problems) != 1 {
 		t.Errorf("%+v, %q", changes, problems)
 	}
@@ -338,8 +338,12 @@ func TestBaselineWithoutAServer(t *testing.T) {
 	if got := c.line.Baseline; !slices.Equal(got.Waits, []string{"wait-a", "wait-b"}) || len(got.Accounts) != 3 || len(list.Differences) != 0 || !slices.Equal(list.Unheard, []string{"d"}) {
 		t.Errorf("got %+v, %+v", got, list)
 	}
-	if !strings.Contains(c.Text, `ends the wait of "b"`) || strings.Contains(c.Text, "wait-b") {
+	if !strings.Contains(c.Text, `If "b" waits, this ends it`) || strings.Contains(c.Text, "wait-b") {
 		t.Errorf("got %s", c.Text)
+	}
+	a.PeerWaits["b"] = ""
+	if _, again := sign(); again.Hash != c.Hash {
+		t.Error("that server can stop the list for ever by ending its wait")
 	}
 	a.PeerWaits["b"] = "another"
 	if _, again := sign(); again.Hash != c.Hash || again.line.Baseline.Waits[1] != "another" {
@@ -422,6 +426,12 @@ func TestBaseline(t *testing.T) {
 	}
 	changed := held(t, "b", nil)
 	changed.Peers, changed.Wait, changed.Passkeys = b.Peers, b.Wait, a.Passkeys
+	quiet := held(t, "b", testkit.Seed(t))
+	noisy := new(*quiet)
+	noisy.Refusals = []facts.Refusal{{Kind: facts.Block, Account: "2", ID: testkit.BlockID("more")}}
+	if !merge(t, quiet).Same(merge(t, noisy)) {
+		t.Error("a server can stop a baseline by blocking someone each time")
+	}
 	if merge(t, a, changed).Same(w) {
 		t.Error("a change between looking and signing goes unnoticed")
 	}

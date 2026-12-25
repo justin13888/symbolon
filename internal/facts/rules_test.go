@@ -1,12 +1,16 @@
 package facts
 
 import (
+	cryptorand "crypto/rand"
+	"crypto/sha256"
+	"encoding/base32"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/justin13888/symbolon/internal/accounts"
 )
@@ -35,19 +39,36 @@ func add(at int64, who, id string) Line {
 
 func startOver(at int64, who, id string, lifts ...string) Line {
 	l := add(at, who, id)
-	l.Purpose, l.Lifts, l.ID = StartOver, lifts, "over "+l.ID
+	l.Purpose, l.Lifts, l.ID = StartOver, randoms(lifts), "over "+l.ID
 	return l
 }
 
 func unblock(at int64, who string, lifts ...string) Line {
-	return Line{Purpose: Unblock, Who: who, Lifts: lifts, ID: fmt.Sprintf("unblock %s %d", who, at), Time: at}
+	return Line{Purpose: Unblock, Who: who, Lifts: randoms(lifts), ID: fmt.Sprintf("unblock %s %d", who, at), Time: at}
 }
 
 func baseline(at int64, people []accounts.Account, passkeys ...Passkey) Line {
 	return Line{Purpose: Baseline, Baseline: &List{Accounts: people, Passkeys: passkeys}, ID: fmt.Sprintf("baseline %d", at), Time: at}
 }
 
-func block(who, id string) Refusal { return Refusal{Kind: Block, Account: who, ID: id} }
+// random returns an ID in the form of a block's for a name that's easy to read.
+func random(name string) string {
+	if RandomID.MatchString(name) {
+		return name
+	}
+	sum := sha256.Sum256([]byte(name))
+	return base32.StdEncoding.EncodeToString(sum[:])[:26]
+}
+
+// randoms is random for many.
+func randoms(names []string) (all []string) {
+	for _, name := range names {
+		all = append(all, random(name))
+	}
+	return all
+}
+
+func block(who, id string) Refusal { return Refusal{Kind: Block, Account: who, ID: random(id)} }
 
 func removed(who, id string) Refusal {
 	return Refusal{Kind: RemovedPasskey, Account: who, ID: passkey(who, id).Key()}
@@ -203,18 +224,45 @@ func TestFloodedServersAreInStep(t *testing.T) {
 	}
 }
 
+// Another server chooses how much there is to look at, while everything else waits.
+func TestManyRefusalsAreQuick(t *testing.T) {
+	var s Set
+	var many []Refusal
+	for i := range 100 {
+		id := fmt.Sprint("p", i)
+		s.Learn([]Line{set(1, person(id, false))}, nil, State{})
+		for range 1000 {
+			many = append(many, Refusal{Kind: Block, Account: id, ID: cryptorand.Text()})
+		}
+	}
+	start := time.Now()
+	s.Learn(nil, many, State{})
+	s.Learn(nil, many, State{})
+	if took := time.Since(start); took > 3*time.Second || len(s.Refusals) != 100*(maxBlocks+1) {
+		t.Errorf("%s for %d", took, len(s.Refusals))
+	}
+}
+
+func TestRefusalsCarryNoWords(t *testing.T) {
+	for _, r := range []Refusal{{Kind: Block, Account: "ada", ID: "Dear admin"}, {Kind: Block, Account: "ada"}, {Kind: RemovedPasskey, Account: "ada", ID: "Dear admin"}, {Kind: RemovedPasskey, Account: "ada", ID: random("x")}} {
+		if r.Valid() {
+			t.Errorf("%+v", r)
+		}
+	}
+}
+
 // Someone may claim that a block stands for the rest when there's no rest. What else there is must still be passed on.
 func TestRestHidesNothing(t *testing.T) {
 	var a, b Set
 	for _, s := range []*Set{&a, &b} {
-		s.Learn([]Line{set(1, person("ada", false))}, []Refusal{{Block, "ada", "x", true}}, State{})
+		s.Learn([]Line{set(1, person("ada", false))}, []Refusal{{Block, "ada", random("x"), true}}, State{})
 	}
 	a.Learn(nil, []Refusal{block("ada", "real")}, State{})
 	if a.Hash() == b.Hash() {
 		t.Error("a real block isn't passed on")
 	}
 	var c, d Set
-	c.Learn([]Line{set(1, person("ada", false))}, []Refusal{{Block, "ada", "x", true}}, State{})
+	c.Learn([]Line{set(1, person("ada", false))}, []Refusal{{Block, "ada", random("x"), true}}, State{})
 	d.Learn([]Line{set(1, person("ada", false))}, []Refusal{block("ada", "x")}, State{})
 	if c.Hash() != d.Hash() {
 		t.Error("they never come to the same")

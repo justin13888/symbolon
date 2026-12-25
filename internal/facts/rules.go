@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -33,13 +34,20 @@ type Refusal struct {
 	Rest bool `json:"rest,omitempty"`
 }
 
+// RandomID matches an ID of rand.Text's, and keyForm a Passkey's Key. Another server's IDs end up in what's signed, so they can't be
+// words of its own.
+var (
+	RandomID = regexp.MustCompile(`^[A-Z2-7]{26}$`)
+	keyForm  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
 // Valid bounds what another server may send.
 func (r Refusal) Valid() bool {
-	return (r.Kind == Block || r.Kind == RemovedPasskey) && accounts.Identifier.MatchString(r.Account) && r.ID != "" && len(r.ID) <= maxLabel
+	return accounts.Identifier.MatchString(r.Account) && (r.Kind == Block && RandomID.MatchString(r.ID) || r.Kind == RemovedPasskey && keyForm.MatchString(r.ID))
 }
 
-// same reports whether two refusals are one.
-func (r Refusal) same(other Refusal) bool {
+// Same reports whether two refusals are one.
+func (r Refusal) Same(other Refusal) bool {
 	return r.Kind == other.Kind && r.Account == other.Account && r.ID == other.ID
 }
 
@@ -95,18 +103,25 @@ func (s *Set) baseline() *Line {
 // Baseline returns the waits that the newest baseline ends.
 func (s *Set) Baseline() (waits []string) { return s.baseline().Baseline.Waits }
 
-// Lifted reports whether a line of the block's own account names it (rule 5).
-func (s *Set) Lifted(block Refusal) bool {
-	return slices.ContainsFunc(s.Lines, func(l Line) bool {
-		return (l.Purpose == Unblock || l.Purpose == StartOver) && l.Who == block.Account && slices.Contains(l.Lifts, block.ID)
-	})
+// Lifted returns what tells whether a line of a block's own account names it (rule 5). Another server decides how many blocks there
+// are to ask about, so asking is quick.
+func (s *Set) Lifted() func(block Refusal) bool {
+	named := map[string]bool{}
+	for _, l := range s.Lines {
+		if l.Purpose == Unblock || l.Purpose == StartOver {
+			for _, id := range l.Lifts {
+				named[l.Who+" "+id] = true
+			}
+		}
+	}
+	return func(block Refusal) bool { return named[block.Account+" "+block.ID] }
 }
 
 // Blocks returns the blocks that aren't lifted.
 func (s *Set) Blocks() []Refusal {
-	open := []Refusal{}
+	open, lifted := []Refusal{}, s.Lifted()
 	for _, r := range s.Refusals {
-		if r.Kind == Block && !s.Lifted(r) {
+		if r.Kind == Block && !lifted(r) {
 			open = append(open, r)
 		}
 	}
@@ -202,7 +217,7 @@ func (s State) Clashing(before State) bool {
 
 // Removed reports whether a passkey was removed for good (rule 4).
 func (s *Set) Removed(p Passkey) bool {
-	return slices.ContainsFunc(s.Refusals, Refusal{Kind: RemovedPasskey, Account: p.Person, ID: p.Key()}.same)
+	return slices.ContainsFunc(s.Refusals, Refusal{Kind: RemovedPasskey, Account: p.Person, ID: p.Key()}.Same)
 }
 
 // Latest returns the latest time in any line.
@@ -261,20 +276,31 @@ func (s *Set) Learn(lines []Line, refusals []Refusal, held State) (fresh []Refus
 			s.Lines = append(s.Lines, l)
 		}
 	}
-	known := s.known(held)
+	known, lifted, have := s.known(held), s.Lifted(), map[Refusal]bool{}
+	for _, r := range s.Refusals {
+		have[Refusal{Kind: r.Kind, Account: r.Account, ID: r.ID}] = true
+	}
+	open, rest := map[string]int{}, map[string]bool{}
+	for _, b := range s.Blocks() {
+		open[b.Account]++
+		rest[b.Account] = rest[b.Account] || b.Rest
+	}
 	for _, r := range refusals {
-		if !r.Valid() || slices.ContainsFunc(s.Refusals, r.same) || !known[r.about()] {
+		name := Refusal{Kind: r.Kind, Account: r.Account, ID: r.ID}
+		if !r.Valid() || have[name] || !known[r.about()] {
 			continue
 		}
-		if r.Kind == Block && !s.Lifted(r) {
-			open := slices.DeleteFunc(s.Blocks(), func(b Refusal) bool { return b.Account != r.Account })
-			if len(open) >= maxBlocks {
-				if slices.ContainsFunc(open, func(b Refusal) bool { return b.Rest }) {
+		if r.Kind == Block && !lifted(r) {
+			if open[r.Account] >= maxBlocks {
+				if rest[r.Account] {
 					continue
 				}
 				r = Refusal{Block, r.Account, rand.Text(), true}
 			}
+			open[r.Account]++
+			rest[r.Account] = rest[r.Account] || r.Rest
 		}
+		have[name] = true
 		s.Refusals, fresh = append(s.Refusals, r), append(fresh, r)
 	}
 	s.forget()
@@ -312,7 +338,7 @@ func (s *Set) Hash() string {
 	for _, l := range s.Lines {
 		names = append(names, l.ID)
 	}
-	known, rest, open := s.known(State{}), map[string]bool{}, map[string]int{}
+	known, lifted, rest, open := s.known(State{}), s.Lifted(), map[string]bool{}, map[string]int{}
 	for _, b := range s.Blocks() {
 		rest[b.Account] = rest[b.Account] || b.Rest
 		open[b.Account]++
@@ -320,7 +346,7 @@ func (s *Set) Hash() string {
 	for _, r := range s.Refusals {
 		switch {
 		case !known[r.about()]:
-		case r.Kind == Block && rest[r.Account] && open[r.Account] >= maxBlocks && !s.Lifted(r): // then each server keeps others, and a Rest of its own
+		case r.Kind == Block && rest[r.Account] && open[r.Account] >= maxBlocks && !lifted(r): // then each server keeps others, and a Rest of its own
 			names = append(names, "many blocks "+r.Account)
 		default:
 			names = append(names, string(r.Kind)+" "+r.Account+" "+r.ID)

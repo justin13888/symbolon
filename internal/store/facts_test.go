@@ -454,7 +454,7 @@ func TestSessionsElsewhere(t *testing.T) {
 // Nobody's text can become part of another account's name for a block.
 func TestLearnedKeepsAccountsApart(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
-	check(t, s.Learn(ctx, nil, []facts.Refusal{{Kind: facts.Block, Account: "1", ID: "same"}, {Kind: facts.Block, Account: "2", ID: "same"}, {Kind: facts.Block, Account: "1", ID: strings.Repeat("x", 65)}}), nil)
+	check(t, s.Learn(ctx, nil, []facts.Refusal{{Kind: facts.Block, Account: "1", ID: testkit.BlockID("same")}, {Kind: facts.Block, Account: "2", ID: testkit.BlockID("same")}, {Kind: facts.Block, Account: "1", ID: strings.Repeat("x", 65)}}), nil)
 	unblock(t, s, "1")
 	if got := must[[]string](t)(s.Blocked(ctx)); !slices.Equal(got, []string{"2"}) {
 		t.Errorf("blocked: %v", got)
