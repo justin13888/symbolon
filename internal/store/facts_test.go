@@ -191,6 +191,21 @@ func TestSuggestions(t *testing.T) {
 	check(t, s.Suggest(ctx, facts.Line{Purpose: facts.RemoveAccount, Who: "1"}, "1"), ErrBusy)
 }
 
+// A pending change that a newer version made may say more than this one can read, so another that looks the same doesn't approve it.
+func TestPartialChangeStaysPending(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	ben := testkit.Accounts()[1]
+	ben.Name = "Benjamin"
+	edit := facts.Line{Purpose: facts.SetAccount, Account: &ben}
+	check(t, s.Suggest(ctx, edit, "1"), nil)
+	_, err := s.db.ExecContext(ctx, "UPDATE pending SET line = json_set(line, '$.account.colour', 'red')")
+	check(t, err, nil)
+	enter(t, s, edit)
+	if waiting := must[[]Pending](t)(s.Pending(ctx)); len(waiting) != 1 || !waiting[0].Line.Partial {
+		t.Errorf("got %+v", waiting)
+	}
+}
+
 func TestNewPasskeyWaits(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a", "b", "stolen")

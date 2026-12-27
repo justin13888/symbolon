@@ -2,7 +2,10 @@ package server
 
 import (
 	"bytes"
+	"database/sql"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -31,11 +34,50 @@ func versions(t *testing.T) (released, this string) {
 	if released = os.Getenv("RELEASED"); released == "" {
 		t.Skip("RELEASED names no binary of the last release")
 	}
-	this = filepath.Join(t.TempDir(), "symbolon")
-	if out, err := exec.Command("go", "build", "-o", this, "../../cmd/symbolon").CombinedOutput(); err != nil {
+	return released, build(t, "v0.7.0")
+}
+
+// build returns a binary of this version, but for what's changed in some files: old and new text by path.
+func build(t *testing.T, version string, changed ...[3]string) string {
+	t.Helper()
+	dir, replace := t.TempDir(), map[string]string{}
+	for i, one := range changed {
+		path, err := filepath.Abs(one[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil || strings.Count(string(raw), one[1]) != 1 {
+			t.Fatalf("no place for the change in %s: %v", path, err)
+		}
+		replace[path] = filepath.Join(dir, fmt.Sprintf("%d.go", i))
+		if err := os.WriteFile(replace[path], []byte(strings.Replace(string(raw), one[1], one[2], 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	overlay, err := json.Marshal(map[string]any{"Replace": replace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, binary := filepath.Join(dir, "overlay.json"), filepath.Join(dir, "symbolon")
+	if err := os.WriteFile(listed, overlay, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	flags := "-X github.com/justin13888/symbolon/internal/server.Version=" + version
+	if out, err := exec.Command("go", "build", "-overlay", listed, "-ldflags", flags, "-o", binary, "../../cmd/symbolon").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	return released, this
+	return binary
+}
+
+// next returns a made-up next version, whose accounts have a colour.
+func next(t *testing.T) string {
+	t.Helper()
+	const field = "	Email    string `json:\"email,omitempty\" toml:\"email,omitempty\"`\n"
+	return build(t, "v0.8.0",
+		[3]string{"../accounts/accounts.go", field, field + "	Colour string `json:\"colour,omitempty\" toml:\"colour,omitempty\"`\n"},
+		[3]string{"../facts/reads.go", "var Features []Feature\n", "var Features = []Feature{{\"colour\", func(l *Line) bool { return l.Account != nil && l.Account.Colour != \"\" }}}\n"},
+		[3]string{"../approve/approve.go", `{"email", show(a.Email)},`, `{"email", show(a.Email)}, {"colour", show(a.Colour)},`})
 }
 
 // process is a server of either version, on its own.
@@ -123,8 +165,23 @@ func (p *process) browse() *browser {
 	return &browser{p.t, &http.Client{Transport: p, Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-// approval runs one version's `symbolon approve` with every server, and returns what it shows.
+// approval runs one version's `symbolon approve` with every server, and returns what it shows. It fails if anything is refused.
 func approval(t *testing.T, binary string, servers [2]*process, more ...string) (shown []map[string]any) {
+	t.Helper()
+	out, said, err := approving(t, binary, servers, more...)
+	if err != nil || strings.Contains(said, "didn't") || strings.Contains(said, "refused") || strings.Contains(said, "NO EFFECT") {
+		t.Fatalf("%s %q: %v: %s", binary, more, err, said)
+	}
+	if slices.Contains(more, "--show") {
+		if err := json.Unmarshal(out, &shown); err != nil {
+			t.Fatalf("%v in %s", err, out)
+		}
+	}
+	return shown
+}
+
+// approving runs one version's `symbolon approve` with every server, and returns what it prints and what it says beside that.
+func approving(t *testing.T, binary string, servers [2]*process, more ...string) (out []byte, says string, err error) {
 	t.Helper()
 	key := filepath.Join(t.TempDir(), "line.key")
 	if err := os.WriteFile(key, []byte(testkit.LineKey().Encode()), 0o600); err != nil {
@@ -139,16 +196,8 @@ func approval(t *testing.T, binary string, servers [2]*process, more ...string) 
 	}
 	command, said := exec.Command(binary, args...), &bytes.Buffer{}
 	command.Stderr = said
-	out, err := command.Output()
-	if err != nil || strings.Contains(said.String(), "didn't") || strings.Contains(said.String(), "refused") || strings.Contains(said.String(), "NO EFFECT") {
-		t.Fatalf("%s %q: %v: %s", binary, more, err, said)
-	}
-	if slices.Contains(more, "--show") {
-		if err := json.Unmarshal(out, &shown); err != nil {
-			t.Fatalf("%v in %s", err, out)
-		}
-	}
-	return shown
+	out, err = command.Output()
+	return out, said.String(), err
 }
 
 // approves signs the only thing that waits.
@@ -306,11 +355,24 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 // approves.
 func TestPeerOfTheRealThing(t *testing.T) {
 	released, this := versions(t)
-	both := [2]string{released, this}
+	together(t, "the release", released, "this version", this)
+}
+
+// TestNextVersionBesideTheRealThing does the same with a made-up next version, beside this one and with `mise run last-release` beside the last release.
+func TestNextVersionBesideTheRealThing(t *testing.T) {
+	t.Parallel()
+	together(t, "this version", build(t, "v0.7.0"), "the next", next(t))
+	if released := os.Getenv("RELEASED"); released != "" {
+		together(t, "the release", released, "the next", next(t))
+	}
+}
+
+// together has two versions share facts, the older one first.
+func together(t *testing.T, oldName, old, newName, new string) {
+	both, names := [2]string{old, new}, [2]string{oldName, newName}
 	for i := range 4 {
 		binaries, approver := [2]string{both[i%2], both[1-i%2]}, both[i/2]
-		names := [2]string{"the release", "this version"}
-		t.Run(fmt.Sprintf("%s first, %s approves", names[i%2], names[i/2]), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s first beside %s, %s approves", names[i%2], names[1-i%2], names[i/2]), func(t *testing.T) {
 			t.Parallel()
 			a, b := testkit.Configs(t)
 			servers := launch(t, binaries, a, b)
@@ -346,7 +408,7 @@ func TestPeerOfTheRealThing(t *testing.T) {
 				t.Fatalf("asking to unblock: %d", status)
 			}
 			// What reads --show finds all that it did.
-			was, is := approval(t, released, servers, "--show"), approval(t, this, servers, "--show")
+			was, is := approval(t, old, servers, "--show"), approval(t, new, servers, "--show")
 			if len(was) != 1 || len(is) != 1 {
 				t.Fatalf("the old command shows %v, and the new one %v", was, is)
 			}
@@ -362,6 +424,130 @@ func TestPeerOfTheRealThing(t *testing.T) {
 			approves(t, approver, servers, "--baseline", testkit.Portal)
 			agree(t, servers)
 			everyone(t, "after a baseline", keys, "ada ben", servers[0], servers[1])
+
+			// What only the newer one can read waits, and names the other.
+			if newName == "the next" && i%2 == 1 {
+				change := fields{"account": fields{"id": "2", "username": "ben", "name": "ben", "email": "ben@example.com", "colour": "red"}}
+				if why := here.suggested(change); !strings.Contains(why, "Upgrade first: auth2.example.com.") {
+					t.Errorf("a colour: %q", why)
+				}
+			}
 		})
 	}
+}
+
+// TestBackFromTheNextVersionByTheRealThing has two servers of a made-up next version use what only that can read, then takes one of them back to this
+// one, and up again. Nothing is erased by anyone, whichever command approves, and who is kept out stays out.
+func TestBackFromTheNextVersionByTheRealThing(t *testing.T) {
+	t.Parallel()
+	this, newer := build(t, "v0.7.0"), next(t)
+	older := map[string]string{"this command": this}
+	if released := os.Getenv("RELEASED"); released != "" {
+		older["the released command"] = released
+	}
+	a, b := testkit.Configs(t)
+	servers := launch(t, [2]string{newer, newer}, a, b)
+	keys := map[string]*testkit.Passkey{}
+	for id, name := range map[string]string{"1": "ada", "2": "ben", "3": "cyd"} {
+		keys[name] = join(t, newer, servers, id, name)
+	}
+	ada := servers[0].browse()
+	ada.signIn(testkit.Portal, keys["ada"])
+	account := func(id, name, colour string) fields {
+		return fields{"account": fields{"id": id, "username": name, "name": name, "email": name + "@example.com", "colour": colour}}
+	}
+	// refused fails unless an older command shows nothing to sign, and says what to upgrade.
+	refused := func(when string, more ...string) {
+		t.Helper()
+		for name, binary := range older {
+			out, said, err := approving(t, binary, servers, append(more, "--show")...)
+			told := slices.ContainsFunc([]string{"takes a newer symbolon approve", "takes an upgrade of that server", "update this command"},
+				func(want string) bool { return strings.Contains(said, want) })
+			if shown := strings.TrimSpace(string(out)); shown != "[]" && (err == nil || shown != "") || !told {
+				t.Errorf("%s, %s shows %s, %v, and says %q", when, name, out, err, said)
+			}
+		}
+	}
+	// coloured fails unless every server still has what was signed.
+	coloured := func(when string) {
+		t.Helper()
+		for _, c := range []*config.Config{a, b} {
+			db, err := sql.Open("sqlite", c.Database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var all string
+			err = db.QueryRowContext(t.Context(), "SELECT group_concat(text, ' ') FROM signed").Scan(&all)
+			found := false
+			for _, text := range strings.Fields(all) {
+				content, _ := base64.RawURLEncoding.DecodeString(strings.Split(text, ".")[1])
+				found = found || strings.Contains(string(content), `"colour":"red"`)
+			}
+			if err := errors.Join(err, db.Close()); err != nil || !found {
+				t.Errorf("%s, the colour is gone: %v", when, err)
+			}
+		}
+	}
+
+	agree(t, servers)
+	if why := ada.suggested(account("2", "ben", "red")); why != "" {
+		t.Fatal(why)
+	}
+	refused("a new colour")
+	approves(t, newer, servers)
+	agree(t, servers)
+	coloured("at first")
+	if why := ada.suggested(account("2", "ben", "")); why != "" {
+		t.Fatal(why)
+	}
+	refused("taking it away")
+	refused("a baseline", "--baseline", testkit.Portal)
+	for _, one := range ada.portal().Changes {
+		ada.post(testkit.Portal+"/api/changes/cancel", fields{"change": one.ID}, nil)
+	}
+
+	// The first goes back.
+	servers[0].stop()
+	servers[1].stop()
+	servers = launch(t, [2]string{this, newer}, a, b)
+	metric := func(at int, line string) {
+		t.Helper()
+		wait(t, func() bool { return strings.Contains(servers[at].ask("/metrics"), line+"\n") })
+	}
+	metric(0, "symbolon_outdated 1")
+	metric(0, `symbolon_peer_in_step{peer="auth2.example.com"} 0`)
+	metric(1, `symbolon_peer_result{peer="auth.example.com",result="outdated"} 1`)
+	metric(1, `symbolon_peer_info{peer="auth.example.com",version="v0.7.0"} 1`)
+	metric(1, `symbolon_peer_in_step{peer="auth.example.com"} 0`)
+	atEase(t, servers)
+	everyone(t, "after one went back", keys, "ada ben cyd", servers[0], servers[1])
+	ada.client.Transport = servers[0]
+	if why := ada.suggested(fields{"account": fields{"id": "2", "username": "ben", "name": "Benjamin", "email": "ben@example.com"}}); !strings.Contains(why, "Upgrade this server first") {
+		t.Errorf("a new name at the older one: %q", why)
+	}
+	there := servers[1].browse()
+	there.signIn(testkit.Portal2, keys["ada"])
+	var out struct{ Detail string }
+	there.post(testkit.Portal2+"/api/changes/suggest", account("2", "ben", "blue"), &out)
+	if !strings.Contains(out.Detail, "Upgrade first: auth.example.com.") {
+		t.Errorf("another colour at the newer one: %q", out.Detail)
+	}
+	refused("a baseline from the older one", "--baseline", testkit.Portal)
+	if _, said, err := approving(t, newer, servers, "--baseline", testkit.Portal, "--show"); err == nil || !strings.Contains(said, "an upgrade of that server first") {
+		t.Errorf("the next command makes a list from what the older one can't read: %v, %s", err, said)
+	}
+	there.block(testkit.Portal2, "3", keys["ada"])
+	wait(t, func() bool { return !signsIn(t, servers[0], testkit.Issuer, keys["cyd"]) })
+	if why := ada.suggested(fields{"account": fields{"id": "1", "username": "ada", "name": "Ada", "email": "ada@example.com", "admin": true}}); why != "" {
+		t.Errorf("a change of another account: %q", why)
+	}
+	approves(t, newer, servers)
+	coloured("after one went back")
+
+	servers[0].stop()
+	servers[1].stop()
+	servers = launch(t, [2]string{newer, newer}, a, b)
+	agree(t, servers)
+	coloured("up again")
+	everyone(t, "up again", keys, "ada ben", servers[0], servers[1])
 }
