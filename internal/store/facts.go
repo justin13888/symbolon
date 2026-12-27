@@ -14,7 +14,7 @@ import (
 	"github.com/justin13888/symbolon/internal/facts"
 )
 
-// The values of its own that the store keeps in meta. Those of 0.5 are left as they are, for a way back.
+// The values of its own that the store keeps in meta.
 const (
 	// metaKey is the line key that every stored line was checked with.
 	metaKey = "line_key"
@@ -101,7 +101,7 @@ func loadTables(ctx context.Context, db queryer) (held table, err error) {
 	return held, err
 }
 
-// hash names what the tables hold, but for the names of passkeys, which an older version may change. It takes accounts as they're
+// hash names what the tables hold, but for the names of passkeys, which a server may change alone. It takes accounts as they're
 // stored, so that two versions agree on one that has a field only the newer knows. 0.6 gets the same for an account without.
 func (t table) hash() string {
 	passkeys := slices.Clone(t.Passkeys)
@@ -151,7 +151,7 @@ func (s *Store) Trust(ctx context.Context, key facts.Key, audience string) error
 	if err != nil {
 		return err
 	}
-	return s.Learn(ctx, nil, nil) // notices what an older version did
+	return s.Learn(ctx, nil, nil) // notices what something else wrote
 }
 
 // Learn adds what another server knows. The caller has checked the lines.
@@ -310,7 +310,7 @@ func (s *Store) change(ctx context.Context, do func(tx *sql.Tx, set *facts.Set, 
 		held := tables.State
 		var fresh []facts.Refusal
 		if tables.hash() != written {
-			// An older version wrote these. What it blocked becomes a fact.
+			// Something else wrote these. Whom it blocked becomes a fact.
 			if err := set(ctx, tx, metaWait, rand.Text()); err != nil {
 				return err
 			}

@@ -58,7 +58,7 @@ this too.** Approve one only while that person is asking you: whoever holds it c
 | `--server https://account.example.com=http://localhost:8080` | A portal that's reached in another way, such as a tunnel |
 | `--show`, then `--approve HASH` | A program that asks in a dialog of its own |
 | `--request FILE` | A request that was copied from the portal, if it can't be reached. Prints the line to paste at `/line` |
-| `--baseline https://account.example.com` | Signing every account and passkey at once, after an upgrade or with a new line key |
+| `--baseline https://account.example.com` | Signing every account and passkey at once, with a new line key or for a server that waits |
 
 **With no account yet, or nobody who can sign in,** sign a line and paste it at the portal's `/line` within 30 minutes:
 

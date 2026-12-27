@@ -234,22 +234,22 @@ a new passkey, for those whose passkeys it removed.
 
 **A passkey's confirmation isn't shown to the approver.** It would look like proof, but a hostile server can have someone confirm anything while they sign in there.
 
-## From 0.5, and back
+## Waiting for a baseline
 
-0.6 adds tables and changes none. It keeps the present ones filled with the result of the facts, so an older version can use them, and saves their hash, without the names and last use of passkeys. **If the tables don't
-match it, an older version wrote them, and the server waits for a `baseline`.** It checks that in every transaction that writes either. It also waits if its `line_key` changes. While it waits:
+The tables of accounts, passkeys and blocks hold what the facts come to. The server saves their hash, without the names and last use of passkeys. **If the tables don't match it, something else wrote
+to the database, and the server waits for a `baseline`.** It checks that in every transaction that writes either. It also waits if its `line_key` changes. While it waits:
 
-- It works from the tables, as 0.5 did. No signed fact gives anyone an account or passkey there. An older process that still runs during the swap loses nothing.
-- Signed facts are kept and passed on, and count for nothing here yet, but for the blocks they lift, which go from the tables at once. So an old one can't undo what 0.5 did.
-- Blocks and removed passkeys count at once, here and at the others. They're written to the tables too, so they also keep people out of an older version. A block that 0.5 made becomes a fact.
+- It works from the tables. No signed fact gives anyone an account or passkey there.
+- Signed facts are kept and passed on, and count for nothing here yet, but for the blocks they lift, which go from the tables at once.
+- Blocks and removed passkeys count at once, here and at the others. They're written to the tables too. A block that something else wrote there becomes a fact.
 - The portal says that it waits, and takes no other change.
 
 **Each wait has a random ID, and only a `baseline` that names it ends it.** So one from before can't, whoever sends it. The ID is a new one whenever the tables changed since they were last checked, also during a
-wait, and the server checks in the same transaction that takes the `baseline`. So nothing that 0.5 did after the list was fetched is lost: the wait goes on, and the command says so.
+wait, and the server checks in the same transaction that takes the `baseline`. So nothing that was written after the list was fetched is lost: the wait goes on, and the command says so.
 
 `symbolon approve --baseline URL` makes one. Without that option the command never signs one, whatever a server offers. It takes the accounts and passkeys from the server at that address, and the waits from all. Then:
 
-- **Every server must answer.** Each names the others in its list, and the command refuses if one of those wasn't given. For one that has no portal, or is gone, `--without NAME` says so. It isn't asked, and an account or passkey that only it has is lost. After an upgrade there's none: a replica only ever had the portal's. What it blocked or removed comes over the link and counts. Its wait ends too: the chosen server heard the ID over the link.
+- **Every server must answer.** Each names the others in its list, and the command refuses if one of those wasn't given. For one that has no portal, or is gone, `--without NAME` says so. It isn't asked, and an account or passkey that only it has is lost. What it blocked or removed comes over the link and counts. Its wait ends too: the chosen server heard the ID over the link.
 - **It lists every account in full, and every passkey with its date.**
 - **What the servers don't agree on comes first, each with its own question:** an account or passkey that another one doesn't have, or has in another form, and each newer signed fact that this would undo, such as a removal. Any signed fact that disagrees counts, whatever
   its time, since the tables hold none. Of a passkey, every difference counts: its flags, transports, kind and date, and its name, which someone may have changed on one server.
@@ -260,18 +260,12 @@ wait, and the server checks in the same transaction that takes the `baseline`. S
 
 A signed change that reaches a waiting server is kept there without effect. `approve` says that too, not just that it was taken.
 
-**Up:**
+**Another line key,** if nobody stole the old one ([otherwise](deployment.md#emergencies-with-the-line-key-or-a-link-key)):
 
-1. Upgrade both servers, each with its new configuration: `line_key` on both, the other in each one's list. The former replica needs no `[portal]`, not even for this. Both wait, and nobody notices.
-2. Once the portal lists the other one as waiting, or after a few minutes if it never does, run it with the address of the former portal, and `--without` the other one if that has no portal. The replica was never given the passkeys of people who are blocked, and the list would say so.
-3. Both servers work from facts. **Nobody makes a new passkey, and nobody is signed out.**
-
-**Back:** settle a clash first, as before another line key. Then the older version and its configuration, on both. Everyone and everything is as it was. **Up again** is the same as the first time. What 0.5 changed or removed meanwhile stays so, with one exception: someone it
-unblocked is blocked again until an `unblock`, since 0.5 leaves nothing that proves it.
-
-**Another line key** works the same way. Blocks that the old key lifted are back, and need an `unblock`. Settle a clash first: neither account is on the list, nor its passkeys. After a theft, compare the list with what you know, since the thief may have added to it.
-
-**A database from a backup** that's older than the upgrade waits too, with accounts that were removed since. If a server that you trust as much has the facts, start with an empty one instead.
+1. Settle a clash first, while `symbolon_clashes` isn't 0: neither account is on the list, nor its passkeys.
+2. Put the new key in each server's `line_key`, one after the other. Each then waits. **Nobody makes a new passkey, and nobody is signed out,** but blocks that the old key lifted are back.
+3. Once the portal lists every other server as waiting, or after a few minutes if one never does, run `symbolon approve --baseline` with the address of the one you trust most, and `--without` each that has no portal.
+4. All work from facts again. Those blocks need an `unblock`.
 
 ## What went
 

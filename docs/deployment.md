@@ -203,7 +203,7 @@ An older version can use the database as it is, so this takes no [snapshot](#the
 
 | `symbolon check` or `serve` says | Do |
 | --- | --- |
-| `no: this server would wait for symbolon approve --baseline` | Expected after a new `line_key`, and from 0.5: go on, and [sign one](peers.md#from-05-and-back) once every server has the new version. Otherwise something else wrote to the database: find out what |
+| `no: this server would wait for symbolon approve --baseline` | Expected after a new `line_key`: go on, and [sign one](peers.md#waiting-for-a-baseline) once every server has it. Otherwise something else wrote to the database: find out what |
 | `no: upgrade auth2.example.com first` | Bring that server to the version in between |
 | It isn't a database of symbolon's | Correct `database` in the configuration |
 | It's from 0.5 or before | Nothing was changed. Go to 0.6.1 first, [by its own guide](https://github.com/justin13888/symbolon/blob/v0.6.1/docs/deployment.md#swapping-versions), up to the `baseline` at its end. From before 0.3, start with a new database: 0.6.1 deletes the passkeys and blocks in it |
@@ -245,16 +245,6 @@ server on it before any goes further.
 - **The portal refuses a change that some server can't read yet,** and names those servers. So does `/line`.
 - **After going back** with something new in use, the older version works, and keeps what it can't read. It calls itself outdated, and changes no account that has something it can't read. Blocks and removed passkeys work.
 
-| Upgrade | What people notice |
-| --- | --- |
-| 0.6 to 0.7 | Nothing |
-| 0.5 to 0.6 | Nothing. Changes of accounts and new passkeys wait for the step in [From 0.5 to 0.6](#from-05-to-06) |
-| 0.4 to 0.5 | Access tokens from the other version don't work, so an app may need to renew, and a sign-in during the swap may need a second try. Everyone stays signed in |
-| 0.3 to 0.4 | Access tokens from the other version don't work, so a sign-in during the swap may need a second try. Portal sign-ins over 15 minutes old end; apps stay signed in |
-| 0.4.0 to 0.4.1 | An app that asks for a fresh passkey (`prompt=login` or `max_age`) may ask for it twice during the swap. A `/line` page that was already open needs a reload |
-
-Upgrading from 0.4.0-rc.5 or before signs people out of the portal if they signed in there over 15 minutes ago.
-
 ### Moving the portal to another name
 
 Change `portal.url` to any other name under `rp_id`. Point DNS and the proxy at the new one first.
@@ -282,87 +272,6 @@ Only an app that strays from the standards may notice something:
 | A PKCE verifier that isn't 43 to 128 letters, digits or any of `-._~` | Taken | `invalid_grant` |
 | An app with `public = true` that names another scheme, host or user on the device than in `redirect_uris` or `post_logout_redirect_uris`, such as `localhost` for `127.0.0.1` | Taken, if the path is the same | 400. Only the port may differ. Add the address it uses |
 | `DPOP_JKT`, or `dpop_jkt` in any other case | Ignored | Binds the code to that key |
-
-### From 0.5 to 0.6
-
-**A portal and its replica become servers that are alike.** 0.4.1 can go straight to 0.6 in the same way, with the steps for 0.5 below as well.
-
-| Setting | From | To |
-| --- | --- | --- |
-| The line key | `portal.line_key` | `line_key`, at the top, on both |
-| The portal | `[portal]` with `[portal.replica]`, on one | `[portal]` with only `url`. The former replica needs none |
-| This end of the link | `portal.replica.key`, or `replica.listen` and `replica.key` | `[link]` with `listen` and `key`, on each. The same keys will do |
-| The other end | The rest of `[portal.replica]`, and `replica.portal_key` | `[[peer]]`, on each |
-| `max_staleness` | A choice | Gone: each server works alone |
-
-1. Open each server's `:9443` to the other. Leave the former replica without a portal, unless you trust it as much: [docs/peers.md](peers.md#which-servers-get-a-portal).
-   A second portal needs a name under `rp_id`, with the proxy in front of it.
-   If a machine's account has the same `hash` twice, remove one first: 0.6 can't sign a list with it.
-2. Upgrade both, in any order. **Everyone stays signed in, and both serve as before.** Each says that it waits, and takes no changes but blocks and removed passkeys.
-3. Once the portal shows that the other server waits, or after a few minutes if it never does, run `symbolon approve --baseline` with the portal's address, `--server` for each portal, and `--without` with the name of
-   each server that has none, such as `auth2.example.com`. It asks about each thing the two don't agree on, then
-   about the whole list. Both then work from what it signed. **Nobody makes a new passkey.**
-
-**If the two didn't talk before the upgrade,** the list of the former portal counts. **Going back** is the older version with its configuration, on both, at any time: the database
-suits both. Only settle a clash first, while `symbolon_clashes` isn't 0, since clashing accounts are out of use there and 0.5 wouldn't find them. Upgrading again takes a new baseline.
-
-| Changed | From | To |
-| --- | --- | --- |
-| `symbolon line` | `--portal`, with `add-passkey`, `start-over`, `unblock` | `--rp-id`, with `invite`. Unblocking is in the portal. `remove-account` takes only an ID |
-| Metrics | `symbolon_delivery_*`, `symbolon_state_*_timestamp_seconds` | `symbolon_peer_*`, `symbolon_waiting` |
-| Events | `snapshot_*`, `stale_replica` | `peer_*`, `change_asked`, `approver_refused` |
-| Paths, if the proxy lists them | | `/approver` and `/join`, on a portal |
-
-### From 0.4 to 0.5
-
-**Every app needs a decision,** or the server refuses to start and names the lines to add. To keep an app as it was:
-
-```toml
-legacy_without_par = true   # leave out for an app with `public = true`
-legacy_without_dpop = true
-id_token_algorithm = "RS256"
-```
-
-Then make apps strict one by one:
-
-1. Add an Ed25519 key to `signing_keys`, from `symbolon keygen signing`. An RSA key stays for the apps with `id_token_algorithm = "RS256"`.
-2. Give the app a key from `symbolon keygen app`, set `keys` in place of `secret_sha256`, and remove its `legacy_` lines.
-
-| Changed | From | To |
-| --- | --- | --- |
-| New paths, if the proxy lists them | | `/oauth/par` and `/.well-known/oauth-authorization-server` |
-| `http://localhost` in `redirect_uris` | Any app | Only one with `public = true`, or if the issuer is on localhost too |
-| A setting written twice, in different case | One wins | The server doesn't start |
-| A parameter sent twice to `/oauth/introspect`, `/oauth/revoke`, `/userinfo` or `/end_session` | The first counts | 400 |
-| Anything in the address at `/oauth/introspect` or `/oauth/revoke` | Ignored | 400 |
-| Many requests at once with one person's DPoP tokens | | 429 for some, with `Retry-After`. The same proof still works then |
-| `/userinfo` with a token that ended | 401 or 403 | 401, with `WWW-Authenticate` |
-| `symbolon keygen signing` | RSA | Ed25519, or RSA with `--algorithm RS256` |
-| Published algorithms | RS256 | Those of the keys in `signing_keys`. Some apps pick from this list, so check one that isn't strict after adding the first Ed25519 key |
-
-**0.4 doesn't start with the new settings,** so change the configuration together with the version, and take both back in a rollback.
-
-**After a rollback to 0.4,** a refresh token that was bound to a key is refused, so whoever uses that app signs in to it again.
-
-### From 0.3 to 0.4
-
-**Apps' secrets.** The configuration now holds `secret_sha256` in place of a file. 0.3 ignored white space around the secret in
-the file, such as a last line break, and a hash of the whole file doesn't. This does, and works for any secret without white
-space inside:
-
-```sh
-tr -d '[:space:]' < FILE | sha256sum
-```
-
-**Two servers.** A 0.3 portal can't send to a 0.4 replica, nor a 0.4 portal to a 0.3 one, so the replica works from its last copy
-until both are new:
-
-1. Make a key for the replica, and write both new configurations. Open the replica's `:9443` to the portal.
-2. Upgrade the replica, then the portal right after it. Expect `snapshot_failed` in between.
-3. Check that `symbolon_delivery_result{result="delivered"}` is 1 and that both servers have the same `symbolon_state_info`.
-
-Don't block or remove anyone in between if it can wait: the replica learns of it only once both are new. To roll back, roll back
-both.
 
 ## Replacing signing keys
 
@@ -395,7 +304,7 @@ the database from before, and know who your admins are without asking a server.
 | A link key is stolen | What its thief blocked or removed, until you undo it. What servers told the thief: accounts, hashes of machines' secrets, and with a portal who is signed in | All accounts and passkeys. Nobody got in with it, unless a server started new, empty or from a backup meanwhile: the thief could hide from it who was removed |
 
 **One half is broken.** Change nothing in a hurry. A release with another scheme will come with its own version of lines. Upgrade every server to it, then go on as with a planned
-[new line key](peers.md#from-05-and-back). If it's ML-DSA-65, only quantum computers are no longer kept out.
+[new line key](peers.md#waiting-for-a-baseline). If it's ML-DSA-65, only quantum computers are no longer kept out.
 
 **Both halves are broken.** A new key of the same kind doesn't help, so close every way in for a line until there's a release with another scheme:
 

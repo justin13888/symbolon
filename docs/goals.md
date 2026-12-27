@@ -11,7 +11,7 @@ A new account, a new passkey or the end of a block needs a signature by the line
 **Except:**
 
 - Whoever can write a server's database owns that server, and lets in whom they like there.
-- While a server waits for a `baseline`, after a new line key or from 0.5, it goes by the accounts and passkeys it already has.
+- While a server waits for a `baseline`, after a new line key or because something else wrote to its database, it goes by the accounts and passkeys it already has.
 
 **Tried by:** `TestVerify`, `FuzzVerify`, `TestEnterRefuses`, `TestAnyOrder`, `TestThreeServersAgree`, `TestSuggestedChangeNeedsApproval`, `TestNewPasskeyWaits`, `TestOldLinesAreRefused`
 

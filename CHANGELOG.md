@@ -27,6 +27,7 @@ What each release changes for whoever runs symbolon. `release.yml` publishes a v
 - **Servers and `symbolon approve` know each other's version,** and say which one to upgrade. A mismatch never stops anyone from signing in.
 - **Signed lines of a later version are kept and passed over,** so 0.7 can run beside what comes next.
 - **Admins see each app's ID** first, then its name.
+- **Less to audit:** what only 0.3 to 0.5 needed is gone, such as an old step of the schema that deleted every passkey and block. The guides for those versions are [those of 0.6.1](https://github.com/justin13888/symbolon/blob/v0.6.1/docs/deployment.md#from-05-to-06).
 - **Releases** need an approval, and an image is signed only if a second build gives the same binary. Their notes say how many lines there are to audit.
 - **[What symbolon promises](https://github.com/justin13888/symbolon/blob/master/docs/goals.md)** is written down, with what each promise leaves out and the tests that try to break it.
   [The standards](https://github.com/justin13888/symbolon/blob/master/docs/standards.md) now include WebAuthn, NIST's levels, the OpenSSF Baseline and signing out from an app, and what waits or was decided against.

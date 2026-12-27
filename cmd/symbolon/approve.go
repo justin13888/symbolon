@@ -25,7 +25,7 @@ type approval struct {
 	Show    bool     `xor:"how" help:"Print the changes as JSON, each with its hash and all warnings, and sign nothing."`
 	Approve []string `xor:"how" placeholder:"HASH" help:"Sign the change that --show gave this hash, without asking."`
 
-	Baseline string   `placeholder:"URL" help:"Sign a list of every account and passkey, as the server with this portal has them: after an upgrade from 0.5 or with a new line key."`
+	Baseline string   `placeholder:"URL" help:"Sign a list of every account and passkey, as the server with this portal has them: with a new line key, or for a server that waits."`
 	Without  []string `placeholder:"NAME" help:"With --baseline: a server that has no portal, or is gone. It isn't asked, and an account or passkey that only it has is lost."`
 
 	Request string `type:"existingfile" placeholder:"FILE" help:"Sign the request in this file, and print the line to paste, instead of asking servers."`

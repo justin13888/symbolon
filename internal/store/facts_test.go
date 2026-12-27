@@ -313,8 +313,8 @@ func TestInvite(t *testing.T) {
 	}
 }
 
-// older acts as version 0.5 does, which knows only the old tables.
-func older(t *testing.T, s *Store, change string) {
+// meddle writes to the database as nothing here does, so without a fact.
+func meddle(t *testing.T, s *Store, change string) {
 	t.Helper()
 	_, err := s.db.ExecContext(t.Context(), change)
 	check(t, err, nil)
@@ -332,25 +332,25 @@ func approve(t *testing.T, from *Store, all ...*Store) facts.Line {
 	return testkit.Sign(t, facts.Line{Purpose: facts.Baseline, Baseline: &list})
 }
 
-// rolledBack returns two servers whose tables an older version wrote.
-func rolledBack(t *testing.T) (portal, replica *Store) {
+// meddled returns two servers whose tables something else wrote.
+func meddled(t *testing.T) (portal, replica *Store) {
 	t.Helper()
 	portal, replica = openSeeded(t), open(t)
 	addPasskeys(t, portal, "1", "a", "b", "c")
 	tell(t, portal, replica)
 	for _, s := range []*Store{portal, replica} {
-		older(t, s, "UPDATE accounts SET data = json_set(data, '$.name', 'Changed by 0.5') WHERE id = '2'")
-		older(t, s, "DELETE FROM accounts WHERE id = '3'")
+		meddle(t, s, "UPDATE accounts SET data = json_set(data, '$.name', 'Changed by hand') WHERE id = '2'")
+		meddle(t, s, "DELETE FROM accounts WHERE id = '3'")
 		check(t, s.Learn(t.Context(), nil, nil), nil)
 		if must[string](t)(s.Wait(t.Context())) == "" {
-			t.Fatal("it doesn't notice that an older version wrote here")
+			t.Fatal("it doesn't notice that something else wrote here")
 		}
 	}
 	return portal, replica
 }
 
 func TestWaitForABaseline(t *testing.T) {
-	portal, replica := rolledBack(t)
+	portal, replica := meddled(t)
 	ctx := t.Context()
 	before := tables(t, portal)
 	session := must[string](t)(portal.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
@@ -365,7 +365,7 @@ func TestWaitForABaseline(t *testing.T) {
 	}
 	check(t, portal.Suggest(ctx, facts.Line{Purpose: facts.RemoveAccount, Who: "2"}, "1"), ErrWaiting)
 
-	// What keeps people out works at once, in the old tables too.
+	// What keeps people out works at once, in the tables too.
 	check(t, replica.RemovePasskey(ctx, "1", []byte("b")), nil)
 	check(t, replica.Block(ctx, "2"), nil)
 	wait := must[string](t)(portal.Wait(ctx))
@@ -380,7 +380,7 @@ func TestWaitForABaseline(t *testing.T) {
 		t.Error("its own writes began another wait")
 	}
 
-	// So does letting them in again, and it stays that way: the old table's row isn't taken for a block that 0.5 made.
+	// So does letting them in again, and it stays that way: the table's row isn't taken for one that something else wrote.
 	var lifts []string
 	for _, b := range must[map[string][]Learned](t)(portal.Learned(ctx))["2"] {
 		lifts = append(lifts, b.ID)
@@ -402,7 +402,7 @@ func TestWaitForABaseline(t *testing.T) {
 	if tables(t, portal) != tables(t, replica) {
 		t.Error("the tables differ")
 	}
-	if got := must[*accounts.Account](t)(replica.Account(ctx, "2")); got.Name != "Changed by 0.5" {
+	if got := must[*accounts.Account](t)(replica.Account(ctx, "2")); got.Name != "Changed by hand" {
 		t.Errorf("got %+v", got)
 	}
 	_, err = portal.Account(ctx, "3")
@@ -417,15 +417,15 @@ func TestWaitForABaseline(t *testing.T) {
 
 // A baseline from another time, or for a server that changed since, ends no wait.
 func TestBaselineEndsOnlyTheWaitItNames(t *testing.T) {
-	portal, replica := rolledBack(t)
+	portal, replica := meddled(t)
 	ctx := t.Context()
 	list := approve(t, portal, replica)
 	if waiting := must[bool](t)(portal.Enter(ctx, list)); !waiting {
 		t.Error("a baseline ended a wait that it doesn't name")
 	}
 	list = approve(t, portal, portal, replica)
-	// The old process is still there, and removes someone after the list was fetched.
-	older(t, portal, "DELETE FROM accounts WHERE id = '2'")
+	// Something removes someone after the list was fetched.
+	meddle(t, portal, "DELETE FROM accounts WHERE id = '2'")
 	if waiting := must[bool](t)(portal.Enter(ctx, list)); !waiting {
 		t.Error("a baseline ended a wait though the tables have changed")
 	}
@@ -436,14 +436,14 @@ func TestBaselineEndsOnlyTheWaitItNames(t *testing.T) {
 		t.Error("still waiting")
 	}
 	// It also writes after the baseline.
-	older(t, portal, "INSERT INTO blocks (person, created) VALUES ('1', 1)")
+	meddle(t, portal, "INSERT INTO blocks (person, created) VALUES ('1', 1)")
 	check(t, portal.Learn(ctx, nil, nil), nil)
 	if must[string](t)(portal.Wait(ctx)) == "" {
 		t.Error("it doesn't notice a late write")
 	}
 	tell(t, portal, replica)
 	if got := must[[]string](t)(replica.Blocked(ctx)); !slices.Equal(got, []string{"1"}) {
-		t.Errorf("the older version's block didn't become a fact: %v", got)
+		t.Errorf("that block didn't become a fact: %v", got)
 	}
 }
 
@@ -534,9 +534,9 @@ func TestNewAccountFieldStartsNoWait(t *testing.T) {
 	signed, err := facts.Verify(testkit.LineKey().Public(), testkit.RPID, testkit.Newer(t, plain, `"account":{`))
 	check(t, err, nil)
 	check(t, s.Learn(ctx, []facts.Line{*signed}, nil), nil)
-	older(t, s, "UPDATE accounts SET data = json_set(data, '$.colour', 'red') WHERE id = '2'")
+	meddle(t, s, "UPDATE accounts SET data = json_set(data, '$.colour', 'red') WHERE id = '2'")
 	newer := must[table](t)(loadTables(ctx, s.read)).hash()
-	older(t, s, "UPDATE meta SET value = '"+newer+"' WHERE key = 'written'") // as that version leaves it
+	meddle(t, s, "UPDATE meta SET value = '"+newer+"' WHERE key = 'written'") // as that version leaves it
 	s = openAt(t, path)
 	enter(t, s, addPasskey("2", "a"))
 	if wait := must[string](t)(s.Wait(ctx)); wait != "" {
@@ -551,7 +551,7 @@ func TestNewAccountFieldStartsNoWait(t *testing.T) {
 		t.Errorf("signed away: %+v, waits for %q, %v", held.Accounts, wait, err)
 	}
 	// Someone who changes just that field, without the hash, is noticed.
-	older(t, s, "UPDATE accounts SET data = json_set(data, '$.colour', 'blue') WHERE id = '2'")
+	meddle(t, s, "UPDATE accounts SET data = json_set(data, '$.colour', 'blue') WHERE id = '2'")
 	check(t, s.Learn(ctx, nil, nil), nil)
 	if wait := must[string](t)(s.Wait(ctx)); wait == "" {
 		t.Error("it doesn't notice that something else wrote the field")
@@ -579,7 +579,7 @@ func TestLaterLinesAreKept(t *testing.T) {
 	seed(t, s)
 	before := tables(t, s)
 	rolled, sent := testkit.Later(t, testkit.LineKey(), "rolled back"), testkit.Later(t, testkit.LineKey(), "sent")
-	older(t, s, "INSERT INTO signed (id, text) VALUES ('later', '"+rolled+"')")
+	meddle(t, s, "INSERT INTO signed (id, text) VALUES ('later', '"+rolled+"')")
 	check(t, s.Keep(ctx, []string{sent, rolled, sent}), nil)
 
 	s = openAt(t, path)
@@ -593,7 +593,7 @@ func TestLaterLinesAreKept(t *testing.T) {
 		t.Error("the other lines don't count")
 	}
 	// But one of our version that isn't a line is no later one.
-	older(t, s, "INSERT INTO signed (id, text) VALUES ('broken', 'symbolon-line-v2.e30.AAAA')")
+	meddle(t, s, "INSERT INTO signed (id, text) VALUES ('broken', 'symbolon-line-v2.e30.AAAA')")
 	check(t, s.Learn(ctx, nil, nil), facts.ErrMalformed)
 }
 
@@ -628,7 +628,7 @@ func TestAnotherLineKeyForgetsLaterLines(t *testing.T) {
 	old, kept := testkit.Later(t, testkit.LineKey(), "old"), testkit.Later(t, key, "new")
 	keptToo, strange := testkit.Later(t, key, "new too"), "symbolon-line-v3.strange"
 	check(t, s.Keep(ctx, []string{old, kept}), nil)
-	older(t, s, "INSERT INTO signed (id, text) VALUES ('1', '"+testkit.Later(t, testkit.LineKey(), "old too")+"'), ('2', '"+keptToo+"'), ('3', '"+strange+"')")
+	meddle(t, s, "INSERT INTO signed (id, text) VALUES ('1', '"+testkit.Later(t, testkit.LineKey(), "old too")+"'), ('2', '"+keptToo+"'), ('3', '"+strange+"')")
 	other := must[*Store](t)(Open(ctx, path))
 	defer other.Close() //nolint:errcheck // a test
 	check(t, other.Trust(ctx, key.Public(), testkit.RPID), nil)
