@@ -79,9 +79,10 @@ By default a code or token works only with a key that never leaves the app. Each
 - A stolen passkey, with what unlocks it, works until it's removed.
 - A machine's token works for whoever has it, for 10 minutes, or until the machine revokes it. Its secret works until it ends, for whoever calls from an address that the account lists. An account that says `anywhere` lists them all, and so does one from
   before 0.7 that says nothing. Either has a warning, but no count.
+- A server with nothing signed, or that waits for a `baseline`, takes a machine from one that it has nothing signed about, however weak. `symbolon approve` has compared it with what it could: what was signed, or after a new line key what the chosen server has.
 - `allow_long_session` has a warning, but no count.
 
-**Tried by:** `TestStolenTokens`, `TestCodeIsBoundToItsKey`, `TestPublicAppIsBoundToItsKey`, `TestReplayedCodeEndsItsTokens`, `TestCopiedCookie`, `TestSignInEnds`, `TestEndSession`, `TestWarnings`, `TestUseIsCounted`, `TestMachineWarnings`, `TestMachineCallsFromItsAddress`, `TestNewMachineMustSayWhereItMayBe`, `TestMachineMustSayWhereItMayBe`, `TestTokensOfAMachineAreLimited`, `TestMachineRevokesItsToken`, `TestSecretSaysWhenItWasUsed`
+**Tried by:** `TestStolenTokens`, `TestCodeIsBoundToItsKey`, `TestPublicAppIsBoundToItsKey`, `TestReplayedCodeEndsItsTokens`, `TestCopiedCookie`, `TestSignInEnds`, `TestEndSession`, `TestWarnings`, `TestUseIsCounted`, `TestMachineWarnings`, `TestMachineCallsFromItsAddress`, `TestNewMachineMustSayWhereItMayBe`, `TestMachineMustSayWhereItMayBe`, `TestBaselineHoldsMachinesToTheSame`, `TestListHoldsMachinesToTheSame`, `TestTokensOfAMachineAreLimited`, `TestMachineRevokesItsToken`, `TestSecretSaysWhenItWasUsed`
 
 ## 7. The database and the configuration sign nobody in
 

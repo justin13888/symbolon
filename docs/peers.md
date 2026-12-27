@@ -252,6 +252,8 @@ wait, and the server checks in the same transaction that takes the `baseline`. S
 
 - **Every server must answer.** Each names the others in its list, and the command refuses if one of those wasn't given. For one that has no portal, or is gone, `--without NAME` says so. It isn't asked, and an account or passkey that only it has is lost. What it blocked or removed comes over the link and counts. Its wait ends too: the chosen server heard the ID over the link.
 - **It lists every account in full, and every passkey with its date.**
+- **A machine that's new or changed must say as much in it as by itself,** and its new secrets end as soon. The command refuses the list otherwise, until you say no to that account, and so does each server. One that's as it was signed stays as it is. So does
+  one that nothing signed tells of, as with a new line key. A server that waits or has nothing signed can't tell what's new, and leaves that to the command.
 - **What the servers don't agree on comes first, each with its own question:** an account or passkey that another one doesn't have, or has in another form, and each newer signed fact that this would undo, such as a removal. Any signed fact that disagrees counts, whatever
   its time, since the tables hold none. Of a passkey, every difference counts: its flags, transports, kind and date, and its name, which someone may have changed on one server.
   "No" leaves the entry out. Only what the chosen server has can go in, never what another one offers.

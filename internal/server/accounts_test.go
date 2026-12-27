@@ -303,6 +303,83 @@ func TestNewMachineMustSayWhereItMayBe(t *testing.T) {
 	}
 }
 
+// A list of everything is no way around what a machine's account must say. One that's as it was signed stays in it.
+func TestBaselineHoldsMachinesToTheSame(t *testing.T) {
+	first, _ := pair(t)
+	first.talk(t)
+	public := httptest.NewServer(first.Public)
+	defer public.Close()
+	send := func(change func([]accounts.Account) []accounts.Account) (pasted int, sent string) {
+		t.Helper()
+		_, tables, _, err := first.store.Facts(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		list := facts.Line{Purpose: facts.Baseline, Baseline: &facts.List{Accounts: change(tables.Accounts), Passkeys: tables.Passkeys}}
+		text := testkit.Sign(t, list).Text
+		pasted = newBrowser(t, first.Server).paste(text)
+		taken, err := approve.Server{Portal: testkit.Portal, Via: public.URL}.Send(t.Context(), testkit.LineKey(), []string{testkit.Sign(t, list).Text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pasted, taken.Refused[0]
+	}
+	forever := accounts.Secret{Hash: strings.Repeat("a1", 32), Expires: time.Now().AddDate(50, 0, 0)}
+	for name, tt := range map[string]struct {
+		change func([]accounts.Account) []accounts.Account
+		want   string
+	}{
+		"another secret, for 50 years": {func(all []accounts.Account) []accounts.Account {
+			all[2].Secrets = []accounts.Secret{forever}
+			return all
+		}, "must end within 400 days"},
+		"a longer end": {func(all []accounts.Account) []accounts.Account {
+			all[2].Secrets[0].Expires = forever.Expires
+			return all
+		}, "must end within 400 days"},
+		"a new machine that says nothing": {func(all []accounts.Account) []accounts.Account {
+			more := testkit.Accounts()[2]
+			more.ID, more.Username = "4", "other"
+			return append(all, more)
+		}, `account "4": secret`},
+		"a person as a machine": {func(all []accounts.Account) []accounts.Account {
+			all[1].Email, all[1].Machine = "", true
+			return all
+		}, `or say "anywhere"`},
+	} {
+		if pasted, sent := send(tt.change); pasted != http.StatusBadRequest || !strings.Contains(sent, tt.want) {
+			t.Errorf("%s: %d, %q", name, pasted, sent)
+		}
+	}
+	if pasted, sent := send(func(all []accounts.Account) []accounts.Account {
+		all[1].Name = "Benjamin"
+		return all
+	}); pasted != http.StatusOK || sent != "" {
+		t.Errorf("a machine as it was: %d, %q", pasted, sent)
+	}
+}
+
+// A server that has nothing signed, or waits, can't tell what's new from what it lost. A list must be able to help it, and the approver has checked it.
+func TestBaselineReachesAServerThatLostEverything(t *testing.T) {
+	list := facts.Line{Purpose: facts.Baseline, Baseline: &facts.List{Accounts: testkit.Accounts(), Passkeys: []facts.Passkey{}}}
+	c := testkit.Servers(t, 1)[0]
+	empty := &site{run(t, c), c}
+	if status := newBrowser(t, empty.Server).paste(testkit.Sign(t, list).Text); status != http.StatusOK {
+		t.Errorf("an empty one: %d", status)
+	}
+	waits := start(t)
+	next := testkit.MadeUp("next")
+	if err := waits.store.Trust(t.Context(), next, testkit.RPID); err != nil {
+		t.Fatal(err)
+	}
+	if known, _, wait, err := waits.store.Facts(t.Context()); wait == "" || len(known.Lines) > 0 || err != nil {
+		t.Fatalf("it doesn't wait: %v", err)
+	}
+	if status := newBrowser(t, waits.Server).paste(testkit.Sign(t, list).Text); status != http.StatusOK {
+		t.Errorf("one with a new key: %d", status)
+	}
+}
+
 // Whoever tries a secret hears nothing of why it doesn't work, and the operator does.
 func TestRefusedMachineSaysWhyInTheLogOnly(t *testing.T) {
 	s := start(t)

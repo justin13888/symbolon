@@ -295,7 +295,7 @@ Only an app that strays from the standards may notice something:
 
 **Machines that work today go on as they are.** Each start of a server and `symbolon check` name those whose account says neither where the machine calls from nor which servers its secrets are for, and each secret that lasts longer than a new one may.
 
-**Once every server has 0.7,** a new or changed account of a machine must say both, and the portal, `/line` and `approve` refuse one that doesn't. Before that none can, and the form and `approve` name the servers to upgrade. A new secret ends within 400 days in either case.
+**Once every server has 0.7,** a new or changed account of a machine must say both, and the portal, `/line` and `approve` refuse one that doesn't, also [in a `baseline`](peers.md#waiting-for-a-baseline). Before that none can, and the form and `approve` name the servers to upgrade. A new secret ends within 400 days in either case.
 
 **The first such account ends the way back to 0.6.1,** which can't read it, and doesn't start on that database. `symbolon check` then says `going back: NOT POSSIBLE`. So change machines' accounts only once you won't go back. Then, for each one that's named:
 

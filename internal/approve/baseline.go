@@ -34,6 +34,8 @@ type Baseline struct {
 	// left has what was left out, named as in a Difference.
 	left  map[string]bool
 	world *World
+	// before has the accounts as they were signed, or as the chosen server has them if nothing signed says.
+	before []accounts.Account
 }
 
 // ofAccount names an account that a Difference is about.
@@ -110,6 +112,7 @@ func (w *World) Baseline(portal string, without []string) (*Baseline, error) {
 			}
 		}
 	}
+	b.before = people
 	b.compareWith("What was signed has", people, passkeys)
 	return b, nil
 }
@@ -203,7 +206,8 @@ func (b *Baseline) Leave(d Difference) bool {
 // Gone reports whether a difference is about something that was left out already.
 func (b *Baseline) Gone(d Difference) bool { return b.left[d.about] }
 
-// Change returns the list as it is now, to show and sign.
+// Change returns the list as it is now, to show and sign. It fails if that has a machine that couldn't be saved by itself, unless it's as
+// it was signed.
 func (b *Baseline) Change() (*Change, error) {
 	c := &Change{Title: fmt.Sprintf("A list of everything: %s and %s, in place of all that was signed before",
 		plural(len(b.list.Accounts), "account"), plural(len(b.list.Passkeys), "passkey"))}
@@ -227,6 +231,9 @@ func (b *Baseline) Change() (*Change, error) {
 		}
 	}
 	list := b.list
+	if err := list.CheckNew(b.before, len(b.world.lacking()) == 0); err != nil {
+		return nil, fmt.Errorf("the list can't be signed: %w. Say no where it asks about that account, and save it anew once the list is signed", err)
+	}
 	c.line = facts.Line{Audience: b.world.RPID, Purpose: facts.Baseline, Baseline: &list}
 	if err := c.line.Check(); err != nil {
 		return nil, err

@@ -254,6 +254,41 @@ func TestMachineMustSayWhereItMayBe(t *testing.T) {
 	refuses(t, "a secret for too long", "must end within 400 days", h)
 }
 
+// A list can't bring in a machine that couldn't be saved by itself. One that's as it was, or that nothing signed tells of, can stay.
+func TestListHoldsMachinesToTheSame(t *testing.T) {
+	weak := testkit.Accounts()
+	weak[2].Secrets = []accounts.Secret{{Hash: strings.Repeat("a1", 32), Expires: time.Now().AddDate(50, 0, 0)}}
+	quiet := testkit.Accounts()
+	quiet[2].Name = "Changed"
+	for name, tt := range map[string]struct {
+		lines  []facts.Line
+		people []accounts.Account
+		want   string
+	}{
+		"as it was signed":     {testkit.Seed(t), testkit.Accounts(), ""},
+		"with a new line key":  {nil, testkit.Accounts(), ""},
+		"for 50 years":         {testkit.Seed(t), weak, "must end within 400 days"},
+		"changed, says little": {testkit.Seed(t), quiet, "must name the servers it works at"},
+		"never signed":         {[]facts.Line{testkit.Sign(t, facts.Line{Purpose: facts.Baseline, Baseline: &facts.List{}})}, testkit.Accounts(), "must name the servers it works at"},
+	} {
+		h := held(t, "a", tt.lines)
+		h.Says, h.Accounts = facts.Say("v0.7.0"), tt.people
+		list, err := merge(t, h).Baseline(h.Portal, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := list.Change(); tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+			t.Errorf("%s: %v", name, err)
+		}
+		for _, d := range list.Differences { // the way out that it names
+			list.Leave(d)
+		}
+		if _, err := list.Change(); err != nil {
+			t.Errorf("%s, without it: %v", name, err)
+		}
+	}
+}
+
 // Whatever a server that was taken over says, the old side comes from signed lines.
 func TestServerCantHideAChange(t *testing.T) {
 	h := held(t, "a", testkit.Seed(t), promoted())

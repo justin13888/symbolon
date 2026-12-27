@@ -160,6 +160,31 @@ func (l *List) check() error {
 	return nil
 }
 
+// CheckNew returns why the list can't be signed or taken after these accounts. One that's as it was stays, however weak. Each other machine
+// is held to what one is that's saved by itself, or a list would be the way around that.
+func (l *List) CheckNew(before []accounts.Account, readable bool) error {
+	old := map[string]*accounts.Account{}
+	for i := range before {
+		if a := &before[i]; a.Machine && old[a.ID] == nil {
+			old[a.ID] = a
+		}
+	}
+	for i := range l.Accounts {
+		a := &l.Accounts[i]
+		if !a.Machine {
+			continue
+		}
+		was, _ := json.Marshal(old[a.ID]) // plain fields always marshal
+		if is, _ := json.Marshal(a); bytes.Equal(was, is) {
+			continue
+		}
+		if err := a.CheckNew(old[a.ID], readable); err != nil {
+			return fmt.Errorf("account %q: %w", a.ID, err)
+		}
+	}
+	return nil
+}
+
 // A server names a block or a wait itself, so these bound what a hostile one gets into a line, which every server then keeps.
 const (
 	maxLabel  = 64

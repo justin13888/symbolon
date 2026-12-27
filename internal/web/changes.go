@@ -68,7 +68,7 @@ func (s *Server) suggest(ctx context.Context, me *account, in Suggestion) (*Empt
 }
 
 // ready fails if some server can't read the change yet: it would ignore a part, and nobody would notice. It also fails for an account that
-// could be signed before, but not any more.
+// could be signed before, but not any more, by itself or in a baseline.
 func (s *Server) ready(ctx context.Context, l *facts.Line) error {
 	lacking, err := s.lacking(ctx, facts.Needs(*l))
 	if err != nil {
@@ -80,18 +80,29 @@ func (s *Server) ready(ctx context.Context, l *facts.Line) error {
 	if len(lacking) > 0 {
 		return problem{http.StatusConflict, "Not every server can read that change yet. Upgrade first: " + strings.Join(lacking, ", ") + "."}
 	}
-	if l.Purpose != facts.SetAccount {
+	if l.Purpose != facts.SetAccount && l.Purpose != facts.Baseline {
 		return nil
 	}
 	if lacking, err = s.lacking(ctx, []string{facts.Restricted}); err != nil {
 		return err
 	}
-	known, _, _, err := s.Store.Facts(ctx)
+	known, _, wait, err := s.Store.Facts(ctx)
 	if err != nil {
 		return err
 	}
-	if err := l.Account.CheckNew(known.State().Find(l.About()), len(lacking) == 0); err != nil {
-		return cantSave(err)
+	signed := known.State()
+	if l.Purpose == facts.SetAccount {
+		if err := l.Account.CheckNew(signed.Find(l.About()), len(lacking) == 0); err != nil {
+			return cantSave(err)
+		}
+		return nil
+	}
+	before := slices.Concat(signed.Accounts, signed.Clashes)
+	if wait != "" || len(known.Lines) == 0 { // it can't tell a new account from one that it lost, so the approver's check has to do
+		before = append(before, l.Baseline.Accounts...)
+	}
+	if err := l.Baseline.CheckNew(before, len(lacking) == 0); err != nil {
+		return problem{http.StatusBadRequest, "That list can't be saved: " + err.Error() + "."}
 	}
 	return nil
 }
