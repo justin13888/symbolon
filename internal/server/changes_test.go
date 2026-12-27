@@ -575,6 +575,40 @@ func TestApproverSendsOnlyFreshChanges(t *testing.T) {
 	}
 }
 
+// What a later version signed may be newer than what the approver is shown, so it's told. A request also goes to whoever has a
+// link, so it has no line that nobody here can read.
+func TestApproverHearsOfLaterLines(t *testing.T) {
+	s := start(t)
+	ada, _ := s.admin(t)
+	later := testkit.Later(t, testkit.LineKey(), "x")
+	if err := s.store.Keep(t.Context(), []string{later}); err != nil {
+		t.Fatal(err)
+	}
+	if status := ada.suggest(fields{"remove": "2"}); status != http.StatusOK {
+		t.Fatalf("got %d", status)
+	}
+	public := httptest.NewServer(s.Public)
+	t.Cleanup(public.Close)
+	held, err := approve.Server{Portal: s.config.Portal.URL, Via: public.URL}.Fetch(t.Context(), testkit.LineKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	world, err := approve.Merge(testkit.LineKey().Public(), []*approve.Held{held}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(world.Problems) != 1 || !strings.Contains(world.Problems[0], "1 line of a later version") {
+		t.Errorf("got %q", world.Problems)
+	}
+
+	var written web.Written
+	ada.post(testkit.Portal+"/api/changes/request", fields{"change": ada.portal().Changes[0].ID}, &written)
+	request, err := approve.ReadRequest(written.Text)
+	if err != nil || slices.Contains(request.Lines, later) {
+		t.Errorf("a request: %+v, %v", request, err)
+	}
+}
+
 func TestOldLinesAreRefused(t *testing.T) {
 	s := start(t)
 	ben := testkit.Accounts()[1]

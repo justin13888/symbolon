@@ -352,6 +352,7 @@ func (s *Server) held(ctx context.Context, fits func(store.Pending) bool) (*appr
 	for _, l := range known.Lines {
 		out.Lines = append(out.Lines, l.Text)
 	}
+	out.Lines = append(out.Lines, known.Later...) // the command then says that it needs an update
 	learned, err := s.Store.Learned(ctx)
 	if err != nil {
 		return nil, err
