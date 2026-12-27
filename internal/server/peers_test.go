@@ -297,6 +297,44 @@ func TestAsksTheOthersBeforeItServes(t *testing.T) {
 	}
 }
 
+// An outdated server is told apart from one that's down: in the portal, the log and the metrics.
+func TestOutdatedServerIsNotAFailure(t *testing.T) {
+	first, second := pair(t)
+	first.peers.Version, second.peers.Version = "v0.9.0", "v0.7.0"
+	ada, _ := first.admin(t)
+	out := logged(t)
+	// round talks to the second as a running server does, until this event was counted, and returns how the portal then shows both.
+	round := func(event string) (states []string) {
+		t.Helper()
+		ctx, stop := context.WithCancel(t.Context())
+		var running sync.WaitGroup
+		running.Go(func() { first.peers.Run(ctx) })
+		wait(t, func() bool { return first.metric(t, "symbolon_events_total", "event", event) != "0" })
+		_, _, body := ada.get(testkit.Portal + "/api/status")
+		stop()
+		running.Wait()
+		var now web.Status
+		if err := json.Unmarshal([]byte(body), &now); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range now.Servers {
+			states = append(states, s.State)
+		}
+		return states
+	}
+	if got := round("peer_outdated"); !slices.Equal(got, []string{"in-step", "outdated"}) {
+		t.Errorf("the portal shows %q", got)
+	}
+	if first.metric(t, "symbolon_events_total", "event", "peer_failed") != "0" || strings.Contains(out.String(), "peer_failed") ||
+		!strings.Contains(out.String(), `"event":"peer_outdated","peer":"auth2.example.com"`) {
+		t.Errorf("logged as a failure: %s", out)
+	}
+	first.config.Peers[0].Address = free(t)
+	if got := round("peer_failed"); !slices.Equal(got, []string{"in-step", "unreachable"}) {
+		t.Errorf("once it's down, the portal shows %q", got)
+	}
+}
+
 // suggested asks for a change at the first portal, and returns why it can't be made, or nothing.
 func (b *browser) suggested(change fields) string {
 	b.t.Helper()
