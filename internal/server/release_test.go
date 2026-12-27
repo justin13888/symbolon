@@ -470,6 +470,19 @@ func together(t *testing.T, oldName, old, newName, new string) {
 					t.Errorf("a colour: %q", why)
 				}
 			}
+			// 0.6 would let a machine in from anywhere, so until it's gone nobody can say otherwise, and nobody has to.
+			if oldName == "the release" && i%2 == 1 {
+				machine := testkit.Accounts()[2]
+				if why := here.suggested(fields{"account": machine}); why != "" {
+					t.Errorf("a machine: %q", why)
+				}
+				approves(t, approver, servers)
+				agree(t, servers)
+				machine.From = []string{accounts.Anywhere}
+				if why := here.suggested(fields{"account": machine}); !strings.Contains(why, "Upgrade first: auth2.example.com.") {
+					t.Errorf("a machine that says where it calls from: %q", why)
+				}
+			}
 		})
 	}
 }
