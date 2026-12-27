@@ -45,6 +45,26 @@ GET /authorize response_type=code id_token
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=unauthorized_client&error_description=The+requested+response+type+is+missing+in+the+client+configuration.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
+GET /authorize response_type=id_token token
+  302
+  Content-Type: text/html; charset=utf-8
+  Location: https://notes.example.com/callback#error=unauthorized_client&error_description=The+requested+response+type+is+missing+in+the+client+configuration.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
+
+GET /authorize response_type=id_token response_mode=query
+  302
+  Content-Type: text/html; charset=utf-8
+  Location: https://notes.example.com/callback?error=unauthorized_client&error_description=The+requested+response+type+is+missing+in+the+client+configuration.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
+
+GET /authorize response_type=id_token response_mode=form_post
+  302
+  Content-Type: text/html; charset=utf-8
+  Location: https://notes.example.com/callback#error=unauthorized_client&error_description=The+requested+response+type+is+missing+in+the+client+configuration.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
+
+GET /authorize response_type=code id_token response_mode=fragment
+  302
+  Content-Type: text/html; charset=utf-8
+  Location: https://notes.example.com/callback#error=unauthorized_client&error_description=The+requested+response+type+is+missing+in+the+client+configuration.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
+
 GET /authorize -scope
   302
   Content-Type: text/html; charset=utf-8
@@ -412,6 +432,11 @@ GET /authorize redirect_uri=https://notes.example.com/callback?b=2&a=1&iss=x&%69
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?a=1&b=2&e=~+~&error=invalid_scope&error_description=openid+is+required&iss=https%3A%2F%2Fauth.example.com&state=mine&state=state
 
+GET /authorize redirect_uri=https://notes.example.com/callback?b=2&a=1&iss=x&%69ss=y&state=mine&e=%7E+~ response_mode=fragment
+  302
+  Content-Type: text/html; charset=utf-8
+  Location: https://notes.example.com/callback?b=2&a=1&iss=x&%69ss=y&state=mine&e=%7E+~#error=invalid_request&error_description=only+response_mode%3Dquery+is+supported&iss=https%3A%2F%2Fauth.example.com&state=state
+
 GET /authorize client_id=short redirect_uri=https://short.example.com/callback -code_challenge -code_challenge_method
   302
   Content-Type: text/html; charset=utf-8
@@ -472,6 +497,11 @@ GET /authorize client_id=phone redirect_uri=com.example.phone:/callback scope=em
   Content-Type: text/html; charset=utf-8
   Location: com.example.phone:/callback?error=invalid_scope&error_description=openid+is+required&iss=https%3A%2F%2Fauth.example.com&state=state
 
+GET /authorize client_id=phone redirect_uri=com.example.phone:/callback response_mode=fragment
+  302
+  Content-Type: text/html; charset=utf-8
+  Location: com.example.phone:/callback#error=invalid_request&error_description=only+response_mode%3Dquery+is+supported&iss=https%3A%2F%2Fauth.example.com&state=state
+
 GET /authorize client_id=phone redirect_uri=com.example.phone:/other
   400
   Content-Type: text/plain; charset=utf-8
@@ -481,6 +511,16 @@ GET /authorize client_id=phone redirect_uri=http://127.0.0.1:49152/ -code_challe
   302
   Content-Type: text/html; charset=utf-8
   Location: http://127.0.0.1:49152/?error=invalid_request&error_description=code_challenge+is+required&iss=https%3A%2F%2Fauth.example.com&state=state
+
+GET /authorize client_id=phone redirect_uri=http://phone.localhost:8000/
+  400
+  Content-Type: text/plain; charset=utf-8
+  This client's redirect_uri is http and is not allowed. If you have any questions, you may contact the administrator of the application.
+
+GET /authorize client_id=phone redirect_uri=http://phone.localhost:8001/
+  400
+  Content-Type: text/plain; charset=utf-8
+  The requested redirect_uri is missing in the client configuration. If you have any questions, you may contact the administrator of the application.
 
 GET /authorize dpop_jkt=some-key
   302
@@ -540,6 +580,26 @@ POST /oauth/par response_type=id_token
   {"error":"unauthorized_client","error_description":"The requested response type is missing in the client configuration. If you have any questions, you may contact the administrator of the application."}
 
 POST /oauth/par response_type=code id_token
+  400
+  Content-Type: application/json
+  {"error":"unauthorized_client","error_description":"The requested response type is missing in the client configuration. If you have any questions, you may contact the administrator of the application."}
+
+POST /oauth/par response_type=id_token token
+  400
+  Content-Type: application/json
+  {"error":"unauthorized_client","error_description":"The requested response type is missing in the client configuration. If you have any questions, you may contact the administrator of the application."}
+
+POST /oauth/par response_type=id_token response_mode=query
+  400
+  Content-Type: application/json
+  {"error":"unauthorized_client","error_description":"The requested response type is missing in the client configuration. If you have any questions, you may contact the administrator of the application."}
+
+POST /oauth/par response_type=id_token response_mode=form_post
+  400
+  Content-Type: application/json
+  {"error":"unauthorized_client","error_description":"The requested response type is missing in the client configuration. If you have any questions, you may contact the administrator of the application."}
+
+POST /oauth/par response_type=code id_token response_mode=fragment
   400
   Content-Type: application/json
   {"error":"unauthorized_client","error_description":"The requested response type is missing in the client configuration. If you have any questions, you may contact the administrator of the application."}

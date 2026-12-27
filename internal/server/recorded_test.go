@@ -276,6 +276,10 @@ func (p *tape) oddities() [][]string {
 		{"response_type=token"},
 		{"response_type=id_token"},
 		{"response_type=code id_token"},
+		{"response_type=id_token token"},
+		{"response_type=id_token", "response_mode=query"},
+		{"response_type=id_token", "response_mode=form_post"},
+		{"response_type=code id_token", "response_mode=fragment"},
 		{"-scope"},
 		{"scope="},
 		{"scope=email"},
@@ -342,6 +346,7 @@ func (p *tape) asking() {
 	for _, changes := range p.oddities() {
 		p.get("/authorize", base, changes...)
 	}
+	p.config.App("phone").RedirectURIs = append(p.config.App("phone").RedirectURIs, "http://phone.localhost:8000/")
 	phone := func(uri string, more ...string) []string {
 		return append([]string{"client_id=phone", "redirect_uri=" + uri}, more...)
 	}
@@ -353,13 +358,15 @@ func (p *tape) asking() {
 		{"redirect_uri=https://notes.example.com:8443/callback"},
 		{"redirect_uri=" + odd},
 		{"redirect_uri=" + odd, "scope=email"},
+		{"redirect_uri=" + odd, "response_mode=fragment"},
 		{"client_id=short", "redirect_uri=https://short.example.com/callback", "-code_challenge", "-code_challenge_method"},
 		{"client_id=short", "redirect_uri=https://short.example.com/callback", "-code_challenge"},
 		{"client_id=ledger", "redirect_uri=" + ledgerCallback},
 		{"client_id=mail", "redirect_uri=https://mail.example.com/callback"},
 		phone("http://127.0.0.1:49152/"), phone("http://127.0.0.1:49152/", "scope=email"), phone("http://127.0.0.1/"), phone("http://127.0.0.1:49152/?x=1"),
-		phone("http://localhost:49152/"), phone("com.example.phone:/callback"), phone("com.example.phone:/callback", "scope=email"), phone("com.example.phone:/other"),
+		phone("http://localhost:49152/"), phone("com.example.phone:/callback"), phone("com.example.phone:/callback", "scope=email"), phone("com.example.phone:/callback", "response_mode=fragment"), phone("com.example.phone:/other"),
 		phone("http://127.0.0.1:49152/", "-code_challenge", "-code_challenge_method"),
+		phone("http://phone.localhost:8000/"), phone("http://phone.localhost:8001/"),
 		{"dpop_jkt=some-key"},
 		{"dpop_jkt="},
 		{"state=1", "STATE=2"},
