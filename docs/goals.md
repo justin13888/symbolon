@@ -119,7 +119,7 @@ Before it, `symbolon check` says yes or no. After it, the version before still r
 - 0.6.1 can do little of this yet: it doesn't tell the others its version, and has no `/readyz`.
 - [#26](https://github.com/justin13888/symbolon/issues/26): after going back from a later version, a field that only that one knows can be lost.
 
-**Tried by:** `TestGuideWithTheRealThing`, `TestUpgradeWithTheRealThing`, `TestPeerOfTheRealThing`, `TestNextVersionBesideTheRealThing`, `TestBackFromTheNextVersionByTheRealThing`, `TestCheckSaysYesOrNo`, `TestStepsAreUnchanged`, `TestWrongDatabaseIsLeftAlone`, `TestFullDiskChangesNothing`, `TestKilledUpgradeChangesAllOrNothing`, `TestTwoUpgradeAtOnce`, `TestOutdatedServerIsNotAFailure`, `TestRefusesWhatItWouldDrop`
+**Tried by:** `TestGuideWithTheRealThing`, `TestUpgradeWithTheRealThing`, `TestNewDatabaseGoesBackToTheRealThing`, `TestNewDatabaseIsThatOf06`, `TestPeerOfTheRealThing`, `TestNextVersionBesideTheRealThing`, `TestBackFromTheNextVersionByTheRealThing`, `TestCheckSaysYesOrNo`, `TestStepsAreUnchanged`, `TestWrongDatabaseIsLeftAlone`, `TestFullDiskChangesNothing`, `TestKilledUpgradeChangesAllOrNothing`, `TestTwoUpgradeAtOnce`, `TestOutdatedServerIsNotAFailure`, `TestRefusesWhatItWouldDrop`
 
 ## 11. One person can audit it
 

@@ -367,6 +367,28 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 	signedIn("up again", now[0])
 }
 
+// TestNewDatabaseGoesBackToTheRealThing has the last release go on with databases that it never made, since they began with this version.
+func TestNewDatabaseGoesBackToTheRealThing(t *testing.T) {
+	released, this := versions(t)
+	t.Parallel()
+	a, b := testkit.Configs(t)
+	now := launch(t, [2]string{this, this}, a, b)
+	keys := map[string]*testkit.Passkey{"ada": join(t, this, now, "1", "ada"), "ben": join(t, this, now, "2", "ben")}
+	ada := now[0].browse()
+	ada.signIn(testkit.Portal, keys["ada"])
+	ada.block(testkit.Portal, "2", keys["ada"])
+	agree(t, now)
+	now[0].stop()
+	now[1].stop()
+
+	old := launch(t, [2]string{released, released}, a, b)
+	agree(t, old)
+	everyone(t, "after going back", keys, "ada", old[0], old[1])
+	keys["cyd"] = join(t, released, old, "3", "cyd")
+	agree(t, old)
+	everyone(t, "in the end", keys, "ada cyd", old[0], old[1])
+}
+
 // TestPeerOfTheRealThing has the last release and this version share facts, whichever has the first portal and whichever's command
 // approves.
 func TestPeerOfTheRealThing(t *testing.T) {
