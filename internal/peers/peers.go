@@ -177,7 +177,7 @@ type peer struct {
 
 // New returns what talks to the configured peers, by name.
 func New(c *config.Config, s *store.Store, events *telemetry.Recorder) *Peers {
-	p := &Peers{config: c, store: s, events: events}
+	p := &Peers{config: c, store: s, events: events, room: room{idle: idleTimeout, life: linkTimeout}}
 	for _, one := range c.Peers {
 		p.links = append(p.links, &peer{Peer: one, changed: make(chan struct{}, 1), serving: make(chan struct{}, 1)})
 	}

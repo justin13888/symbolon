@@ -262,6 +262,58 @@ func TestEachPeerHasItsOwnRoom(t *testing.T) {
 	}
 }
 
+// TestNoLinkStays has a peer and strangers keep a connection in every way there is. None outlasts the limits.
+func TestNoLinkStays(t *testing.T) {
+	const short, long = 300 * time.Millisecond, time.Minute
+	proven := func(t *testing.T, l *link, c *config.Config) {
+		_, err := l.exchange(t.Context(), http.MethodPost, callerProof(t, c.Issuer, c.Link.Key, l.bound), []byte("{}"))
+		check(t, err)
+	}
+	ask := func(conn net.Conn) { _, _ = conn.Write([]byte("GET /facts HTTP/1.1\r\nHost: peer\r\n\r\n")) }
+	for name, tt := range map[string]struct {
+		idle, life time.Duration
+		stay       func(t *testing.T, l *link, c *config.Config)
+	}{
+		"a stranger is idle": {short, long, func(*testing.T, *link, *config.Config) {}},
+		"a peer is idle":     {short, long, proven},
+		"a stranger asks all the time": {long, short, func(t *testing.T, l *link, _ *config.Config) {
+			go func() {
+				for t.Context().Err() == nil {
+					ask(l.conn)
+					time.Sleep(short / 10)
+				}
+			}()
+		}},
+		"a stranger never ends its request": {short, 2 * short, func(_ *testing.T, l *link, _ *config.Config) {
+			_, _ = l.conn.Write([]byte("GET /facts HTTP/1.1\r\n"))
+		}},
+		"a peer never ends its message": {short, 2 * short, func(t *testing.T, l *link, c *config.Config) {
+			r, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://peer/facts", nil)
+			r.Header = callerProof(t, c.Issuer, c.Link.Key, l.bound)
+			r.Header.Set("Content-Length", "100")
+			_, _ = l.conn.Write([]byte("POST /facts HTTP/1.1\r\nHost: peer\r\n"))
+			_ = r.Header.Write(l.conn)
+			_, _ = l.conn.Write([]byte("\r\n{"))
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			first, second := testkit.Configs(t)
+			home := prepare(t, first)
+			home.room.idle, home.room.life = tt.idle, tt.life
+			l, err := dial(t.Context(), open(t, home), second.Peers[0].Key)
+			check(t, err)
+			defer l.conn.Close() //nolint:errcheck // a test
+			tt.stay(t, l, second)
+			_ = l.conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+			_, err = io.Copy(io.Discard, l.conn)
+			if late, ok := errors.AsType[net.Error](err); ok && late.Timeout() {
+				t.Error("it's still there")
+			}
+		})
+	}
+}
+
 // TestStrangersCantCall has the called server refuse whoever isn't a peer, before it reads what they say.
 func TestStrangersCantCall(t *testing.T) {
 	first, second := testkit.Configs(t)
