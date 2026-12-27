@@ -100,6 +100,19 @@ func TestRefusalsAreCounted(t *testing.T) {
 	}
 }
 
+// What someone sends instead of a grant's name goes into an answer and the log, so it's short and can't start a line of its own.
+func TestUnknownGrantIsCut(t *testing.T) {
+	s := start(t)
+	out := logged(t)
+	status, got := s.call(t, "/oauth/token", nil, "client_id", "notes", "client_secret", testkit.Secret, "grant_type", "evil\n\""+strings.Repeat("x", 5000))
+	if want := `"evil\n\"` + strings.Repeat("x", 34) + `" is not supported`; status != 400 || got["error"] != "unsupported_grant_type" || got["error_description"] != want {
+		t.Errorf("got %d %v, want %s", status, got, want)
+	}
+	if log := out.String(); !strings.Contains(log, "unsupported_grant_type") || strings.Contains(log, "evil\n") || strings.Contains(log, strings.Repeat("x", 35)) {
+		t.Errorf("the log says %s", log)
+	}
+}
+
 // Signatures that resist quantum computers take 3 to 5 kB, and so do some keys. Nothing here may stand in the way of one.
 func TestLongSignaturesFit(t *testing.T) {
 	s, b, session := signedIn(t)

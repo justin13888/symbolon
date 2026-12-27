@@ -159,7 +159,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	case "":
 		p.refuse(w, r, oidc.ErrInvalidRequest().WithDescription("grant_type is required"))
 	default:
-		p.refuse(w, r, oidc.ErrUnsupportedGrantType().WithDescription("%s not supported", grant))
+		p.refuse(w, r, oidc.ErrUnsupportedGrantType().WithDescription("%.40q is not supported", grant))
 	}
 }
 
