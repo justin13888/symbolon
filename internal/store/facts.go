@@ -407,10 +407,10 @@ func endRefused(ctx context.Context, tx *sql.Tx, fresh []facts.Refusal) error {
 // writeTables brings the tables from one state to another, and remembers what they hold.
 func writeTables(ctx context.Context, tx *sql.Tx, from, to facts.State) error {
 	// All that change go first, since two accounts may have swapped names.
-	same := func(a, b any) bool {
+	same := func(a, old accounts.Account) bool {
 		x, _ := json.Marshal(a) // plain fields always marshal
-		y, _ := json.Marshal(b)
-		return string(x) == string(y)
+		y, _ := json.Marshal(old)
+		return string(x) == string(y) && (a.Partial || !old.Partial) // or a row would keep what a newer version signed away
 	}
 	for _, old := range from.Accounts {
 		if !slices.ContainsFunc(to.Accounts, func(a accounts.Account) bool { return same(a, old) }) {

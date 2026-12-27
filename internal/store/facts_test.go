@@ -484,7 +484,12 @@ func TestNewAccountFieldStartsNoWait(t *testing.T) {
 	path, ctx := filepath.Join(t.TempDir(), "test.db"), t.Context()
 	s := openAt(t, path)
 	seed(t, s)
-	older(t, s, "UPDATE accounts SET data = json_set(data, '$.pronouns', 'they') WHERE id = '2'")
+	ben := testkit.Accounts()[1]
+	plain := facts.Line{Purpose: facts.SetAccount, Account: &ben}
+	signed, err := facts.Verify(testkit.LineKey().Public(), testkit.RPID, testkit.Newer(t, plain, `"account":{`))
+	check(t, err, nil)
+	check(t, s.Learn(ctx, []facts.Line{*signed}, nil), nil)
+	older(t, s, "UPDATE accounts SET data = json_set(data, '$.colour', 'red') WHERE id = '2'")
 	newer := must[table](t)(loadTables(ctx, s.read)).hash()
 	older(t, s, "UPDATE meta SET value = '"+newer+"' WHERE key = 'written'") // as that version leaves it
 	s = openAt(t, path)
@@ -492,11 +497,16 @@ func TestNewAccountFieldStartsNoWait(t *testing.T) {
 	if wait := must[string](t)(s.Wait(ctx)); wait != "" {
 		t.Error("it waits for a baseline")
 	}
-	if got := must[table](t)(loadTables(ctx, s.read)); !strings.Contains(fmt.Sprintf("%s", got.stored), "pronouns") {
+	if got := must[table](t)(loadTables(ctx, s.read)); !strings.Contains(fmt.Sprintf("%s", got.stored), "colour") {
 		t.Error("another change dropped the field")
 	}
+	// Once a newer server signs just that field away, it goes, or the account would stay one that this version can't read.
+	enter(t, s, plain)
+	if known, held, wait, err := s.Facts(ctx); err != nil || wait != "" || known.Partial() || slices.ContainsFunc(held.Accounts, func(a accounts.Account) bool { return a.Partial }) {
+		t.Errorf("signed away: %+v, waits for %q, %v", held.Accounts, wait, err)
+	}
 	// Someone who changes just that field, without the hash, is noticed.
-	older(t, s, "UPDATE accounts SET data = json_set(data, '$.pronouns', 'she') WHERE id = '2'")
+	older(t, s, "UPDATE accounts SET data = json_set(data, '$.colour', 'blue') WHERE id = '2'")
 	check(t, s.Learn(ctx, nil, nil), nil)
 	if wait := must[string](t)(s.Wait(ctx)); wait == "" {
 		t.Error("it doesn't notice that something else wrote the field")
