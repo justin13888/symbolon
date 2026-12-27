@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -46,6 +47,18 @@ func (w *World) Baseline(portal string, without []string) (*Baseline, error) {
 	}
 	if from == nil {
 		return nil, fmt.Errorf("%s didn't answer", portal)
+	}
+	if w.outdated != "" {
+		return nil, errors.New(w.outdated)
+	}
+	for _, h := range w.Held {
+		all := facts.Line{Baseline: &facts.List{Accounts: h.Accounts, Passkeys: h.Passkeys}}
+		if all.Unread() {
+			h.Needs = append(h.Needs, "")
+		}
+		if !h.OK(facts.Say("")) {
+			return nil, fmt.Errorf("the list of %s takes %s", h.label(), h.Refused())
+		}
 	}
 	b := &Baseline{world: w, others: map[string]string{}, without: without, list: facts.List{Accounts: from.Accounts, Passkeys: from.Passkeys}}
 	for _, h := range w.Held {

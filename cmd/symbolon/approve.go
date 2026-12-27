@@ -14,6 +14,7 @@ import (
 
 	"github.com/justin13888/symbolon/internal/approve"
 	"github.com/justin13888/symbolon/internal/hybrid"
+	"github.com/justin13888/symbolon/internal/server"
 )
 
 // approval is the command that signs what waits for approval.
@@ -60,6 +61,7 @@ func (c *approval) Run() error {
 		if err != nil {
 			return err
 		}
+		s.Version = server.Version
 		a.servers = append(a.servers, s)
 	}
 	if len(a.servers) == 0 {

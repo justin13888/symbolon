@@ -6,14 +6,18 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/justin13888/symbolon/internal/approve"
 	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/peers"
+	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
 	"github.com/justin13888/symbolon/internal/web"
 )
@@ -290,5 +294,200 @@ func TestAsksTheOthersBeforeItServes(t *testing.T) {
 	stop()
 	if err := <-done; err != nil {
 		t.Error(err)
+	}
+}
+
+// suggested asks for a change at the first portal, and returns why it can't be made, or nothing.
+func (b *browser) suggested(change fields) string {
+	b.t.Helper()
+	var out struct{ Detail string }
+	if status := b.post(testkit.Portal+"/api/changes/suggest", change, &out); (status == http.StatusOK) != (out.Detail == "") {
+		b.t.Fatalf("%d with %q", status, out.Detail)
+	}
+	return out.Detail
+}
+
+// A feature waits for every server in the list, and nothing else does. So one that lies about what it can read holds back no more, and
+// that only until it's taken out.
+func TestFeatureWaitsForEveryServer(t *testing.T) {
+	first, _ := pair(t)
+	ada, _ := first.admin(t)
+	first.talk(t)
+	testkit.AsFeature(t)
+	ben := testkit.Accounts()[1]
+	ben.Attributes = map[string]string{"team": "engines"}
+	line := testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &ben})
+	refused := func(when string) {
+		t.Helper()
+		if why := ada.suggested(fields{"account": ben}); !strings.Contains(why, "Upgrade first: auth2.example.com.") {
+			t.Errorf("%s: %q", when, why)
+		}
+		// Nor by a line that was signed anyway.
+		if status := newBrowser(t, first.Server).paste(line.Text); status != http.StatusConflict {
+			t.Errorf("%s, a line gets %d", when, status)
+		}
+		public := httptest.NewServer(first.Public)
+		defer public.Close()
+		taken, err := approve.Server{Portal: testkit.Portal, Via: public.URL}.Send(t.Context(), testkit.LineKey(), []string{line.Text})
+		if err != nil || !strings.Contains(taken.Refused[0], "auth2.example.com") {
+			t.Errorf("%s, the approver gets %+v, %v", when, taken, err)
+		}
+		if a, err := first.store.Account(t.Context(), "2"); err != nil || len(a.Attributes) > 0 {
+			t.Errorf("%s, it has it: %+v, %v", when, a, err)
+		}
+	}
+	refused("before it says that it can")
+	if err := first.store.Heard(t.Context(), store.Peer{Name: "auth2.example.com", Holds: "x"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	refused("saying nothing")
+	plain := testkit.Accounts()[1]
+	plain.Name = "Benjamin"
+	if why := ada.suggested(fields{"account": plain}); why != "" || first.approve(t) != 1 {
+		t.Errorf("a change without it: %q", why)
+	}
+
+	first.talk(t)
+	if why := ada.suggested(fields{"account": ben}); why != "" {
+		t.Errorf("once it can: %q", why)
+	}
+	if first.approve(t) != 1 {
+		t.Error("it can't be approved")
+	}
+
+	if err := first.store.Heard(t.Context(), store.Peer{Name: "auth2.example.com", Holds: "x"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ben.Name = "Ben again"
+	if why := ada.suggested(fields{"account": ben}); why == "" {
+		t.Error("it went back, and gets more of it")
+	}
+	first.config.Peers = nil
+	if why := ada.suggested(fields{"account": ben}); why != "" {
+		t.Errorf("without it: %q", why)
+	}
+}
+
+// An approver gets no change that it would sign without a part, and neither does one that says nothing. It hears why.
+func TestChangeIsWithheldFromAnOlderApprover(t *testing.T) {
+	c := testkit.Servers(t, 1)[0]
+	s := &site{run(t, c), c}
+	s.seed(t)
+	ada, _ := s.admin(t)
+	name := testkit.AsFeature(t)
+	features := facts.Features
+	public := httptest.NewServer(s.Public)
+	t.Cleanup(public.Close)
+	// fetch asks as a build that knows the feature, or doesn't.
+	fetch := func(knows bool) *approve.Held {
+		t.Helper()
+		facts.Features = nil
+		if knows {
+			facts.Features = features
+		}
+		header, err := approve.Prove(testkit.LineKey(), testkit.Portal, "v0.7.0", nil, time.Now())
+		facts.Features = features
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, testkit.Portal+approve.Path, nil)
+		r.Header.Set(approve.Header, header)
+		w := httptest.NewRecorder()
+		s.Public.ServeHTTP(w, r)
+		held := approve.Held{Portal: testkit.Portal}
+		if err := json.Unmarshal(w.Body.Bytes(), &held); err != nil {
+			t.Fatalf("%v in %s", err, w.Body)
+		}
+		return &held
+	}
+	ada2 := testkit.Accounts()[0]
+	ada2.Attributes = nil // taking it away is a change that an older one wouldn't show either
+	ben := testkit.Accounts()[1]
+	ben.Name = "Benjamin"
+	for _, a := range []any{ada2, ben} {
+		if why := ada.suggested(fields{"account": a}); why != "" {
+			t.Fatal(why)
+		}
+	}
+	seen := func(h *approve.Held) (whole, withheld int) {
+		for _, p := range h.Pending {
+			if p.Line.Account != nil {
+				whole++
+			} else if strings.Contains(string(p.Line.Purpose), "takes a newer symbolon approve") {
+				withheld++
+			}
+		}
+		return whole, withheld
+	}
+	old, now := fetch(false), fetch(true)
+	if whole, withheld := seen(old); whole != 1 || withheld != 1 || len(old.Accounts) != 2 || len(old.Passkeys) != 0 || !slices.Equal(old.Needs, []string{name}) {
+		t.Errorf("an older one gets %+v", old)
+	}
+	if whole, withheld := seen(now); whole != 2 || withheld != 0 || len(now.Accounts) != 3 || len(now.Passkeys) == 0 || len(now.Reads) != 2 {
+		t.Errorf("a newer one gets %+v", now)
+	}
+
+	// Carried by hand, 0.6 takes the one for no request, and the other for one.
+	requests := map[string]bool{}
+	for _, one := range ada.portal().Changes {
+		var written web.Written
+		ada.post(testkit.Portal+"/api/changes/request", fields{"change": one.ID}, &written)
+		requests[one.Account] = strings.HasPrefix(written.Text, "symbolon-request-v1.")
+	}
+	if requests["1"] || !requests["2"] {
+		t.Errorf("0.6 reads %v", requests)
+	}
+}
+
+// Going back leaves an account with something that this version can't read. Everyone stays in or out, and nothing of it is erased.
+func TestAccountOfANewerVersionIsLeftAlone(t *testing.T) {
+	first, second := pair(t)
+	keys := people(t, first)
+	ben := testkit.Accounts()[1]
+	newer := testkit.Newer(t, facts.Line{Purpose: facts.SetAccount, Account: &ben}, `"account":{`)
+	if status := newBrowser(t, first.Server).paste(newer); status != http.StatusConflict {
+		t.Errorf("a line that this server can't read all of gets %d", status)
+	}
+	l, err := facts.Verify(testkit.LineKey().Public(), testkit.RPID, newer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.store.Learn(t.Context(), []facts.Line{*l}, nil); err != nil {
+		t.Fatal(err)
+	}
+	first.talk(t)
+	everyone(t, "with something newer", keys, "ada ben dee", first, second)
+
+	ada := newBrowser(t, first.Server)
+	ada.signIn(testkit.Portal, keys["ada"])
+	ben.Name = "Benjamin"
+	for name, change := range map[string]fields{"a new name": {"account": ben}, "a removal": {"remove": "2"}} {
+		if why := ada.suggested(change); !strings.Contains(why, "Upgrade this server first") {
+			t.Errorf("%s: %q", name, why)
+		}
+	}
+	if err := first.store.Suggest(t.Context(), *l, "1"); err == nil {
+		t.Error("a change that this version can't read all of")
+	}
+	var now web.Status
+	_, _, body := ada.get(testkit.Portal + "/api/status")
+	if err := json.Unmarshal([]byte(body), &now); err != nil || now.Servers[0].State != "outdated" || now.Servers[1].State != "unclear" {
+		t.Errorf("the servers: %s", body)
+	}
+	w := httptest.NewRecorder()
+	first.Internal.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
+	for _, want := range []string{"symbolon_outdated 1\n", "symbolon_peer_in_step{peer=\"auth2.example.com\"} 0\n", "symbolon_events_total{event=\"peer_refused\"} 0\n"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("the metrics lack %q", want)
+		}
+	}
+
+	// Keeping someone out needs nothing newer.
+	first.keepOut(t, "2")
+	first.talk(t)
+	everyone(t, "blocked", keys, "ada dee", first, second)
+	known, _, _, err := second.store.Facts(t.Context())
+	if err != nil || !slices.ContainsFunc(known.Lines, func(l facts.Line) bool { return l.Text == newer }) {
+		t.Errorf("the line is gone: %v", err)
 	}
 }

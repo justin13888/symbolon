@@ -597,8 +597,8 @@ func TestApproverHearsOfLaterLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(world.Problems) != 1 || !strings.Contains(world.Problems[0], "1 line of a later version") {
-		t.Errorf("got %q", world.Problems)
+	if changes, problems := world.Changes(); len(changes) != 0 || len(problems) != 1 || !strings.Contains(problems[0], "update this command") {
+		t.Errorf("got %+v, %q", changes, problems)
 	}
 
 	var written web.Written

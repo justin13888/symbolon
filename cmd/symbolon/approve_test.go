@@ -159,7 +159,7 @@ func TestApproveARequest(t *testing.T) {
 // proof returns a header that was signed some minutes from now.
 func proof(t *testing.T, key *hybrid.PrivateKey, portal string, minutes int, body string) string {
 	t.Helper()
-	header, err := approve.Prove(key, portal, []byte(body), time.Now().Add(time.Duration(minutes)*time.Minute))
+	header, err := approve.Prove(key, portal, "dev", []byte(body), time.Now().Add(time.Duration(minutes)*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}

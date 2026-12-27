@@ -25,7 +25,7 @@ func FuzzCheckHeader(f *testing.F) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, text string) {
-		if body, err := CheckHeader(key, testkit.Portal, text); err == nil {
+		if body, _, err := CheckHeader(key, testkit.Portal, text); err == nil {
 			t.Fatalf("nobody signed %q", body)
 		}
 		payload := []byte(strings.ReplaceAll(text, "NOW", fmt.Sprint(time.Now().UnixMilli())))
@@ -34,7 +34,7 @@ func FuzzCheckHeader(f *testing.F) {
 			t.Fatal(err)
 		}
 		header := encoding.EncodeToString(payload) + "." + encoding.EncodeToString(signature)
-		body, err := CheckHeader(key, testkit.Portal, header)
+		body, _, err := CheckHeader(key, testkit.Portal, header)
 		if err != nil {
 			return
 		}
@@ -42,7 +42,7 @@ func FuzzCheckHeader(f *testing.F) {
 		if json.Unmarshal(payload, &said) != nil || said.Portal != testkit.Portal || said.Body != body || time.Since(time.UnixMilli(said.Time)).Abs() > 2*time.Minute {
 			t.Fatalf("got %q for %s", body, payload)
 		}
-		if _, err := CheckHeader(key, testkit.Portal2, header); err == nil {
+		if _, _, err := CheckHeader(key, testkit.Portal2, header); err == nil {
 			t.Fatal("it counts at another portal too")
 		}
 	})

@@ -163,6 +163,8 @@ func (s *Server) explain(ctx context.Context, err error) problem {
 		return problem{http.StatusConflict, "Another change of this account waits for approval. Cancel it first, or have it approved."}
 	case errors.Is(err, store.ErrWaiting):
 		return problem{http.StatusConflict, "This server waits until an admin approves the list of all accounts. Blocking people and removing passkeys works meanwhile."}
+	case errors.Is(err, store.ErrPartial):
+		return problem{http.StatusConflict, "This account has something that only a newer version can read. Upgrade this server first."}
 	case errors.Is(err, store.ErrTooLong):
 		return problem{http.StatusBadRequest, "The request is too long."}
 	}

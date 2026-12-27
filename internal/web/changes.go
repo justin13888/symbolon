@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/justin13888/symbolon/internal/accounts"
@@ -56,11 +57,35 @@ func (s *Server) suggest(ctx context.Context, me *account, in Suggestion) (*Empt
 			l.Lifts = append(l.Lifts, b.ID)
 		}
 	}
+	if err := s.ready(ctx, &l); err != nil {
+		return nil, err
+	}
 	if err := s.Store.Suggest(ctx, l, me.ID); err != nil {
 		return nil, err
 	}
 	s.Events.Record(ctx, telemetry.ChangeAsked, "person", l.About(), "purpose", l.Purpose, "by", me.ID)
 	return &Empty{}, nil
+}
+
+// ready fails if some server can't read the change yet: it would ignore a part, and nobody would notice.
+func (s *Server) ready(ctx context.Context, l *facts.Line) error {
+	var lacking []string
+	if l.Partial {
+		lacking = append(lacking, host(s.Config.Issuer))
+	}
+	for _, p := range s.Config.Peers {
+		said, err := s.Store.Peer(ctx, p.Name())
+		if err != nil {
+			return err
+		}
+		if said.Lacks(facts.Needs(*l)) {
+			lacking = append(lacking, p.Name())
+		}
+	}
+	if len(lacking) == 0 {
+		return nil
+	}
+	return problem{http.StatusConflict, "Not every server can read that change yet. Upgrade first: " + strings.Join(lacking, ", ") + "."}
 }
 
 // OfChange names a pending change.
@@ -92,7 +117,7 @@ func (s *Server) writeRequest(ctx context.Context, me *account, in OfChange) (*W
 
 // written puts the pending change that fits into text, with what was signed about its account.
 func (s *Server) written(ctx context.Context, fits func(store.Pending) bool) (*Written, error) {
-	held, err := s.held(ctx, fits)
+	held, err := s.held(ctx, fits, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -105,6 +130,7 @@ func (s *Server) written(ctx context.Context, fits func(store.Pending) bool) (*W
 		return nil, err
 	}
 	held.Accounts, held.Passkeys, held.Refusals, held.Lines, held.Peers, held.PeerWaits = nil, nil, nil, nil, nil, nil
+	held.Takes = approve.Takes{}
 	held.Blocks = slices.DeleteFunc(held.Blocks, func(b store.Learned) bool { return b.Account != who })
 	for _, b := range held.Blocks {
 		held.Refusals = append(held.Refusals, b.Refusal)
@@ -267,6 +293,9 @@ func (s *Server) useLine(ctx context.Context, in *body[SignedLine]) (*LineResult
 	if err != nil {
 		return nil, s.badLine(ctx, err)
 	}
+	if err := s.ready(ctx, l); err != nil {
+		return nil, err
+	}
 	if l.Purpose == facts.Invite {
 		return s.inviteByLine(ctx, l)
 	}
@@ -330,15 +359,25 @@ func (s *Server) badLine(ctx context.Context, err error) problem {
 	return problem{http.StatusForbidden, "That line isn't valid here. It may have expired or been used. Ask for a new one."}
 }
 
-// held returns what the approver may see: everything, with the pending changes that fit.
-func (s *Server) held(ctx context.Context, fits func(store.Pending) bool) (*approve.Held, error) {
+// takes says who can read all of these lines, among lines that only a later version may be able to read.
+func takes(known *facts.Set, unread bool, lines ...facts.Line) approve.Takes {
+	return approve.Takes{Needs: append(facts.Needs(lines...), known.LaterVersions()...), Unread: unread}
+}
+
+// held returns what the approver may see: everything, with the pending changes that fit. What it can't read in full is withheld, as
+// it would sign the rest. by is nil for one that isn't known yet.
+func (s *Server) held(ctx context.Context, fits func(store.Pending) bool, by *facts.Says) (*approve.Held, error) {
 	known, tables, wait, err := s.Store.Facts(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := &approve.Held{
 		Name: host(s.Config.Issuer), RPID: s.Config.RPID, Now: time.Now().UnixMilli(), Wait: wait, PeerWaits: map[string]string{},
-		Refusals: known.Refusals, Accounts: tables.Accounts, Passkeys: tables.Passkeys,
+		Refusals: known.Refusals, Accounts: tables.Accounts, Passkeys: tables.Passkeys, Says: facts.Say(s.Version),
+	}
+	all := facts.Line{Baseline: &facts.List{Accounts: tables.Accounts, Passkeys: tables.Passkeys}}
+	if out.Takes = takes(&known, known.Partial() || all.Unread(), all); out.Unread || by != nil && !out.OK(*by) {
+		out.Accounts, out.Passkeys = out.Unsignable(), nil
 	}
 	for _, p := range s.Config.Peers {
 		said, err := s.Store.Peer(ctx, p.Name())
@@ -361,10 +400,20 @@ func (s *Server) held(ctx context.Context, fits func(store.Pending) bool) (*appr
 		out.Blocks = append(out.Blocks, blocks...)
 	}
 	pending, err := s.Store.Pending(ctx)
+	state := known.State()
 	for _, p := range pending {
-		if fits(p) {
-			out.Pending = append(out.Pending, approve.Pending{Line: p.Line, By: p.By})
+		if !fits(p) {
+			continue
 		}
+		lines, unread := []facts.Line{p.Line}, p.Line.Partial
+		if old := state.Find(p.Account); old != nil && p.Line.Replaces() {
+			lines, unread = append(lines, facts.Line{Account: old}), unread || old.Partial
+		}
+		one := approve.Pending{Line: p.Line, By: p.By, Takes: takes(&known, unread, lines...)}
+		if one.Unread || by != nil && !one.OK(*by) {
+			one = one.Withheld()
+		}
+		out.Pending = append(out.Pending, one)
 	}
 	return out, err
 }
@@ -374,7 +423,7 @@ func (s *Server) held(ctx context.Context, fits func(store.Pending) bool) (*appr
 func (s *Server) approver(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	w.Header().Set("Cache-Control", "no-store")
-	want, err := approve.CheckHeader(s.Config.LineKey, s.Config.Portal.URL, r.Header.Get(approve.Header))
+	want, by, err := approve.CheckHeader(s.Config.LineKey, s.Config.Portal.URL, r.Header.Get(approve.Header))
 	var raw []byte
 	if err == nil {
 		if raw, err = io.ReadAll(http.MaxBytesReader(w, r.Body, approve.MaxSize)); err == nil {
@@ -389,7 +438,7 @@ func (s *Server) approver(w http.ResponseWriter, r *http.Request) {
 	var answer any
 	switch r.Method {
 	case http.MethodGet:
-		answer, err = s.held(ctx, func(store.Pending) bool { return true })
+		answer, err = s.held(ctx, func(store.Pending) bool { return true }, &by)
 	case http.MethodPost:
 		answer, err = s.takeApproved(ctx, raw)
 	default:
@@ -422,6 +471,9 @@ func (s *Server) takeApproved(ctx context.Context, raw []byte) (*approve.Taken, 
 		}
 		if err == nil && l.Purpose == facts.Invite {
 			err = facts.ErrMalformed
+		}
+		if err == nil {
+			err = s.ready(ctx, l)
 		}
 		if err == nil {
 			_, err = s.enter(ctx, l)

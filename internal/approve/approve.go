@@ -31,6 +31,8 @@ type World struct {
 	Alone bool
 
 	set facts.Set
+	// outdated says why this command must sign nothing, or is empty.
+	outdated string
 	// signed has the content of what was signed in this run, which servers still have pending.
 	signed map[string]bool
 }
@@ -58,11 +60,15 @@ func Merge(key *hybrid.PublicKey, all []*Held, now time.Time) (*World, error) {
 		age := now.Sub(time.UnixMilli(h.Now))
 		near = near || age.Abs() <= facts.Skew || h.Portal == "" && age > 0 && age <= facts.MaxLifetime // a request may be as old as the change
 		var lines []facts.Line
-		later := 0
+		later, unread := 0, 0
 		for _, text := range h.Lines {
 			l, err := facts.Verify(key, w.RPID, text)
-			if errors.Is(err, facts.ErrLater) {
+			if errors.Is(err, facts.ErrLaterUnsigned) {
 				later++
+				continue
+			}
+			if errors.Is(err, facts.ErrLater) || err == nil && l.Partial {
+				unread++
 				continue
 			}
 			if err != nil {
@@ -72,7 +78,10 @@ func Merge(key *hybrid.PublicKey, all []*Held, now time.Time) (*World, error) {
 			lines = append(lines, *l)
 		}
 		if later > 0 {
-			w.Problems = append(w.Problems, fmt.Sprintf("%s holds %s of a later version. Update this command: what it shows may be out of date", h.label(), plural(later, "line")))
+			w.Problems = append(w.Problems, fmt.Sprintf("%s holds %s of a later version, which this key didn't sign", h.label(), plural(later, "line")))
+		}
+		if unread > 0 {
+			w.outdated = fmt.Sprintf("update this command: %s holds %s that it can't read, and what it signs could undo them", h.label(), plural(unread, "signed line"))
 		}
 		w.set.Learn(lines, nil, facts.State{})
 		w.refuse(h.Refusals)
@@ -127,6 +136,9 @@ type Change struct {
 
 // Changes returns what waits at every server, each once, and why some of it can't be approved.
 func (w *World) Changes() (changes []Change, problems []string) {
+	if w.outdated != "" {
+		return nil, []string{w.outdated}
+	}
 	seen := map[string]bool{}
 	for _, h := range w.Held {
 		for _, p := range h.Pending {
@@ -144,22 +156,18 @@ func (w *World) Changes() (changes []Change, problems []string) {
 	return changes, problems
 }
 
-// find returns an account as it's signed now, or nil.
-func find(s facts.State, id string) *accounts.Account {
-	for _, a := range slices.Concat(s.Accounts, s.Clashes) {
-		if a.ID == id {
-			return &a
-		}
-	}
-	return nil
-}
-
 // change says what one pending change comes to.
 func (w *World) change(from *Held, p Pending) (*Change, error) {
 	l := p.Line
+	if l.Partial { // whatever the server says of it
+		p.Needs = append(p.Needs, "")
+	}
+	if !p.OK(facts.Say("")) {
+		return nil, fmt.Errorf("a change of account %s takes %s", show(l.About()), p.Refused())
+	}
 	l.Audience, l.Lifts = w.RPID, nil // which are never the server's word
 	before := w.set.State()
-	old := find(before, l.About())
+	old := before.Find(l.About())
 	blocks := slices.DeleteFunc(slices.Clone(before.Blocks), func(b facts.Refusal) bool { return b.Account != l.About() })
 	if l.Purpose == facts.Unblock || l.Purpose == facts.StartOver {
 		for _, b := range blocks {
@@ -171,6 +179,11 @@ func (w *World) change(from *Held, p Pending) (*Change, error) {
 	}
 	if err := l.Check(); err != nil {
 		return nil, fmt.Errorf("a change that can't be signed: %w", err)
+	}
+	for _, h := range w.Held {
+		if h.Lacks(facts.Needs(l)) {
+			return nil, fmt.Errorf("a change of account %s takes an upgrade of %s first, which runs %s", show(l.About()), h.label(), cmp.Or(h.Kept().Version, "0.6 or before"))
+		}
 	}
 
 	who := "account " + show(l.About()) // the ID comes last, since the name could look like one
@@ -237,7 +250,7 @@ func (w *World) change(from *Held, p Pending) (*Change, error) {
 	asked := "whoever has the link"
 	if p.By != "" {
 		asked = "account " + show(p.By)
-		if a := find(before, p.By); a != nil {
+		if a := before.Find(p.By); a != nil {
 			asked = show(a.Name) + ", " + asked
 		}
 	}

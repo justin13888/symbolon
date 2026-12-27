@@ -1,6 +1,7 @@
 package approve
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -45,15 +46,134 @@ func one(t *testing.T, w *World) Change {
 	return changes[0]
 }
 
-// A server may hold what only a newer command can read. That's no forgery, and it's said once.
+// refuses fails unless nothing can be signed, by the one or the other way, and the only reason says this.
+func refuses(t *testing.T, when, want string, all ...*Held) {
+	t.Helper()
+	w := merge(t, all...)
+	if changes, problems := w.Changes(); len(changes) != 0 || len(problems) != 1 || !strings.Contains(problems[0], want) {
+		t.Errorf("%s: %+v, %q", when, changes, problems)
+	}
+}
+
+// A server may hold what only a newer command can read. That's no forgery, but whoever can't read it could undo it.
 func TestLaterLinesAskForAnUpdate(t *testing.T) {
+	ben := testkit.Accounts()[1]
+	for name, text := range map[string]string{
+		"a later version":  testkit.Later(t, testkit.LineKey(), "x"),
+		"an unknown field": testkit.Newer(t, facts.Line{Purpose: facts.SetAccount, Account: &ben}, `"account":{`),
+	} {
+		a, b := held(t, "a", testkit.Seed(t), promoted()), held(t, "b", testkit.Seed(t))
+		b.Lines = append(b.Lines, text)
+		refuses(t, name, `update this command: https://b.example.com holds 1 signed line`, a, b)
+		if _, err := merge(t, a, b).Baseline(a.Portal, nil); err == nil || !strings.Contains(err.Error(), "update this command") {
+			t.Errorf("%s, and a baseline: %v", name, err)
+		}
+	}
+
+	// What the line key didn't sign can't keep anyone from approving.
+	stranger, _ := hybrid.GenerateKey()
 	h := held(t, "a", testkit.Seed(t), promoted())
-	h.Lines = append(h.Lines, testkit.Later(t, testkit.LineKey(), "x"), testkit.Later(t, testkit.LineKey(), "y"))
+	h.Lines = append(h.Lines, testkit.Later(t, stranger, "x"), testkit.Later(t, stranger, "y"))
 	w := merge(t, h)
 	if len(w.Problems) != 1 || !strings.Contains(w.Problems[0], "2 lines of a later version") {
 		t.Errorf("got %q", w.Problems)
 	}
 	one(t, w)
+}
+
+// carried returns what a server says as it arrives, with this added after the first place where the text is.
+func carried(t *testing.T, h *Held, after, added string) *Held {
+	t.Helper()
+	raw, err := json.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(string(raw), after, after+added, 1)
+	if added != "" && changed == string(raw) {
+		t.Fatalf("no %q in %s", after, raw)
+	}
+	out := Held{Portal: h.Portal}
+	if err := json.Unmarshal([]byte(changed), &out); err != nil {
+		t.Fatal(err)
+	}
+	return &out
+}
+
+// Whether the server says so or not, a change isn't signed without what this command can't read.
+func TestRefusesWhatItWouldDrop(t *testing.T) {
+	const new = `"colour":"red",`
+	fresh := func() *Held { return held(t, "a", testkit.Seed(t), promoted()) }
+	one(t, merge(t, carried(t, fresh(), "", "")))
+	refuses(t, "the account", `account "2" takes a newer symbolon approve`, carried(t, fresh(), `"account":{`, new))
+	refuses(t, "the line", `account "2" takes a newer symbolon approve`, carried(t, fresh(), `"line":{`, new))
+	key := testkit.FakePasskey("2", "key")
+	refuses(t, "the passkey", `account "2" takes a newer symbolon approve`,
+		carried(t, held(t, "a", testkit.Seed(t), facts.Line{Purpose: facts.AddPasskey, Who: "2", Passkey: &key}), `"passkey":{`, new))
+	for want, takes := range map[string]Takes{
+		`account "2" takes a newer symbolon approve`:        {Needs: []string{"colour"}},
+		`account "2" takes an upgrade of that server first`: {Needs: []string{"colour"}, Unread: true},
+	} {
+		h := fresh()
+		h.Pending[0].Takes = takes
+		refuses(t, "a server that says so", want, h)
+		h.Pending[0] = h.Pending[0].Withheld()
+		refuses(t, "a server that withholds it", want, h)
+		h.Pending[0].Takes = Takes{} // as 0.6 reads it
+		if _, problems := merge(t, h).Changes(); len(problems) != 1 || !strings.Contains(problems[0], "which takes "+takes.Refused()) {
+			t.Errorf("0.6 says %q", problems)
+		}
+	}
+
+	passkeys := fresh()
+	passkeys.Passkeys = []facts.Passkey{key}
+	stub := fresh()
+	stub.Takes = Takes{Needs: []string{"colour"}}
+	stub.Accounts = stub.Unsignable()
+	for name, h := range map[string]*Held{
+		"an account": carried(t, fresh(), `"accounts":[{`, new), "a passkey": carried(t, passkeys, `"passkeys":[{`, new), "a server that says so": stub,
+	} {
+		for _, all := range [][]*Held{{h}, {held(t, "b", testkit.Seed(t)), h}} { // the chosen one, or another
+			if _, err := merge(t, all...).Baseline(all[0].Portal, nil); err == nil || !strings.Contains(err.Error(), "a newer symbolon approve") {
+				t.Errorf("%s in a baseline: %v", name, err)
+			}
+		}
+	}
+
+	// 0.6 can't sign it, whatever someone answers, and is told why.
+	stub.Takes = Takes{}
+	list, err := merge(t, stub).Baseline(stub.Portal, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := list.Change(); err == nil || !strings.Contains(err.Error(), "a newer symbolon approve") {
+		t.Errorf("0.6 says %v", err)
+	}
+	for _, d := range list.Differences {
+		if !list.Leave(d) {
+			return
+		}
+	}
+	if _, err := list.Change(); err == nil {
+		t.Error("0.6 can leave out what stops it")
+	}
+}
+
+// A change goes to every server, so each must be able to read it. One that lies only holds back that change.
+func TestEveryServerMustReadAChange(t *testing.T) {
+	name := testkit.AsFeature(t)
+	ben := testkit.Accounts()[1]
+	ben.Attributes = map[string]string{"team": "engines"}
+	a, b := held(t, "a", testkit.Seed(t), facts.Line{Purpose: facts.SetAccount, Account: &ben}), held(t, "b", testkit.Seed(t))
+	a.Reads = []string{name}
+	refuses(t, "a silent server", `takes an upgrade of https://b.example.com first, which runs 0.6 or before`, a, b)
+	b.Version = "v0.7.0"
+	refuses(t, "an older server", `https://b.example.com first, which runs v0.7.0`, a, b)
+	b.Pending = []Pending{{Line: facts.Line{Purpose: facts.RemoveAccount, Who: "1"}}}
+	if changes, problems := merge(t, a, b).Changes(); len(changes) != 1 || len(problems) != 1 {
+		t.Errorf("another change: %+v, %q", changes, problems)
+	}
+	b.Pending, b.Reads = nil, []string{name}
+	one(t, merge(t, a, b))
 }
 
 // promoted is Ben as an admin.
@@ -472,6 +592,19 @@ func TestRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	one(t, merge(t, read))
+	// One that 0.6 would drop something from isn't a request to it.
+	more := held(t, "a", testkit.Seed(t), promoted())
+	more.Pending[0].Needs = []string{"colour"}
+	if newer, err := WriteRequest(*more); err != nil || strings.HasPrefix(newer, requestPrefix) {
+		t.Errorf("got %.30q, %v", newer, err)
+	} else if read, err := ReadRequest(newer); err != nil {
+		t.Error(err)
+	} else {
+		refuses(t, "a request", "a newer symbolon approve", read)
+	}
+	if _, err := ReadRequest("symbolon-request-v3.e30"); err == nil || !strings.Contains(err.Error(), "update this command") {
+		t.Errorf("a later one: %v", err)
+	}
 	for _, bad := range []string{"", "nonsense", text[1:], text[:len(text)-10], requestPrefix} {
 		if _, err := ReadRequest(bad); err == nil {
 			t.Errorf("%.30q", bad)
