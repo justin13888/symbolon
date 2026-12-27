@@ -334,6 +334,20 @@ func TestRefusedMachineSaysWhyInTheLogOnly(t *testing.T) {
 	}
 }
 
+// Anyone can make up a name, and that must not raise the alarm that's for a machine's.
+func TestMadeUpMachineRaisesNoAlarm(t *testing.T) {
+	s := start(t)
+	out := logged(t)
+	for _, name := range []string{"nobody", "ada", "notes"} {
+		if got := s.machine(t, name, "wrong", "notes"); got.Error != "invalid_client" || got.Why != "wrong client ID or secret" {
+			t.Errorf("%s: got %+v", name, got)
+		}
+	}
+	if got := out.String(); strings.Contains(got, `"event":"machine_refused"`) || strings.Count(got, `"event":"machine_unknown"`) != 3 {
+		t.Errorf("got %s", got)
+	}
+}
+
 // A machine ends its own token, and nobody else can. It leaves room for another.
 func TestMachineRevokesItsToken(t *testing.T) {
 	c := testkit.Servers(t, 1)[0]
@@ -365,8 +379,8 @@ func TestMachineRevokesItsToken(t *testing.T) {
 			t.Errorf("%s: %d, and it works: %v", name, status, works())
 		}
 	}
-	if got := strings.Count(out.String(), `"event":"machine_refused"`); got != 3 {
-		t.Errorf("%d are told, of the 3 that name an account", got)
+	if refused, unknown := strings.Count(out.String(), `"event":"machine_refused"`), strings.Count(out.String(), `"event":"machine_unknown"`); refused != 2 || unknown != 1 {
+		t.Errorf("%d are told, of the 2 that name the machine, and %d, of the one that names a person", refused, unknown)
 	}
 	if status, _ := s.post(t, "/oauth/revoke", "client_id", "backup", "client_secret", testkit.Secret, "token", token); status != http.StatusOK || works() {
 		t.Errorf("by itself: %d, and it works: %v", status, works())

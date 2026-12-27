@@ -98,9 +98,14 @@ func (p *Provider) machine(r *http.Request) (*accounts.Account, *accounts.Secret
 	return machine, secret, why, nil
 }
 
-// refuseMachine records why a machine didn't prove itself. The answer is the same whatever that is, or a thief would learn it.
+// refuseMachine records why a machine didn't prove itself. The answer is the same whatever that is, or a thief would learn it. Anyone can make
+// up a name, so what names no machine counts apart.
 func (p *Provider) refuseMachine(w http.ResponseWriter, r *http.Request, machine *accounts.Account, secret *accounts.Secret, why string) {
-	p.events.Record(r.Context(), telemetry.MachineRefused, "person", machine.ID, "reason", why, "secret", secret.Name())
+	event := telemetry.MachineRefused
+	if !machine.Machine {
+		event = telemetry.MachineUnknown
+	}
+	p.events.Record(r.Context(), event, "person", machine.ID, "reason", why, "secret", secret.Name())
 	p.refuse(w, r, refusal(invalidClient, "wrong client ID or secret"))
 }
 

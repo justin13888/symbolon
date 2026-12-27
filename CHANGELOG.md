@@ -26,7 +26,7 @@ What each release changes for whoever runs symbolon. `release.yml` publishes a v
   - A secret names the servers it works at, so one that's taken over can't use it at the others.
   - An account says where its machine calls from: addresses and networks, or `anywhere`. A new or changed one must say both, once every server has 0.7.
   - A new secret ends within 400 days, and starts with `symbolon_secret_`, [for scanners](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#finding-leaked-secrets).
-  - The portal, a new gauge and the events say which secret was used, and when. `machine_refused` says why.
+  - The portal, a new gauge and the events say which secret was used, and when. `machine_refused` says why, and `machine_unknown` counts attempts that name no machine, which were part of it.
   - A machine can revoke its token, and `/oauth/introspect` says `"machine": true`.
 - **A machine has at most 100 tokens at once** that haven't expired. `machine_tokens` changes that.
 - **`symbolon check` tries an upgrade on a copy** of the database, and says yes or no. `serve` makes a snapshot before it changes the schema, and refuses a database that isn't its own or is too new.

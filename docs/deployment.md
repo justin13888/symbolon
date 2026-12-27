@@ -452,7 +452,7 @@ Alert on any increase of these events:
 | `refresh_reused` | An app's refresh token was used twice: it was copied, or the app lost an answer (see below) |
 | `code_replayed` | A code was used twice |
 | `proof_replayed` | Something an app signed, to prove itself or a key, arrived twice: it was copied, or the app sends the same one again |
-| `machine_refused` | A machine got no token. The log has the secret's short name if it's one of the account's, and the reason: `unknown`, `ended`, `for_another_server` or `from_another_address`, which are a machine that's set up wrong or a thief, or [`too_many_tokens`](#known-limits). The machine is told only the last |
+| `machine_refused` | A machine got no token. The log has the secret's short name if it's one of the account's, and the reason: `unknown`, `ended`, `for_another_server` or `from_another_address`, which are a machine that's set up wrong, a thief, or for `unknown` someone who guesses at its name, or [`too_many_tokens`](#known-limits). The machine is told only the last. An attempt that names no machine counts as `machine_unknown`, which needs no alert: anyone can make one up |
 | `line_refused` | Someone tried a whole line that's expired, used, forged or out of order. Text that isn't a line counts as `line_malformed`, which needs no alert: anyone can send it |
 | `peer_refused` | Something that isn't one of the other servers talks to this one as if it were, or one of them sends what no honest one would |
 | `internal_error` | A fault of symbolon's or of its disk |
