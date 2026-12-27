@@ -175,7 +175,11 @@ func TestBlockArrivesThroughAFlood(t *testing.T) {
 			return err == nil && is(known)
 		}
 	}
-	wait(t, knows(func(known facts.Set) bool { return len(known.Lines) > 0 }))
+	synced := knows(func(known facts.Set) bool { return len(known.Lines) > 0 })
+	wait(t, func() bool {
+		sites[1].peers.Changed() // whichever started first found nobody
+		return synced()
+	})
 
 	stranger, err := hybrid.GenerateKey()
 	if err != nil {
@@ -195,12 +199,13 @@ func TestBlockArrivesThroughAFlood(t *testing.T) {
 					if held {
 						holding.Add(-1)
 					}
-					time.Sleep(100 * time.Millisecond)
+					time.Sleep(time.Second)
 				}
 			})
 		}
 	}
-	wait(t, func() bool { return holding.Load() >= 120 }) // of the 64 that strangers get at each
+	wait(t, func() bool { return holding.Load() >= 100 }) // of the 64 that strangers get at each
+	time.Sleep(3 * time.Second)                           // so that they try for the last ones too
 	if err := sites[1].store.Block(t.Context(), "2"); err != nil {
 		t.Fatal(err)
 	}
