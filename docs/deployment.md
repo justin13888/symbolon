@@ -150,6 +150,14 @@ Upgrade the servers in any order. No setting changes, nobody signs in again, and
 wait. **0.6.1 can do neither:** it waits for a new `baseline` after a newer version gave an account a field that it doesn't know, and doesn't start on a database with a newer line. So upgrade every
 server to 0.7 before any goes further.
 
+Three things that apps shouldn't do, and that worked by accident, are refused:
+
+| Changed | From | To |
+| --- | --- | --- |
+| A PKCE verifier that isn't 43 to 128 letters, digits or any of `-._~` | Taken | `invalid_grant` |
+| An app with `public = true` that names another scheme, host or user on the device than in `redirect_uris` or `post_logout_redirect_uris`, such as `localhost` for `127.0.0.1` | Taken, if the path is the same | 400. Only the port may differ. Add the address it uses |
+| `DPOP_JKT`, or `dpop_jkt` in any other case | Ignored | Binds the code to that key |
+
 ### From 0.5 to 0.6
 
 **A portal and its replica become servers that are alike.** 0.4.1 can go straight to 0.6 in the same way, with the steps for 0.5 below as well.
@@ -413,7 +421,7 @@ standard library has SLH-DSA: as of 1.27 it has only ML-DSA. It then comes as a 
 | symbolon's database, answers, request limits (32 kB of headers, 64 kB of body) and published keys | Yes, and a test sends such sizes |
 | symbolon's cookies | They hold no signature |
 | `DPoP` headers: about 7 kB with the key in it, and again for each request | At many proxies only just. nginx allows 8 kB per header line by default, and HAProxy 16 kB for all of them |
-| `id_token_hint` in an address, 5 to 7 kB | At many proxies only just. Apps can post it to `/end_session` in place of a link |
+| `id_token_hint` in an address, 5 to 7 kB | At many proxies only just. Posting it to `/end_session` doesn't help: the answer sends the browser on to an address with it. Without it, people choose on symbolon's page whom to sign out |
 | An app that keeps its ID token in a cookie | No: browsers stop at 4 kB per cookie |
 
 ## Known limits
