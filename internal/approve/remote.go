@@ -60,7 +60,7 @@ func Prove(key *hybrid.PrivateKey, portal string, body []byte, now time.Time) (s
 }
 
 // CheckHeader returns the hash that the body must have. What costs time comes last, since anyone may ask.
-func CheckHeader(key *hybrid.PublicKey, portal, header string) (body string, err error) {
+func CheckHeader(key facts.Key, portal, header string) (body string, err error) {
 	first, second, _ := strings.Cut(header, ".")
 	if len(first) > 1000 || len(second) != encoding.EncodedLen(hybrid.SignatureSize) {
 		return "", ErrStranger

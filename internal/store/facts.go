@@ -12,7 +12,6 @@ import (
 
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/facts"
-	"github.com/justin13888/symbolon/internal/hybrid"
 )
 
 // The values of its own that the store keeps in meta. Those of 0.5 are left as they are, for a way back.
@@ -119,7 +118,7 @@ func (t table) hash() string {
 
 // Trust has the store take lines by key only, from now on. Those of an earlier key are forgotten, and the server then waits
 // for a baseline. It goes by the signature, so it needs to understand none of them. It must be called before anything changes.
-func (s *Store) Trust(ctx context.Context, key *hybrid.PublicKey, audience string) error {
+func (s *Store) Trust(ctx context.Context, key facts.Key, audience string) error {
 	sum := sha256.Sum256([]byte(key.String()))
 	s.key = hex.EncodeToString(sum[:])
 	err := s.tx(ctx, func(tx *sql.Tx) error {

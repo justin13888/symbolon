@@ -23,6 +23,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 
 	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/hybrid"
 )
 
@@ -53,7 +54,7 @@ type Config struct {
 	// SigningKeys sign ID tokens: the first for each algorithm signs, all are published.
 	SigningKeys []*SigningKey `toml:"-"`
 	// LineKey verifies signed lines.
-	LineKey *hybrid.PublicKey `toml:"-"`
+	LineKey facts.Key `toml:"-"`
 
 	// withoutKeys leaves the key files alone.
 	withoutKeys bool

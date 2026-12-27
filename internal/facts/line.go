@@ -39,6 +39,17 @@ const (
 // laterVersion matches the versions after ours, whatever they turn out to be.
 var laterVersion = regexp.MustCompile(`^symbolon-line-v([3-9]|[1-9][0-9]{1,2})$`)
 
+// Key is the public half of the line key, in whatever scheme. Verify fails unless the signature is over this message, for this purpose.
+type Key interface {
+	String() string
+	Verify(purpose string, message, signature []byte) error
+}
+
+// Signer is the private half.
+type Signer interface {
+	Sign(purpose string, message []byte) ([]byte, error)
+}
+
 // Purpose is the one thing a line says.
 type Purpose string
 
@@ -227,7 +238,7 @@ var encoding = base64.RawURLEncoding.Strict()
 
 // Sign completes a line with an ID, its times and its text. It comes after everything up to the time after, whatever the
 // clock says, and works for lifetime.
-func Sign(key *hybrid.PrivateKey, l Line, now time.Time, after int64, lifetime time.Duration) (*Line, error) {
+func Sign(key Signer, l Line, now time.Time, after int64, lifetime time.Duration) (*Line, error) {
 	if lifetime < time.Minute || lifetime > MaxLifetime {
 		return nil, fmt.Errorf("a line works for 1 to %.0f minutes", MaxLifetime.Minutes())
 	}
@@ -289,7 +300,7 @@ func parse(text string, payload []byte) (*Line, error) {
 
 // Verify checks the signature over the exact bytes before parsing them, then the audience. Of a line that only a later version can
 // read, it returns the Text with ErrLater.
-func Verify(key *hybrid.PublicKey, audience, text string) (*Line, error) {
+func Verify(key Key, audience, text string) (*Line, error) {
 	text = strings.Join(strings.Fields(text), "")
 	format, payload, signature, err := split(text)
 	if err != nil {

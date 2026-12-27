@@ -35,7 +35,7 @@ var clock struct {
 func Sign(t testing.TB, l facts.Line) facts.Line { return SignWith(t, LineKey(), l) }
 
 // SignWith is Sign with another key.
-func SignWith(t testing.TB, key *hybrid.PrivateKey, l facts.Line) facts.Line {
+func SignWith(t testing.TB, key facts.Signer, l facts.Line) facts.Line {
 	t.Helper()
 	clock.Lock()
 	defer clock.Unlock()
@@ -49,7 +49,7 @@ func SignWith(t testing.TB, key *hybrid.PrivateKey, l facts.Line) facts.Line {
 }
 
 // Later returns a line of a made-up later version, which nothing here can read.
-func Later(t testing.TB, key *hybrid.PrivateKey, content string) string {
+func Later(t testing.TB, key facts.Signer, content string) string {
 	t.Helper()
 	const version = "symbolon-line-v3"
 	signature, err := key.Sign(version, []byte(content))
