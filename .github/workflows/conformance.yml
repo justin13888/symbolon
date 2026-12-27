@@ -1,0 +1,32 @@
+name: conformance
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: conformance
+
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # to name the commit that last changed what's shipped
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - run: mise run conformance
+      - name: Show the table, and what differs from the run in the repository
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            cat bin/conformance.md
+            echo '```diff'
+            git diff -- conformance/results.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
