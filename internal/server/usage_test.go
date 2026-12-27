@@ -100,6 +100,35 @@ func TestRefusalsAreCounted(t *testing.T) {
 	}
 }
 
+// What an app did wrong counts as invalid_request, also if the error it gets has another name. What failed here never does.
+func TestRefusalsSayWhoseFaultItIs(t *testing.T) {
+	s := start(t)
+	want := func(app, wrong, other string) {
+		t.Helper()
+		for reason, count := range map[string]string{"invalid_request": wrong, "other": other} {
+			if got := s.metric(t, "symbolon_app_refusals_total", "app", app, "reason", reason); got != count {
+				t.Errorf("%s, %s: got %q, want %s", app, reason, got, count)
+			}
+		}
+	}
+	_, got := s.call(t, "/oauth/par", nil, append(request("response_type", "code id_token"), asLedger(t)...)...)
+	if got["error"] != "unauthorized_client" {
+		t.Errorf("a wrong response_type: %v", got)
+	}
+	want("ledger", "1", "0")
+	_, got = s.call(t, "/oauth/par", nil, append(request("id_token_hint", "x"), asLedger(t)...)...)
+	if got["error"] != "login_required" {
+		t.Errorf("a wrong id_token_hint: %v", got)
+	}
+	want("ledger", "2", "0")
+
+	s.write(t, "CREATE TRIGGER no BEFORE INSERT ON requests BEGIN SELECT raise(ABORT, 'no'); END")
+	if _, next, body := newBrowser(t, s.Server).get(authorize()); next == nil || next.Query().Get("error") != "server_error" {
+		t.Errorf("a sign-in that can't be stored: to %v: %s", next, body)
+	}
+	want("notes", "0", "1")
+}
+
 // What someone sends instead of a grant's name goes into an answer and the log, so it's short and can't start a line of its own.
 func TestUnknownGrantIsCut(t *testing.T) {
 	s := start(t)
