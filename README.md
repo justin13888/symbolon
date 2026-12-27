@@ -13,7 +13,7 @@ What stands out:
 - **Servers share people without a shared database, and without trust.** Each works alone. One that's taken over can lock people out everywhere, but lets nobody in elsewhere, [with two exceptions](docs/goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere):
   a machine's secret that was sent to it, and an admin who approves its passkey as someone's new one.
 - **Two kinds of cryptography at the root.** Each such signature is Ed25519 and ML-DSA-65 together, so whoever forges one has broken both.
-- **FAPI 2.0 by default.** Apps prove themselves with a key, push their requests and bind their tokens to a key. One that can't needs a named exception. [What it does of each standard](docs/standards.md) is listed rule by rule, each with a test.
+- **FAPI 2.0 by default.** Apps prove themselves with a key, push their requests and bind their tokens to a key. One that can't needs a named exception. [Each standard is listed rule by rule](docs/standards.md): what it does, with a test that shows it, and what it doesn't.
 
 [`docs/goals.md`](docs/goals.md) has all it promises, each with its exceptions and the tests that try to break it.
 
