@@ -6,22 +6,59 @@ isn't there.
 - `[x]`: it does this, and the last column names a test that fails if it stops. A setting that it needs is named in the row.
 - `[ ]`: it doesn't.
 - `proxy`: the TLS proxy in front does it. See [`deployment.md`](deployment.md).
+- `GitHub`: it rests on GitHub or on a setting there, which nothing here checks. Only [the last table](#openssf-baseline) has these.
 
-Requirements for apps, and about TLS itself outside FAPI, aren't listed. The texts are in [`standards/`](standards/README.md), as
-published.
+Requirements for apps, and about TLS itself outside FAPI, aren't listed. The texts of OAuth, OpenID Connect and FAPI are in [`standards/`](standards/README.md), as
+published, but for the one about signing out. What it all serves is in [`goals.md`](goals.md).
 
-## Out of scope
+## Waiting
 
-- **mTLS** (RFC 8705), because DPoP and `private_key_jwt` do the same without certificates, and pass through any proxy.
-- **PS256, ES256 and RSA for what apps sign,** because EdDSA is preferred and common libraries support it.
-- **Newer and post-quantum signatures,** until apps support them. [`deployment.md`](deployment.md#newer-signature-algorithms) says what has to
-  happen first.
-- **Implicit, hybrid and password flows,** because the code flow with PKCE is preferred and most apps already support it.
-- **Request objects** (RFC 9101), because pushed requests are preferred and already keep the request from the browser.
-- **`jwks_uri` for apps,** because keys in the configuration are preferred: the server then fetches nothing.
-- **Dynamic registration,** because apps come from a file.
+Each of these may come. [`deployment.md`](deployment.md#not-yet) has more, which no standard here asks for.
 
-**Passkeys are apart from all this.** The device picks their algorithm from what symbolon offers: EdDSA, ES256, which most phones
+| What | Once |
+| --- | --- |
+| Token exchange ([RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html)): an app trades a person's token for one that works at another app | An app needs such a chain of calls |
+| Telling apps at once that someone's access ended ([CAEP](https://openid.net/specs/openid-caep-1_0-final.html), a stream of such events) | An app that someone uses can receive it |
+| A table for [OAuth 2.1](https://datatracker.ietf.org/doc/draft-ietf-oauth-v2-1/) | It's an RFC. In December 2026 it's a draft, revision 18 |
+| [Device-bound sessions](https://www.w3.org/TR/dbsc/), with which a stolen cookie is worth nothing on another device | More browsers than Chromium have them. The text is a first draft from August 2025 |
+| [Hybrids of ML-DSA with an elliptic curve](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/) for ID tokens and what apps sign | The draft is an RFC, and the libraries of symbolon and of one app have it. [More](deployment.md#newer-signature-algorithms) |
+| SLH-DSA ([FIPS 205](https://csrc.nist.gov/pubs/fips/205/final)) with ML-DSA-87 for the line key, so that a flaw in lattices alone isn't enough | Go's standard library has SLH-DSA. As of 1.27 it doesn't |
+
+## Decided against
+
+Demand may change the first three. The rest would take more than demand.
+
+| What | Why |
+| --- | --- |
+| LDAP ([RFC 4511](https://www.rfc-editor.org/rfc/rfc4511.html)) | An app that signs people in with it asks them for a password, and there is none |
+| SCIM ([RFC 7644](https://www.rfc-editor.org/rfc/rfc7644.html)) | With it a program makes and changes accounts by a request. Here that takes the line key |
+| RADIUS ([RFC 2865](https://www.rfc-editor.org/rfc/rfc2865.html)) | It carries a password too, hidden only by MD5 and a shared secret |
+| [SAML](https://docs.oasis-open.org/security/saml/Post2.0/sstc-saml-tech-overview-2.0.html) | It does for apps what OpenID Connect does, with signed XML: a second way in to audit, and a harder one |
+| mTLS ([RFC 8705](https://www.rfc-editor.org/rfc/rfc8705.html)) | DPoP and `private_key_jwt` do the same without certificates, and pass through any proxy |
+| Device flow ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628.html)) | A thief starts it on a device of their own, and has someone else approve it from afar (section 5.4). That's the phishing that passkeys end. [What to use instead](#devices-without-a-keyboard) |
+| Registration by the app itself ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591.html)), or [by a URL as its ID](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/) | Apps come from a file. Either lets a stranger add one, and for the second the server fetches whatever address it's given |
+| Signing in with an account elsewhere | Whoever runs or takes over that service could be anyone here |
+| Implicit, hybrid and password grants | The code flow with PKCE does the same and keeps tokens out of addresses. The last one asks for a password |
+| Passwords and one-time codes | People can be brought to type either into a false page. A passkey's answer is worth nothing there |
+| Recovery by email | Whoever reads the mail would be that person. An admin's link does it, and an approval |
+| PS256, ES256 and RSA for what apps sign | EdDSA is preferred, and common libraries support it |
+| Request objects ([RFC 9101](https://www.rfc-editor.org/rfc/rfc9101.html)) | Pushed requests already keep the request from the browser |
+| `jwks_uri` for apps | With keys in the configuration the server fetches nothing |
+
+## Devices without a keyboard
+
+| The device has | A person signs in |
+| --- | --- |
+| A browser and Bluetooth | On symbolon's page there. The prompt leaves it to the browser which passkeys to offer, and one may offer a phone's ([WebAuthn](https://www.w3.org/TR/webauthn-3/#enum-transport) calls it `hybrid`): it shows a QR code, and Bluetooth makes sure that the phone that scans it is near ([NIST](https://pages.nist.gov/800-63-4/sp800-63b.html), 3.2.11) |
+| No browser | In the device's own app on their phone, which then sets up the device |
+| Nobody at it | Not at all. Give it an [account of its own](../README.md#machines), as a machine |
+
+**Try the first with your device before you count on it.** `TestPromptsAreRandom` shows that the prompt shuts out no kind of passkey, and Chromium signs in with a made-up one of this kind. Nobody has tried
+the QR code with a real screen and phone yet.
+
+## Passkeys
+
+**They're apart from what apps use.** The device picks their algorithm from what symbolon offers: EdDSA, ES256, which most phones
 use, and RS256, for devices that have nothing else. Passkeys of other kinds from before still sign in. ML-DSA isn't offered: there's
 no hybrid for passkeys, so they'd depend on it alone, and each further kind is one more way in. What a device says about its maker
 (attestation) isn't asked for, and never read.
@@ -186,11 +223,27 @@ no hybrid for passkeys, so they'd depend on it alone, and each further kind is o
 
 ## OpenID Connect RP-Initiated Logout 1.0
 
-[Text](https://openid.net/specs/openid-connect-rpinitiated-1_0.html). Apps can use `/end_session`, but not all of the standard is there.
+[Text](https://openid.net/specs/openid-connect-rpinitiated-1_0.html). An app sends people to `/end_session`. With an ID token of theirs, that signs them out in this browser at once. Without one, symbolon shows who is signed in and
+lets them choose, and doesn't send them on.
 
 | Section | Level | | Requirement | Shown by |
 | --- | --- | --- | --- | --- |
-| 2, 3 | MUST, SHOULD | [ ] | All of it | – |
+| 2 | MUST | [x] | GET and POST | `TestSignOutRequests` |
+| 2 | MUST | [x] | Refuse an ID token that this server didn't sign | `TestSignOutRequests` |
+| 2 | SHOULD | [x] | Take one that has expired | `TestSignOutRequests` |
+| 2 | SHOULD | [ ] | Suspect one whose sign-in is long over | – |
+| 2 | MUST | [x] | Refuse a `client_id` other than the ID token's | `TestSignOutRequests` |
+| 2 | SHOULD | [ ] | Ask whether to sign out here too, when the ID token is the person's own | – |
+| 2 | MUST | [x] | Ask when there's no ID token and someone is signed in | `TestSignOutFromAnApp` |
+| 2 | MUST | [ ] | Ask when the ID token is of someone who isn't signed in: it signs nobody out, and goes on to the app | – |
+| 2 | – | [x] | Return `state` | `TestSignOutRequests` |
+| 2 | OPTIONAL | [ ] | `logout_hint` and `ui_locales` change the page | – |
+| 2 | SHOULD NOT | [x] | No error for an unknown language | `TestSignOutRequests` |
+| 2.1 | MUST | [x] | Publish `end_session_endpoint` | `TestSignOutRequests` |
+| 3 | MUST NOT | [x] | No redirect to an address that isn't registered, but for the port on the device | `TestSignOutFromAnApp`, `TestOnlyThePortMayDiffer` |
+| 3 | MUST NOT | [x] | No redirect without an ID token, unless `client_id` names an app that registered the address | `TestSignOutRequests` |
+| 3 | – | [ ] | Tell the other apps that the person signed in to | – |
+| 4 | MUST NOT | [x] | No redirect after an error | `TestSignOutRequests` |
 
 ## RFC 6749: OAuth 2.0
 
@@ -432,3 +485,129 @@ server that another takes.
 | 4 | NOT RECOMMENDED | [x] | Don't refuse an assertion for having no `typ` | `TestAssertionsAreChecked` |
 | 4 | SHOULD | [x] | Take one with the `typ` that apps should now give it, `client-authentication+jwt` | `TestAssertionsAreChecked` |
 | 5 | MUST | [x] | The same at the PAR endpoint, whose URL isn't taken either | `TestAssertionsAreChecked`, `TestPushRefuses` |
+
+## WebAuthn Level 3
+
+[Text](https://www.w3.org/TR/2026/REC-webauthn-3-20260825/), a W3C Recommendation of 25 August 2026. What it asks of servers. Numbers in brackets are the steps of a section.
+
+| Section | Level | | Requirement | Shown by |
+| --- | --- | --- | --- | --- |
+| 7.1 (7), 7.2 (10) | MUST | [x] | An answer about a new passkey signs nobody in, nor the other way round | `TestCheck`, `TestAddRefuses` |
+| 7.1 (8), 7.2 (11) | MUST | [x] | The challenge is this prompt's | `TestCheck`, `TestAddRefuses` |
+| 7.1 (9), 7.2 (12) | MUST | [x] | The page is one of this server's two | `TestCheck`, `TestAddRefuses` |
+| 7.1 (10, 11), 7.2 (13, 14) | MUST | [x] | The page isn't embedded in another | `TestCheck`, `TestAddRefuses` |
+| 7.1 (14), 7.2 (15) | MUST | [x] | The device answered for our `rp_id` | `TestAnswersAreForOurName` |
+| 7.1 (15), 7.2 (16) | MUST | [x] | Someone was there | `TestCheck`, `TestAddRefuses` |
+| 7.1 (16), 7.2 (17) | MUST | [x] | The device checked who, by a PIN, a face or a finger | `TestCheck`, `TestAddRefuses` |
+| 7.1 (17), 7.2 (18) | MUST | [x] | A passkey that can't be synced doesn't say that it is | `TestCheck`, `TestAddRefuses` |
+| 7.1 (20) | MUST | [x] | A new passkey has an algorithm that was offered | `TestAddRefuses` |
+| 7.1 (21–24) | – | [ ] | Check what the device says about its maker: nobody asks, and it's never read | – |
+| 7.1 (25) | SHOULD | [x] | Refuse an ID over 1023 bytes | `TestAddRefuses` |
+| 7.1 (26) | SHOULD | [x] | Refuse a passkey that's registered already | `TestNewPasskeyWaits` |
+| 7.2 (6) | MUST | [x] | The passkey belongs to the person whom the answer names | `TestCheck` |
+| 7.2 (19) | – | [x] | Whether it can be synced hasn't changed | `TestCheck` |
+| 7.2 (21) | MUST | [x] | The signature fits | `TestCheck` |
+| 7.2 (22) | – | [ ] | Notice a copy by the count of signatures | – |
+| 7.2 (24) | – | [ ] | Remember whether it was last synced | – |
+| 13.4.3 | MUST | [x] | A challenge is random, made here, and works once | `TestPromptsAreRandom`, `TestCheck` |
+| 13.4.3 | SHOULD | [x] | It has at least 16 bytes | `TestPromptsAreRandom` |
+| 13.4.3, 15.1 | SHOULD | [x] | It lasts about 5 minutes | `TestCeremony` |
+| 13.4.6 | SHOULD | [x] | People can have several passkeys | `TestPasskeys` |
+| 13.4.6 | SHOULD | [ ] | Tell the device which passkeys there are, so that it makes no second one: macOS then hides Apple Passwords | – |
+| 13.4.8 | SHOULD | [x] | No scripts from elsewhere, by a content security policy | `TestPagesKeepToThemselves` |
+| 13.4.8 | SHOULD NOT | [x] | Don't take answers from other names under `rp_id` | `TestCheck` |
+| 14.6.1 | MUST NOT | [ ] | The device is told nothing personal as the person's ID: the portal makes a random one, but whoever writes an account in a file may choose a name | – |
+| 14.6.2 | – | [x] | Nobody can find out who has an account: a prompt asks for no name, and every refusal is the same | `TestPromptsAreRandom`, `TestCheck` |
+
+## NIST SP 800-63B-4
+
+[Text](https://pages.nist.gov/800-63-4/sp800-63b.html), August 2025: how sure a sign-in is. symbolon aims at **AAL2**, the second of three levels, for its own pages and what it tells apps. This is no assessment, which covers whoever
+runs it too.
+
+**AAL3 is out of reach,** since it allows no synced passkeys (section 2.3.2), and symbolon takes them.
+
+| Section | Level | | Requirement | Shown by |
+| --- | --- | --- | --- | --- |
+| 2.2.1 | SHALL | [x] | Two factors: the device, and what unlocks it | `TestCheck` |
+| 2.2.2 | SHALL | [x] | Recorded answers are worth nothing | `TestCheck` |
+| 2.2.2 | SHOULD | [x] | Someone must act for each | `TestCheck` |
+| 2.2.2 | SHALL | [x] | A way that can't be phished: here the only one | `TestCheck` |
+| 2.2.2 | SHALL | proxy | Only over TLS | – |
+| 2.2.2 | SHALL | [ ] | Validated by FIPS 140, for federal agencies | – |
+| 2.2.3 | SHALL | [x] | A sign-in has an end | `TestLoad`, `TestWhatEndsAccess` |
+| 2.2.3 | SHOULD | [x] | It ends within 24 hours, without `allow_long_session` | `TestLoad`, `TestWarnings` |
+| 2.2.3 | SHOULD | [x] | The portal ends within an hour without use | `TestIdlePortalSignsOut` |
+| 2.2.3 | SHOULD | [ ] | So does the sign-in for apps | – |
+| 3.1.7 | SHALL | [x] | A challenge has at least 64 random bits | `TestPromptsAreRandom` |
+| 3.2.1 | SHALL | [x] | A lost passkey can be made worthless at once | `TestPasskeys`, `TestBlock` |
+| 3.2.1 | SHALL | [ ] | Tell people how to protect one | – |
+| 4.1 | SHALL | [ ] | A record of each passkey's life, with times: [not yet](goals.md#8-what-happened-can-be-shown) | – |
+| 4.1.2.1 | SHALL | [x] | People can have several, and adding one takes one they have | `TestPasskeys`, `TestRemovedPasskeyCantAddAnother` |
+| 4.1.2.2 | SHALL | [x] | A link for a new passkey works once | `TestLinkWorksOnce` |
+| 4.1.2.2 | SHALL | [ ] | It ends within 10 minutes: here 30, and what's made with it then waits for an approval | – |
+| 4.2 | SHALL | [ ] | Get back in by a code, a contact or a new proof of identity: here by an admin's link and an approval | – |
+| 4.5 | SHALL | [x] | Passkeys end with the account | `TestSuggestedChangeNeedsApproval`, `TestWhatEndsAccess` |
+| 4.6 | SHALL | [ ] | Write to people when a passkey is added or they got back in: symbolon sends no mail | – |
+| 5.1 | SHALL | [x] | A sign-in's secret is random, new each time and worth nothing after signing out | `TestCopiedCookie`, `TestEndSession` |
+| 5.1 | SHOULD NOT | [ ] | It's gone once the browser closes | – |
+| 5.1 | SHALL | [ ] | Each post carries an ID against posts from other sites: the browser's own word on where a post comes from is checked instead | – |
+| 5.1 | SHOULD | [x] | People can sign out | `TestEndSession` |
+| 5.1.1 | SHALL, SHOULD | [x] | Cookies only over TLS, for one name, out of reach of scripts and other sites | `TestCookiesStayInTheBrowser` |
+| 5.1.1 | SHOULD | [ ] | They end with the sign-in: the browser's ID stays, and the server ends the sign-in | – |
+
+## OpenSSF Baseline
+
+[Text](https://baseline.openssf.org/versions/2026-08-28), version 2026-08-28: how a project is run, on three levels. The last column says where to see it. **One maintainer can't meet level 3,** which asks for a second person's
+review of each change. Levels 1 and 2 are missed too, since commits go straight to `master` and are tested there. What makes up for it is that a release takes a commit that passed, an approval, and a second build.
+
+| Control | Level | | Requirement | Seen in |
+| --- | --- | --- | --- | --- |
+| AC-01.01 | 1 | GitHub | Several factors to change the repository | – |
+| AC-02.01 | 1 | GitHub | New collaborators get their rights by hand | – |
+| AC-03.01 | 1 | [ ] | No commits straight to `master` | – |
+| AC-03.02 | 1 | GitHub | `master` isn't deleted by accident | – |
+| AC-04.01 | 2 | [x] | Workflows have no rights unless they say so | [`ci.yml`](../.github/workflows/ci.yml), [`release.yml`](../.github/workflows/release.yml) |
+| AC-04.02 | 3 | [x] | Each job has only what it needs | [`release.yml`](../.github/workflows/release.yml) |
+| BR-01.01, BR-01.04 | 1, 3 | [x] | Workflows check what they're given | [`release.yml`](../.github/workflows/release.yml), [`hk.pkl`](../hk.pkl) |
+| BR-01.03 | 1 | [x] | A stranger's code gets no secrets: workflows run only what's on `master` | [`ci.yml`](../.github/workflows/ci.yml) |
+| BR-02.01, BR-02.02 | 2, 3 | [x] | Every release has its own version, and so has all that's in it | [`release.yml`](../.github/workflows/release.yml) |
+| BR-03.01, BR-03.02 | 1 | GitHub | The source and the image come only over TLS | – |
+| BR-04.01 | 2 | [x] | Every release says what it changes | [`CHANGELOG.md`](../CHANGELOG.md) |
+| BR-05.01 | 2 | [x] | Dependencies come by the usual tools | [`go.mod`](../go.mod), [`mise.toml`](../mise.toml) |
+| BR-06.01 | 2 | [x] | Releases are signed | [`release.yml`](../.github/workflows/release.yml) |
+| BR-07.01 | 1 | [ ] | Something stops secrets from being committed | – |
+| BR-07.02 | 3 | [ ] | Rules for the project's own secrets | – |
+| DO-01.01 | 1 | [x] | Guides for its use | [`README.md`](../README.md), [`deployment.md`](deployment.md) |
+| DO-02.01 | 1 | [x] | How to report a flaw | [`SECURITY.md`](../SECURITY.md), [`bug.yml`](../.github/ISSUE_TEMPLATE/bug.yml) |
+| DO-03.01, DO-03.02 | 3 | [x] | How to verify a release, and who made it | [`deployment.md`](deployment.md) |
+| DO-04.01, DO-05.01 | 3 | [x] | Which releases get fixes, and until when | [`SECURITY.md`](../SECURITY.md) |
+| DO-06.01 | 2 | [x] | How dependencies are chosen and followed | [`deployment.md`](deployment.md) |
+| DO-07.01 | 2 | [x] | How to build it | [`README.md`](../README.md) |
+| GV-01.01, GV-01.02 | 2 | [x] | Who has access, and what they do | [`README.md`](../README.md) |
+| GV-02.01 | 1 | [x] | A place to discuss changes | [`proposal.yml`](../.github/ISSUE_TEMPLATE/proposal.yml) |
+| GV-03.01, GV-03.02 | 1, 2 | [x] | How to contribute, and what's accepted | [`README.md`](../README.md), [`CLAUDE.md`](../CLAUDE.md) |
+| GV-04.01 | 3 | [ ] | How someone is looked at before they get more rights | – |
+| LE-01.01 | 2 | [ ] | Whoever commits says that they may | – |
+| LE-02.01, LE-02.02 | 1 | [x] | A free license | [`LICENSE`](../LICENSE) |
+| LE-03.01, LE-03.02 | 1 | [x] | It's in the source | [`LICENSE`](../LICENSE) |
+| QA-01.01, QA-01.02 | 1 | GitHub | The source and its history are public | – |
+| QA-02.01 | 1 | [x] | A list of direct dependencies | [`go.mod`](../go.mod), [`package.json`](../ui/package.json) |
+| QA-02.02 | 3 | [x] | A list of all that's in the image, with each release | [`release.yml`](../.github/workflows/release.yml) |
+| QA-03.01, QA-06.01 | 2 | [ ] | Tests pass before a commit is on `master`: here after it, and before a release | – |
+| QA-05.01, QA-05.02 | 1 | [x] | No programs or other unreadable files in the source, but for one picture | [`screenshot.jpg`](screenshot.jpg) |
+| QA-06.02 | 3 | [x] | When and how tests run | [`README.md`](../README.md) |
+| QA-06.03 | 3 | [ ] | A rule that every large change comes with tests | – |
+| QA-07.01 | 3 | [ ] | Someone else approves each change | – |
+| SA-01.01 | 2 | [x] | How it's built, and who does what in it | [`peers.md`](peers.md) |
+| SA-02.01 | 2 | [x] | Every interface | [`config.example.toml`](../config.example.toml), [`openapi.json`](../ui/openapi.json), [`deployment.md`](deployment.md) |
+| SA-03.01, SA-03.02 | 2, 3 | [x] | What could go wrong, and what an attacker could do | [`goals.md`](goals.md), [`peers.md`](peers.md) |
+| VM-01.01 | 2 | [x] | How flaws are published, with times | [`SECURITY.md`](../SECURITY.md) |
+| VM-02.01 | 1 | [x] | Whom to tell | [`SECURITY.md`](../SECURITY.md) |
+| VM-03.01 | 2 | GitHub | A way to tell them in private | – |
+| VM-04.01 | 2 | [x] | Known flaws are public | [`SECURITY.md`](../SECURITY.md) |
+| VM-04.02 | 3 | [ ] | A list of flaws in dependencies that don't reach it | – |
+| VM-05.01, VM-05.02 | 3 | [ ] | A limit for flaws and licenses of dependencies, before each release: there's one for flaws only | – |
+| VM-05.03, VM-06.02 | 3 | [ ] | Each change is checked for such flaws, and by linters, before it's on `master` | – |
+| VM-06.01 | 3 | [ ] | A limit for what linters find | – |
+
+QA-04.01 and QA-04.02 are about projects with several repositories.

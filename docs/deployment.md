@@ -1,6 +1,6 @@
 # Deployment
 
-What symbolon assumes, what it needs from where it runs, and what each failure costs.
+What symbolon assumes, what it needs from where it runs, and what each failure costs. What it promises is in [`goals.md`](goals.md).
 
 ## Principles
 
@@ -50,7 +50,9 @@ A server that starts asks the others first, for up to 10 seconds. Alert on a ser
 | What an attacker gets | What they can do |
 | --- | --- |
 | **The line key** | Become anyone, everywhere. Keep it off every server |
-| **One server's host** | Become anyone at that server's apps. At the others: lock people out, but let nobody in. They also see any machine secret that's sent there, so give a machine one account per server. [`peers.md`](peers.md#who-can-do-what) has the whole list |
+| **One server's host** | Become anyone at that server's apps. At the others: lock people out, but let nobody in, with [two exceptions](goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere). They see any machine's secret that's sent there, so give a machine one account per server. With a portal, they can show an admin their own passkey as someone's new one, so approve one only while its owner is asking. [`peers.md`](peers.md#who-can-do-what) has the whole list |
+| **An admin's passkey, and what unlocks it** | Be that admin everywhere, and keep anyone out. They can only ask for a change of an account, a new passkey or the end of a block: those take the line key. [What to do](peers.md#who-can-do-what) |
+| **An admin's open portal** | Read what's in it: people, groups, sign-ins and servers. Ask for changes and cancel them. Everything that counts at once takes the passkey again, but for ending that admin's own sign-ins |
 | **A signing key** | Make ID tokens for that server's apps, until it's replaced and the apps have fetched the new keys |
 | **The proxy** | Use what passes through while they have it: cookies, codes, secrets. Not the keys |
 | **The domain or its DNS** | Get a certificate and be the proxy. A passkey used there can be passed on to the real server |
@@ -439,7 +441,7 @@ inside comes with the image: `docker buildx imagetools inspect IMAGE --format '{
 
 **A release waits for the maintainer's approval,** and the workflow stops if the repository doesn't ask for one. So a stolen token that can only start workflows releases nothing. One that can also push to `master` could
 change the workflow first, and whoever has the maintainer's whole account can approve: both leave a public commit or run, so read what you deploy. The
-[release's notes](https://github.com/justin13888/symbolon/releases) say what changed, what it runs beside, whether going back is possible, and the image's digest. They're the same as in [`CHANGELOG.md`](../CHANGELOG.md).
+[release's notes](https://github.com/justin13888/symbolon/releases) say what changed, what it runs beside, and whether going back is possible, as [`CHANGELOG.md`](../CHANGELOG.md) does. They add how many lines and direct dependencies there are to audit, and the image's digest.
 
 **The same source gives the same binary, byte for byte.** From 0.7 on, the workflow signs an image only once other machines have built its binaries again, without the container, and got the same. To
 repeat that yourself, with [mise](https://mise.jdx.dev) and Docker or Podman:
@@ -604,6 +606,8 @@ standard library has SLH-DSA: as of 1.27 it has only ML-DSA. It then comes as a 
 - **A stolen browser cookie works** until the sign-in ends, at every app the person may use.
 
 ### Not yet
+
+[`standards.md`](standards.md#waiting) has the standards that wait, and those [decided against](standards.md#decided-against).
 
 | Idea | Why it waits |
 | --- | --- |

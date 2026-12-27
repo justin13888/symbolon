@@ -6,7 +6,7 @@ How servers for the same people share accounts, passkeys and blocks without beli
 
 - **Each server works alone.** It takes changes and signs people in while the others are gone, for any length of time.
 - **No server believes another.** One that's taken over can lock people out everywhere. It can't let anyone in at another server, or change an
-  account there.
+  account there, with [two exceptions](goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere): a machine's secret that was sent to it, and an admin who approves what it shows as someone else's.
 - **One command approves.** It shows what would change, asks, signs and sends. The key never leaves the machine it runs on.
 
 **The line key decides who gets in.** Each server checks its signature on every account and passkey.
@@ -184,7 +184,7 @@ The price: while that one portal is down, nobody can change an account, add a pa
 - keep people out of those apps, and let in there those who were blocked or removed;
 - show people a page of its own when they sign in, clutter their browser's cookies, have their device replace a passkey, and claim false sessions, though not in its own words.
 
-It can't add or change an account or passkey elsewhere, make a pending change or a link, sign anyone in at another server, or use an answer that a passkey gave on its page there. **So an app that matters should use the issuer
+It can't add or change an account or passkey elsewhere, make a pending change or a link, sign a person in at another server, or use an answer that a passkey gave on its page there. **So an app that matters should use the issuer
 you trust most.** What an app of the exposed one gives access to, such as a network or a room where people give orders, an attacker has too.
 
 **A new server** starts empty, with the others in its list and itself in theirs. It has everything after one exchange, if they're honest. **A server that lost its database, or has it from a backup, must not take a
@@ -196,7 +196,7 @@ blocked stays.
 
 | An attacker has, or does | Elsewhere they can | They can't, because |
 | --- | --- | --- |
-| **One server** | Block everyone and remove every passkey, on all servers, which ends their sessions. Read everything that's shared, and with a portal who is signed in where | Add or change an account or passkey elsewhere, or lift a block: it needs the line key, and each server checks |
+| **One server** | Block everyone and remove every passkey, on all servers, which ends their sessions. Read everything that's shared, and with a portal who is signed in where | Add or change an account or passkey elsewhere, or lift a block: it needs the line key, and each server checks. The rows below have the ways in that are left: a machine's secret, and an admin who approves what isn't so |
 | It lies about the time | Nothing | Rules 2 and 5 use no server's clock |
 | It sends old facts again | Nothing | Rules 1 to 7 give the same result |
 | It gives a block or passkey the ID of another | Nothing | An ID counts only together with its account, and a passkey's with its public key |
@@ -216,7 +216,8 @@ blocked stays.
 | Its pages set cookies for the whole domain, since all share it | Fill someone's browser with so many that another server refuses it, until they delete them | No cookie of ours can be set or read that way. For an admin, a browser profile that never opens the exposed server helps |
 | Its pages use the shared `rp_id` | Have a person's device replace the passkey they have for all servers, if they agree to a prompt there, or hide it, in some browsers without one | The new one counts nowhere until it's approved. Two passkeys in different places are the way back |
 | **A way to write one database** | The same as that server | The same |
-| **An admin's open portal** | Make pending changes, and nothing else without a passkey | Nothing counts without the approver |
+| **An admin's open portal** | Read everyone's name, email, groups and sign-ins, on all servers. Ask for changes, and cancel those of others. End that admin's own sign-ins. Keep it open by using it, until the sign-in ends | A change counts only once it's approved. A block, a link, a passkey and the end of someone else's sign-in each take the admin's passkey again |
+| **An admin's passkey, and what unlocks it** | Be that admin at every server and app they may use. Block everyone, on all servers. End sign-ins, make links for new passkeys, ask for changes, and rename or remove that admin's other passkeys | Change no account, add no passkey and lift no block without the approver, so approve nothing that you didn't ask that admin about. Remove the passkey, or if they can't get in any more, block them and use [`invite --start-over`](../README.md#accounts) |
 | **A stolen link for a new passkey** | Make a passkey that waits for approval, and then read what was signed about the account: its email, apps and groups | The link works once, so its owner finds it used and says so. Approve while they're asking |
 | **The network, or the name in DNS** | Refuse service. With a certificate for the name: read a pending change while it's fetched, or show another | It has no signature. What's signed is what was shown |
 | **A stranger at the port for servers** | Hold 64 connections, and keep a processor busy with handshakes and proofs. Keep servers apart only while they open 64 new ones in the time that a server takes to prove itself, which is a few round trips, each time one tries | It hears no fact, and no message of its is read. Its oldest connection makes room for a new one. Only the other servers should reach that port: [what the deployment must provide](deployment.md#what-the-deployment-must-provide) |

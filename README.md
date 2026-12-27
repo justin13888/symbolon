@@ -1,18 +1,24 @@
 # symbolon
 
+[![HAI Scale: A1 — Mostly automated](https://haiscale.amolven.com/badge/A1.svg)](https://haiscale.amolven.com/A1/)
+
 > A small OpenID Connect provider where people sign in with passkeys only.
 
 ![Signing in to an app, and the portal](docs/screenshot.jpg)
 
-- **Apps come from a file.** Nothing at runtime can add one.
-- **Accounts and passkeys need a signature.** An admin fills in a form in the portal, and `symbolon approve` shows the change on another
-  machine, asks, and signs it. No server can make a valid one.
-- **A portal** for people to manage their passkeys and sessions, and for admins to edit accounts and block someone.
-- **Machines** get short tokens for one app, in return for a secret that ends.
-- **Apps prove themselves with a key,** push their requests and bind their tokens to a key, as [FAPI 2.0](docs/standards.md) asks. One
-  that can't needs a named exception.
-- **Several servers** can serve the same people. Each works alone, and none believes another: a hostile one can lock people out everywhere,
-  but lets nobody in elsewhere.
+What stands out:
+
+- **The key that lets people in is on no server.** Every account and passkey needs its signature, and no server can make a valid one.
+- **An admin approves what a change says, on another machine.** They fill in a form in the portal, and `symbolon approve` shows old and new from signatures it checked itself, asks, and signs exactly that.
+- **Servers share people without a shared database, and without trust.** Each works alone. One that's taken over can lock people out everywhere, but lets nobody in elsewhere, [with two exceptions](docs/goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere):
+  a machine's secret that was sent to it, and an admin who approves its passkey as someone's new one.
+- **Two kinds of cryptography at the root.** Each such signature is Ed25519 and ML-DSA-65 together, so whoever forges one has broken both.
+- **FAPI 2.0 by default.** Apps prove themselves with a key, push their requests and bind their tokens to a key. One that can't needs a named exception. [What it does of each standard](docs/standards.md) is listed rule by rule, each with a test.
+
+[`docs/goals.md`](docs/goals.md) has all it promises, each with its exceptions and the tests that try to break it.
+
+It also has **a portal,** for people to manage their passkeys and sessions, and for admins to edit accounts and block someone. **Apps come from a file,** and nothing at runtime can add one. **Machines** get short tokens for one app,
+in return for a secret that ends.
 
 ## Run
 
@@ -135,11 +141,21 @@ symbolon public --key link.key      # goes in the others' configurations
 | `provider` | OpenID Connect, on `zitadel/oidc`, and tokens for machines |
 | `peers` | What servers tell each other, and the link it takes |
 | `web` | The pages' API, on `huma` |
+| `server` | All of these put together, and what listens where |
+| `telemetry` | Metrics and security events |
+| `testkit` | People, keys and virtual passkeys for the tests. No binary has it |
 
-`docs/standards` holds the standards as published. A test fails if one changes, or if `docs/standards.md` names a test that isn't there.
+`docs/standards` holds the standards as published. A test fails if one changes, or if [`docs/goals.md`](docs/goals.md) or [`docs/standards.md`](docs/standards.md) names a test that isn't there.
 [`docs/conformance.md`](docs/conformance.md) has the results of the OpenID Foundation's test suite, and how to run it.
 
 `ui` holds the pages: plain TypeScript, with types generated from the API's description.
+
+## Contribute
+
+**Open an issue,** with one of the forms. There are no pull requests: changes go straight to `master` as small commits, each tested by GitHub right after, and a release takes a commit that passed. [`CLAUDE.md`](CLAUDE.md) has the rules
+for a change, which hold for people too.
+
+**There's one maintainer,** [@justin13888](https://github.com/justin13888). Nobody else can change this repository, read what's reported in private, or approve a release.
 
 ## License
 

@@ -1,0 +1,130 @@
+# Goals
+
+What symbolon promises, what each promise leaves out, and the tests that try to break it. `docs/standards_test.go` fails if one of those tests doesn't exist. A change that costs a goal something has to say so here.
+
+[`peers.md`](peers.md#who-can-do-what) has every attack that was thought of, [`deployment.md`](deployment.md#who-is-trusted-with-what) what to protect, and [`standards.md`](standards.md) what this adds up to.
+
+## 1. Only the line key lets anyone in
+
+A new account, a new passkey or the end of a block needs a signature by the line key, which is on no server. The signature covers what an admin was shown, not a number. Each server checks it for itself.
+
+**Except:**
+
+- Whoever can write a server's database owns that server, and lets in whom they like there.
+- While a server waits for a `baseline`, after a new line key or from 0.5, it goes by the accounts and passkeys it already has.
+
+**Tried by:** `TestVerify`, `FuzzVerify`, `TestEnterRefuses`, `TestAnyOrder`, `TestThreeServersAgree`, `TestSuggestedChangeNeedsApproval`, `TestNewPasskeyWaits`, `TestOldLinesAreRefused`
+
+## 2. A server that's taken over lets nobody in elsewhere
+
+It can keep people out everywhere, and do as it likes at its own apps. At the others it can neither add an account or passkey nor use what someone did on its own pages.
+
+**Except:**
+
+- It has every machine's secret that's sent to it, and can use it wherever that machine may go. Give a machine one account for each server.
+- An admin can approve what it shows as someone else's: its own passkey in place of a person's new one, or an entry of its own in a `baseline` that's made from it. Approve a passkey only while its owner is asking, and give no
+  portal to a server that you trust less.
+
+**Tried by:** `TestThreeServersAgree`, `TestAnyOrder`, `TestPeerIsNotTrusted`, `FuzzMessage`, `TestServerCantHideAChange`, `TestAnswerFromAnotherServersPageIsRefused`, `TestServersShareNoSignIn`
+
+## 3. Keeping someone out works at once, and wins
+
+A block or the removal of a passkey needs no signature. It ends every sign-in and token of that person, travels to the other servers by itself, and no older or newer line undoes it by accident.
+
+**Except:**
+
+- A server that can't be reached learns of it only once it can.
+- An app with a session of its own keeps it until it next asks symbolon.
+- A hostile server can keep to itself a block that was made on it. Look at another one's portal too.
+- Once all that the servers share is over 2 MiB, they hear nothing from each other until there's a new `baseline`. The portal and the metrics say so.
+
+**Tried by:** `TestBlock`, `TestWhatEndsAccess`, `TestShortBlockEndsSessionsElsewhere`, `TestBlockArrivesThroughAFlood`, `TestBlockedPersonCantReturn`, `TestRefusalEndsPrompts`, `TestUnsignedFactsAreBounded`, `TestRestHidesNothing`, `TestAsksTheOthersBeforeItServes`
+
+## 4. Each server works alone
+
+It signs people in and takes changes while the others are gone, for any length of time.
+
+**Except:**
+
+- Someone who was blocked elsewhere meanwhile still gets in here.
+- While no server with a portal is up, nobody can change an account or add a passkey.
+- A server that starts waits up to 10 seconds for the others.
+
+**Tried by:** `TestTwoServers`, `TestFactsPassOn`, `TestReadyToSwitchTraffic`, `TestAsksTheOthersBeforeItServes`
+
+## 5. People sign in with passkeys only
+
+No password, code, email or support path gets around one. Someone who has lost theirs gets a link from an admin, and the passkey they make with it waits for an approval.
+
+**Except:**
+
+- Machines have a secret, and no pages.
+- A synced passkey is as safe as the account it's synced with.
+- An admin who approves can be talked into it. Nothing shows whose passkey it is.
+
+**Tried by:** `TestCheck`, `TestAddRefuses`, `TestAddNeedsItsPermit`, `TestLinkWorksOnce`, `TestPromptStaysWithItsLink`, `TestTokenEndpointRefuses`, `TestOnlyWhatIsNeededIsServed`
+
+## 6. Something stolen is worth little
+
+By default a code or token works only with a key that never leaves the app. Each weaker choice is a setting with a name, [a cost](deployment.md#principles), a warning at the start and [a count of its use](deployment.md#what-is-really-used).
+
+**Except:**
+
+- A stolen browser cookie works until the sign-in ends.
+- A stolen passkey, with what unlocks it, works until it's removed.
+- A machine's token works for whoever has it, for 10 minutes, and its secret until it ends.
+- `allow_long_session` has a warning, but no count.
+
+**Tried by:** `TestStolenTokens`, `TestCodeIsBoundToItsKey`, `TestPublicAppIsBoundToItsKey`, `TestReplayedCodeEndsItsTokens`, `TestCopiedCookie`, `TestWarnings`, `TestUseIsCounted`
+
+## 7. The database and the configuration sign nobody in
+
+Whoever reads both, or a backup of them, finds hashes and public keys.
+
+**Except:**
+
+- They do find names, emails, groups, attributes and who was signed in.
+- The key files are secret: a signing key makes ID tokens for that server's apps.
+- This is about reading. Whoever can write either owns that server.
+
+**Tried by:** `TestDatabaseHoldsNoSecret`, `TestTokenIDIsHashed`
+
+## 8. What happened can be shown
+
+Who did what and when, on every server, and a server that rewrites it is noticed at another.
+
+**Not yet:** [#8](https://github.com/justin13888/symbolon/issues/8). Until then each server logs [its events](deployment.md#monitoring), and whoever has the server can change that log.
+
+## 9. Any algorithm can be replaced without new passkeys
+
+Two kinds of signature protect each line, and both must hold. If one breaks, a new line key of another kind takes its place, one server after the other. The keys that sign ID tokens change without signing anyone out.
+
+**Except:**
+
+- A passkey has an algorithm of its own. If that one breaks, its owner needs another passkey.
+- A new kind takes a release. If both kinds break before there's one, [close every way in for a line](deployment.md#emergencies-with-the-line-key-or-a-link-key).
+
+**Tried by:** `TestAnotherScheme`, `TestAnotherLineKey`, `TestRotatingSigningKeys`, `TestLongSignaturesFit`, `TestLaterLinesAreKept`, `TestEveryKindFromBeforeSignsIn`
+
+## 10. An upgrade can't be got wrong quietly
+
+Before it, `symbolon check` says yes or no. After it, the version before still runs on the same database. Servers one minor version apart work together, and one that can't read something says so.
+
+**Except:**
+
+- 0.6.1 can do little of this yet: it doesn't tell the others its version, and has no `/readyz`.
+- [#26](https://github.com/justin13888/symbolon/issues/26): after going back from a later version, a field that only that one knows can be lost.
+- [#18](https://github.com/justin13888/symbolon/issues/18): a database from 0.3 to 0.5 is still taken, though only [the way through each version](deployment.md#versions-that-work-together) is supported.
+
+**Tried by:** `TestGuideWithTheRealThing`, `TestUpgradeWithTheRealThing`, `TestPeerOfTheRealThing`, `TestNextVersionBesideTheRealThing`, `TestBackFromTheNextVersionByTheRealThing`, `TestCheckSaysYesOrNo`, `TestStepsAreUnchanged`, `TestWrongDatabaseIsLeftAlone`, `TestFullDiskChangesNothing`, `TestKilledUpgradeChangesAllOrNothing`, `TestTwoUpgradeAtOnce`, `TestOutdatedServerIsNotAFailure`, `TestRefusesWhatItWouldDrop`
+
+## 11. One person can audit it
+
+At most 15,000 lines of Go and SQL, 2,000 lines of pages and 10 Go modules that it names itself. Each release says how many there are.
+
+**Except:**
+
+- What it's built on isn't counted: those modules and what they need, Go itself, and SQLite.
+- Neither are the tests.
+
+**Tried by:** `TestItStaysSmall`

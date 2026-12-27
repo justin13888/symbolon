@@ -13,13 +13,13 @@ body:
     id: goal
     attributes:
       label: Which goal it serves
-      description: One of [the principles](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#principles), and what the proposal costs the others. Every line of code is one more to audit.
+      description: One of [the goals](https://github.com/justin13888/symbolon/blob/master/docs/goals.md), and what the proposal costs the others. Every line of code is one more to audit.
     validations:
       required: true
   - type: textarea
     id: change
     attributes:
       label: What you'd change
-      description: Look first whether it's under [Not yet or Decided against](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#not-yet).
+      description: Look first whether it's under Not yet or Decided against, for [standards](https://github.com/justin13888/symbolon/blob/master/docs/standards.md#waiting) or [anything else](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#not-yet).
     validations:
       required: true

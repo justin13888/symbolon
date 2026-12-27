@@ -50,7 +50,14 @@ jobs:
           notes=$(awk -v heading="## ${VERSION%-rc.*}" '/^## / { on = $0 == heading; next } on' CHANGELOG.md)
           grep -q '^\*\*Runs beside:\*\* .' <<< "$notes"
           grep -q '^\*\*Going back:\*\* .' <<< "$notes"
-          echo "json=$(jq -Rs . <<< "$notes")" >> "$GITHUB_OUTPUT"
+          # What one person has to read, as docs/goals.md promises and its test counts.
+          code=$(git ls-files -- '*.go' '*.sql' | grep -Ev '_test\.go$|/test(kit|data)/' | xargs cat | wc -l)
+          pages=$(git ls-files -- ui/src | xargs cat | wc -l)
+          modules=$(awk '/^require \(/ { on = 1; next } /^\)/ { on = 0 } on && NF && !/\/\/ indirect/' go.mod | wc -l)
+          packages=$(jq '.dependencies | length' ui/package.json)
+          [[ "$code" -gt 0 && "$pages" -gt 0 && "$modules" -gt 0 && "$packages" -gt 0 ]]
+          size="**Size:** $code lines of Go and SQL and $pages lines of pages, without tests. Direct dependencies: $modules from Go, and $packages from npm in the pages."
+          echo "json=$(printf '%s\n\n%s\n' "$notes" "$size" | jq -Rs .)" >> "$GITHUB_OUTPUT"
 
   # The first job that can publish anything, so the one that waits for the approval.
   image:
