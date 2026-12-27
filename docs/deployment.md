@@ -150,7 +150,7 @@ Upgrade the servers in any order. No setting changes, nobody signs in again, and
 wait. **0.6.1 can do neither:** it waits for a new `baseline` after a newer version gave an account a field that it doesn't know, and doesn't start on a database with a newer line. So upgrade every
 server to 0.7 before any goes further.
 
-Three things that apps shouldn't do, and that worked by accident, are refused:
+Only an app that strays from the standards may notice something:
 
 | Changed | From | To |
 | --- | --- | --- |
