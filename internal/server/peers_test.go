@@ -104,18 +104,26 @@ func TestTwoServers(t *testing.T) {
 func TestEveryoneAsksAtOnce(t *testing.T) {
 	first, second := pair(t)
 	second.config.Peers[0].Address = first.config.Peers[0].Address // which is itself, so that fails
-	var all sync.WaitGroup
+	var calls, asking sync.WaitGroup
+	ctx, stop := context.WithCancel(t.Context())
 	for _, s := range []*site{first, second} {
 		for range 5 {
-			all.Go(func() { _ = s.peers.Talk(t.Context(), s.config.Peers[0].Name()) })
-			all.Go(func() {
-				if _, err := s.peers.Status(t.Context()); err != nil {
-					t.Error(err)
+			calls.Go(func() { _ = s.peers.Talk(t.Context(), s.config.Peers[0].Name()) })
+		}
+		for range 2 {
+			asking.Go(func() {
+				for ctx.Err() == nil { // asking once would rarely meet the end of a call
+					if _, err := s.peers.Status(t.Context()); err != nil {
+						t.Error(err)
+						return
+					}
 				}
 			})
 		}
 	}
-	all.Wait()
+	calls.Wait()
+	stop()
+	asking.Wait()
 	first.talk(t)
 	if now, err := first.peers.Status(t.Context()); err != nil || now[0].Result != peers.Reached {
 		t.Errorf("got %+v, %v", now, err)
