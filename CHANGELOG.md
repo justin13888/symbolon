@@ -30,6 +30,7 @@ What each release changes for whoever runs symbolon. `release.yml` publishes a v
 - **Admins see each app's ID** first, then its name.
 - **Less to audit:** what only 0.3 to 0.5 needed is gone, such as an old step of the schema that deleted every passkey and block. The guides for those versions are [those of 0.6.1](https://github.com/justin13888/symbolon/blob/v0.6.1/docs/deployment.md#from-05-to-06).
 - **Releases** need an approval, and an image is signed only if a second build gives the same binary. Their notes say how many lines there are to audit.
+- **The OpenID Foundation's test suite** ran on this version, and anyone can [repeat that with one command](https://github.com/justin13888/symbolon/blob/master/docs/conformance.md#running-it).
 - **[What symbolon promises](https://github.com/justin13888/symbolon/blob/master/docs/goals.md)** is written down, with what each promise leaves out and the tests that try to break it.
   [The standards](https://github.com/justin13888/symbolon/blob/master/docs/standards.md) now include WebAuthn, NIST's levels, the OpenSSF Baseline and signing out from an app, and what waits or was decided against.
 

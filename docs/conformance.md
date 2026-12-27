@@ -5,13 +5,16 @@ of its plans against symbolon. This isn't a certification.
 
 ## Last run
 
-Suite v5.3.6 on 008bdee, 2026-12-24.
+Suite v5.3.6 on 1e0f326, 2026-12-27.
 
 | Plan | Modules | Passed | Warnings | Skipped | For review | Failed |
 | --- | --- | --- | --- | --- | --- | --- |
-| `fapi2-security-profile-final-test-plan`: `private_key_jwt`, DPoP, OpenID Connect | 53 | 46 | 1 | 3 | 3 | 0 |
-| `oidcc-basic-certification-test-plan`: discovery, static clients | 35 | 21 | 6 | 4 | 4 | 0 |
+| `fapi2-security-profile-final-test-plan` | 53 | 46 | 1 | 3 | 3 | 0 |
+| `oidcc-basic-certification-test-plan` | 35 | 21 | 6 | 4 | 4 | 0 |
 | `oidcc-config-certification-test-plan` | 1 | 1 | 0 | 0 | 0 | 0 |
+
+The first plan runs with `private_key_jwt`, DPoP and OpenID Connect, the second with discovery and apps that are set up beforehand.
+[`conformance/results.txt`](../conformance/results.txt) has the result of each module.
 
 - **Warnings:** the ID token holds the claims that the scopes allow, since some apps read only that. There's no `acr`, and no `claims`
   parameter.
@@ -21,23 +24,16 @@ Suite v5.3.6 on 008bdee, 2026-12-24.
 
 ## Running it
 
-It takes about 10 minutes. Half of that is waiting for a pushed request to expire.
+With only [mise](https://mise.jdx.dev) and podman, on Linux:
 
-1. Give symbolon's name to this machine, in `/etc/hosts`: `127.0.0.1 auth.example.com`.
-2. Start MongoDB 6.0. The suite refuses 7 and later.
-3. Build the suite with Java 21 and Maven, in its directory: `mvn -DskipTests clean package`.
-4. Start it:
+```sh
+mise run conformance
+```
 
-   ```sh
-   java -jar target/fapi-test-suite.jar --server.address=127.0.0.1 --server.port=8080 \
-     --spring.mongodb.uri=mongodb://127.0.0.1:27017/test_suite --fintechlabs.devmode=true \
-     --fintechlabs.base_url=https://localhost:8443 --fintechlabs.base_mtls_url=https://localhost:8444
-   ```
+- It builds the suite from a pinned commit, and starts it with MongoDB and the test in containers of their own. Nothing is installed on the machine, and its ports and `/etc/hosts` stay as they are.
+- It takes about 10 minutes. Half of that is waiting for a pushed request to expire. The first run also builds the suite, which takes a few minutes more.
+- `conformance/results.txt` then has a line for each module: its result, and the suite's checks that failed or warned. `git diff conformance/results.txt` compares it with the last run.
+- `bin/conformance.md` has the table above, with the commit that last changed what's shipped.
+- `MODULE=oidcc-server mise run conformance` runs one module, and saves nothing.
 
-5. Run the plans. The test itself answers at ports 9444, for symbolon, and 8443, for the suite's TLS.
-
-   ```sh
-   TEST_ISSUER=https://auth.example.com:9444 go test ./internal/server -run TestConformance -count 1 -v -timeout 55m
-   ```
-
-A module fails the test if the suite says it failed, or stops it. For one module, add its name: `-run TestConformance/oidcc-server`.
+A module fails the run if the suite says it failed, or stops it. On GitHub, `gh workflow run conformance.yml` does the same, and shows the table and the comparison on the run's page.
