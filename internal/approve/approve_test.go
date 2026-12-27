@@ -356,6 +356,100 @@ func TestBaselineShowsWhatItUndoes(t *testing.T) {
 	}
 }
 
+// credential returns testkit's passkey "key" of Ada's, with this in its credential.
+func credential(more string) facts.Passkey {
+	p := testkit.FakePasskey("1", "key")
+	p.Credential = strings.TrimSuffix(p.Credential, "}") + more + "}"
+	return p
+}
+
+// A hostile portal that's chosen for a baseline may change anything about a passkey that was signed, or that another server has.
+func TestBaselineShowsAnotherFormOfAPasskey(t *testing.T) {
+	const flags, transport, kind = `,"flags":{"backupEligible":false}`, `,"transport":["usb"]`, `,"authenticator":{"AAGUID":"AAAA"}`
+	good := credential(flags + transport + kind)
+	seed := append(testkit.Seed(t), testkit.Sign(t, facts.Line{Purpose: facts.AddPasskey, Who: "1", Passkey: &good}))
+	renamed, older := good, good
+	renamed.Name, older.Created = "Spare", 2
+	for want, changed := range map[string]facts.Passkey{
+		`  * "flags", in the list: "{\"backupEligible\":true}"`: credential(strings.Replace(flags, "false", "true", 1) + transport + kind),
+		`  * "transport", in the list: "[\"\\u0430\"]"`:         credential(flags + `,"transport":["\u0430"]` + kind),
+		`  * "authenticator", in the list: -`:                   credential(flags + transport),
+		`  * "Flags", in the list: "{\"backupEligible\":true}"`: credential(flags + transport + kind + `,"Flags":{"backupEligible":true}`),
+		`  * hash, in the list: `:                               credential(`,"flags":{"backupEligible":true}` + flags + transport + kind), // of two, one is read
+		`  * name, in the list: "Spare"`:                        renamed,
+		`  * made, in the list: 1970-01-01T00:00:00.002Z`:       older,
+	} {
+		signed, unsigned, other := held(t, "a", seed), held(t, "a", nil), held(t, "b", nil)
+		signed.Passkeys, unsigned.Passkeys, other.Passkeys = []facts.Passkey{changed}, []facts.Passkey{changed}, []facts.Passkey{good}
+		for name, all := range map[string][]*Held{"what was signed": {signed}, "another server": {unsigned, other}} {
+			list, err := merge(t, all...).Baseline(all[0].Portal, nil)
+			if err != nil || len(list.Differences) != 1 || !strings.Contains(list.Differences[0].Text, want) || !strings.Contains(list.Differences[0].Text, " of account \"1\" in another form") {
+				t.Errorf("%s, no %s: %+v, %v", name, want, list, err)
+				continue
+			}
+			if d := list.Differences[0]; !list.Leave(d) || !list.Gone(d) || len(list.list.Passkeys) != 0 {
+				t.Errorf("%s: it can't be left out: %s", name, d.Text)
+			}
+		}
+	}
+	same := held(t, "a", seed)
+	same.Passkeys = []facts.Passkey{good}
+	if list, err := merge(t, same).Baseline(same.Portal, nil); err != nil || len(list.Differences) != 0 {
+		t.Errorf("the same passkey: %+v, %v", list, err)
+	}
+}
+
+// Who leaves out an account isn't asked about its passkeys, and is still asked about others'.
+func TestLeavingOutAnAccountTakesItsPasskeys(t *testing.T) {
+	a, b := held(t, "a", nil), held(t, "b", nil)
+	a.Passkeys = []facts.Passkey{testkit.FakePasskey("1", "x"), testkit.FakePasskey("2", "y")}
+	b.Accounts = slices.Delete(b.Accounts, 1, 2)
+	list, err := merge(t, a, b).Baseline(a.Portal, nil)
+	if err != nil || len(list.Differences) != 3 || !list.Leave(list.Differences[0]) {
+		t.Fatalf("%+v, %v", list, err)
+	}
+	for _, d := range list.Differences {
+		if list.Gone(d) == strings.Contains(d.Text, `account "1"`) {
+			t.Errorf("gone %v: %s", list.Gone(d), d.Text)
+		}
+	}
+}
+
+// quick fails if something takes far longer than it does when its time grows with what a portal sent, and not with the square of that.
+func quick(t *testing.T, do func()) {
+	t.Helper()
+	began := time.Now()
+	if do(); time.Since(began) > 10*time.Second {
+		t.Errorf("it took %v", time.Since(began))
+	}
+}
+
+func TestBaselineOfManyIsQuick(t *testing.T) {
+	const many = 20_000
+	a, b := held(t, "a", testkit.Seed(t)), held(t, "b", nil)
+	for i := range many {
+		id := fmt.Sprint("a", i)
+		a.Accounts = append(a.Accounts, accounts.Account{ID: id, Username: id, Name: id, Email: id + "@example.com"})
+		a.Passkeys = append(a.Passkeys, testkit.FakePasskey(id, id))
+	}
+	b.Accounts, b.Passkeys = a.Accounts, a.Passkeys[:many/2]
+	w := merge(t, a, b)
+	quick(t, func() {
+		list, err := w.Baseline(a.Portal, nil)
+		if err != nil || len(list.Differences) != many/2 {
+			t.Fatalf("%+v, %v", list, err)
+		}
+		for _, d := range list.Differences {
+			if list.Gone(d) {
+				t.Fatalf("gone: %s", d.Text)
+			}
+		}
+		if _, err := list.Change(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestSameChangeAtTwoServersIsAskedOnce(t *testing.T) {
 	seed := testkit.Seed(t)
 	one(t, merge(t, held(t, "a", seed, promoted()), held(t, "b", seed, promoted())))

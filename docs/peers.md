@@ -241,7 +241,8 @@ wait, and the server checks in the same transaction that takes the `baseline`. S
 - **Every server must answer.** Each names the others in its list, and the command refuses if one of those wasn't given. For one that has no portal, or is gone, `--without NAME` says so. It isn't asked, and an account or passkey that only it has is lost. After an upgrade there's none: a replica only ever had the portal's. What it blocked or removed comes over the link and counts. Its wait ends too: the chosen server heard the ID over the link.
 - **It lists every account in full, and every passkey with its date.**
 - **What the servers don't agree on comes first, each with its own question:** an account or passkey that another one doesn't have, or has in another form, and each newer signed fact that this would undo, such as a removal. Any signed fact that disagrees counts, whatever
-  its time, since the tables hold none. "No" leaves the entry out. Only what the chosen server has can go in, never what another one offers.
+  its time, since the tables hold none. Of a passkey, every difference counts: its flags, transports, kind and date, and its name, which someone may have changed on one server.
+  "No" leaves the entry out. Only what the chosen server has can go in, never what another one offers.
 - **It fetches everything again before it signs,** and starts over if anything changed. The `baseline` is later than every signed fact there is.
 - With `--show` and `--approve HASH`, one hash covers the whole list, its waits and every difference.
 - **At the end it names every server that still waits.**
