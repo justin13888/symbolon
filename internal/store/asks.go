@@ -88,7 +88,7 @@ func suggest(ctx context.Context, tx *sql.Tx, l facts.Line, by string, allowed [
 	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM pending").Scan(&count); err != nil {
 		return err
 	}
-	if count >= maxSuggested {
+	if count >= MaxSuggested {
 		return ErrBusy
 	}
 	err = one(tx.ExecContext(ctx, `INSERT INTO pending (id, account, line, "by", allowed, expires) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (account) DO NOTHING`,
@@ -99,8 +99,8 @@ func suggest(ctx context.Context, tx *sql.Tx, l facts.Line, by string, allowed [
 	return err
 }
 
-// maxSuggested is how many changes may wait at once, so that they fit in one answer to the approver.
-const maxSuggested = 100
+// MaxSuggested is how many changes may wait at once, so that they fit in one answer to the approver.
+const MaxSuggested = 100
 
 // Withdraw cancels a pending change. A person may cancel only their own new passkey: person is empty for an admin.
 func (s *Store) Withdraw(ctx context.Context, id, person string) error {

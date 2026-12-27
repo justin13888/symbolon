@@ -3,6 +3,8 @@ package approve
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/hybrid"
+	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
@@ -422,6 +425,78 @@ func quick(t *testing.T, do func()) {
 	if do(); time.Since(began) > 10*time.Second {
 		t.Errorf("it took %v", time.Since(began))
 	}
+}
+
+// Whoever is asked a hundred times stops reading, and a portal says how much there is to ask and to print.
+func TestBoundsWhatAPortalSends(t *testing.T) {
+	answer := []byte{}
+	portal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(answer) }))
+	t.Cleanup(portal.Close)
+	fetch := func(h *Held) error {
+		t.Helper()
+		var err error
+		if answer, err = json.Marshal(h); err != nil {
+			t.Fatal(err)
+		}
+		_, err = Server{Portal: portal.URL}.Fetch(t.Context(), testkit.LineKey())
+		return err
+	}
+	h := held(t, "a", testkit.Seed(t))
+	for range store.MaxSuggested {
+		h.Pending = append(h.Pending, Pending{Line: promoted(), By: "1"})
+	}
+	if err := fetch(h); err != nil {
+		t.Errorf("as many as a server may have: %v", err)
+	}
+	h.Pending = append(h.Pending, h.Pending[0])
+	if err := fetch(h); err == nil || !strings.Contains(err.Error(), "101 pending changes") {
+		t.Errorf("one more: %v", err)
+	}
+	answer = []byte(`{"passkeys":[` + strings.TrimSuffix(strings.Repeat("{},", maxCommas+2), ",") + `]}`)
+	if _, err := (Server{Portal: portal.URL}).Fetch(t.Context(), testkit.LineKey()); err == nil || !strings.Contains(err.Error(), "sent too much") {
+		t.Errorf("many empty things: %v", err)
+	}
+
+	h = held(t, "a", testkit.Seed(t), facts.Line{Purpose: facts.Unblock, Who: "2"})
+	h.Refusals = []facts.Refusal{{Kind: facts.Block, Account: "2", ID: testkit.BlockID("b")}}
+	for range 1000 {
+		h.Lines = append(h.Lines, "nonsense")
+		h.Blocks = append(h.Blocks, store.Learned{Refusal: h.Refusals[0], At: 1})
+	}
+	w := merge(t, h)
+	if len(w.Problems) != 1 || !strings.Contains(w.Problems[0], "1000 lines that this key didn't sign") {
+		t.Errorf("%d problems, the first %.200s", len(w.Problems), w.Problems)
+	}
+	if c := one(t, w); strings.Count(c.Text, " since ") != 1 {
+		t.Errorf("one block, said a thousand times: %.500s", c.Text)
+	}
+
+	long := strings.Repeat("x", 1<<20)
+	for name, pending := range map[string]Pending{
+		"who asks": {Line: promoted(), By: long}, "whom it's about": {Line: facts.Line{Purpose: facts.RemoveAccount, Who: long}}, "what it does": {Line: facts.Line{Purpose: facts.Purpose(long), Who: "2"}},
+	} {
+		h := held(t, "a", testkit.Seed(t))
+		h.Pending = []Pending{pending}
+		if changes, problems := merge(t, h).Changes(); len(changes) != 0 || len(problems) != 1 || len(problems[0]) > 1000 {
+			t.Errorf("%s, a megabyte long: %d changes, %.200q", name, len(changes), problems)
+		}
+	}
+}
+
+func TestManyRefusalsOfAPortalAreQuick(t *testing.T) {
+	h := held(t, "a", testkit.Seed(t))
+	for i := range MaxSize / 80 {
+		h.Refusals = append(h.Refusals, facts.Refusal{Kind: facts.Block, Account: fmt.Sprint("a", i), ID: testkit.BlockID("b")})
+	}
+	for i := range store.MaxSuggested {
+		name := fmt.Sprint("n", i)
+		h.Pending = append(h.Pending, Pending{Line: facts.Line{Purpose: facts.SetAccount, Account: &accounts.Account{ID: name, Username: name, Name: name, Email: name + "@example.com"}}})
+	}
+	quick(t, func() {
+		if changes, problems := merge(t, h).Changes(); len(changes) != store.MaxSuggested || len(problems) != 0 {
+			t.Errorf("%d changes, %q", len(changes), problems)
+		}
+	})
 }
 
 func TestBaselineOfManyIsQuick(t *testing.T) {

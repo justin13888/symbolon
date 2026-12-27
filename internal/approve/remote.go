@@ -31,6 +31,9 @@ const (
 	Path, Header = "/approver", "Approver"
 	// MaxSize bounds what's sent either way, in bytes.
 	MaxSize = 8 << 20
+	// maxCommas bounds how many things a portal sends, since a few bytes of JSON can take hundreds in memory. No facts have as many
+	// in MaxSize.
+	maxCommas = 400_000
 	// timeout bounds each request.
 	timeout = 30 * time.Second
 )
@@ -231,7 +234,7 @@ func (s Server) ask(ctx context.Context, key *hybrid.PrivateKey, method string, 
 	if err != nil {
 		return err
 	}
-	if len(raw) > MaxSize {
+	if len(raw) > MaxSize || bytes.Count(raw, []byte(",")) > maxCommas {
 		return fmt.Errorf("%s sent too much", s.Portal)
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
@@ -240,10 +243,14 @@ func (s Server) ask(ctx context.Context, key *hybrid.PrivateKey, method string, 
 	return nil
 }
 
-// Fetch returns what the server holds.
+// Fetch returns what the server holds. One with more changes than can wait there would only wear down whoever is asked.
 func (s Server) Fetch(ctx context.Context, key *hybrid.PrivateKey) (*Held, error) {
 	held := Held{Portal: s.Portal}
-	return &held, s.ask(ctx, key, http.MethodGet, nil, &held)
+	err := s.ask(ctx, key, http.MethodGet, nil, &held)
+	if err == nil && len(held.Pending) > store.MaxSuggested {
+		err = fmt.Errorf("%s sent %d pending changes, and a server has %d at most", s.Portal, len(held.Pending), store.MaxSuggested)
+	}
+	return &held, err
 }
 
 // Send gives the server lines to enter.

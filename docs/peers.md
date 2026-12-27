@@ -86,6 +86,9 @@ The page then waits, and goes on by itself once it's approved. The pending passk
 5. **Sign** what was shown, with a time and a random ID.
 6. **Send it to every server,** and say which took it. One that has the pending change drops it. One that didn't answer gets it from the others.
 
+**What a portal sends is bounded.** An answer has at most 8 MiB and 400,000 commas, and one with more than 100 pending changes, which is all that a server lets wait, counts as none: the command says so and goes on with the others.
+How long the command takes grows with what's sent, not with its square.
+
 **It signs nothing that it can't read in full,** since signing an account replaces all of it. It says in each request which version it is and what it can read. A server withholds a change or list that
 this one would sign without a part, and says why. The command also checks by itself, whatever the server says: a change, account or passkey with something unknown is refused. Once a server holds a line that the
 line key signed and the command can't read in full, it signs nothing until it's updated.
@@ -200,6 +203,7 @@ blocked stays.
 | It shows the approver an old account as the present one | Nothing, if another server answers | The newest signed fact of all is shown. With no other answer, its date tells |
 | **It has a portal, and shows its own passkey there as someone's new one** | **Get in as that person, everywhere, if an admin approves it** | Only by an approval. No server can prove whose passkey it is, so approve one only while that person is asking, and give no portal to a server you trust less |
 | It offers a `baseline`, sends an old one, or pretends to wait | Nothing | One is signed only when it's asked for, from the server that was chosen, after every difference was shown. An old one ends no wait. By not answering it can stop one from being made, until it's left out |
+| It sends the approver any number of changes, blocks or lines | Have its own answer passed over. A `baseline` then has to leave it out | [What a portal sends is bounded](#how-a-change-is-made) |
 | It lies about its version, or about what it can read | Hold back what's new, until it's taken out of the list | A change that needs nothing new asks for none of that. Saying that it can read everything only means that it ignores a part itself |
 | It says that the approver, or itself, can't read a change | Hold back what waits on it, or a `baseline`, until it's left out | Only the line key's own lines can stop the command for all |
 | It has its sessions carry a message, or its wait a strange ID | Nothing | A browser's name is one that we know, an app one that the account may use, and a wait's ID has one form |

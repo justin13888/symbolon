@@ -184,7 +184,7 @@ func TestSuggestions(t *testing.T) {
 		t.Error("it outlives its time")
 	}
 	check(t, s.Suggest(ctx, edit, "1"), nil) // the old one makes room
-	for i := range maxSuggested - 1 {
+	for i := range MaxSuggested - 1 {
 		name := fmt.Sprintf("n%d", i)
 		check(t, s.Suggest(ctx, facts.Line{Purpose: facts.SetAccount, Account: &accounts.Account{ID: name, Username: name, Name: name, Email: name + "@example.com"}}, "1"), nil)
 	}

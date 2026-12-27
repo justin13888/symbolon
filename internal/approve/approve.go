@@ -18,6 +18,7 @@ import (
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/hybrid"
+	"github.com/justin13888/symbolon/internal/store"
 )
 
 // World is what all servers together know, as far as it's signed.
@@ -60,7 +61,7 @@ func Merge(key *hybrid.PublicKey, all []*Held, now time.Time) (*World, error) {
 		age := now.Sub(time.UnixMilli(h.Now))
 		near = near || age.Abs() <= facts.Skew || h.Portal == "" && age > 0 && age <= facts.MaxLifetime // a request may be as old as the change
 		var lines []facts.Line
-		later, unread := 0, 0
+		later, unread, unsigned := 0, 0, 0
 		for _, text := range h.Lines {
 			l, err := facts.Verify(key, w.RPID, text)
 			if errors.Is(err, facts.ErrLaterUnsigned) {
@@ -72,10 +73,13 @@ func Merge(key *hybrid.PublicKey, all []*Held, now time.Time) (*World, error) {
 				continue
 			}
 			if err != nil {
-				w.Problems = append(w.Problems, fmt.Sprintf("%s holds a line that this key didn't sign: %v", h.label(), err))
+				unsigned++
 				continue
 			}
 			lines = append(lines, *l)
+		}
+		if unsigned > 0 { // counted, as a hostile server may send any number
+			w.Problems = append(w.Problems, fmt.Sprintf("%s holds %s that this key didn't sign, or not for this deployment", h.label(), plural(unsigned, "line")))
 		}
 		if later > 0 {
 			w.Problems = append(w.Problems, fmt.Sprintf("%s holds %s of a later version, which this key didn't sign", h.label(), plural(later, "line")))
@@ -98,7 +102,10 @@ const maxRefusals = 17
 // refuse adds what one server refuses. All of it, since a change must name every block that it lifts, but no more than a
 // server can have.
 func (w *World) refuse(refusals []facts.Refusal) {
-	count, lifted := map[string]int{}, w.set.Lifted()
+	count, lifted, known := map[string]int{}, w.set.Lifted(), map[facts.Refusal]bool{}
+	for _, r := range w.set.Refusals {
+		known[facts.Refusal{Kind: r.Kind, Account: r.Account, ID: r.ID}] = true
+	}
 	for _, r := range refusals {
 		if !r.Valid() {
 			continue
@@ -108,8 +115,8 @@ func (w *World) refuse(refusals []facts.Refusal) {
 				continue
 			}
 		}
-		if !slices.ContainsFunc(w.set.Refusals, r.Same) {
-			w.set.Refusals = append(w.set.Refusals, r)
+		if name := (facts.Refusal{Kind: r.Kind, Account: r.Account, ID: r.ID}); !known[name] {
+			known[name], w.set.Refusals = true, append(w.set.Refusals, r)
 		}
 	}
 }
@@ -139,15 +146,15 @@ func (w *World) Changes() (changes []Change, problems []string) {
 	if w.outdated != "" {
 		return nil, []string{w.outdated}
 	}
-	seen := map[string]bool{}
+	seen, before := map[string]bool{}, w.set.State()
 	for _, h := range w.Held {
 		for _, p := range h.Pending {
-			c, err := w.change(h, p)
+			c, err := w.change(before, h, p)
 			if err == nil && w.signed[c.line.Content()] {
 				continue
 			}
 			if err != nil {
-				problems = append(problems, fmt.Sprintf("%s: %v", h.label(), err))
+				problems = append(problems, fmt.Sprintf("%s: %.500s", h.label(), err))
 			} else if !seen[c.Hash] {
 				seen[c.Hash], changes = true, append(changes, *c)
 			}
@@ -156,9 +163,12 @@ func (w *World) Changes() (changes []Change, problems []string) {
 	return changes, problems
 }
 
-// change says what one pending change comes to.
-func (w *World) change(from *Held, p Pending) (*Change, error) {
+// change says what one pending change comes to, after what was signed before.
+func (w *World) change(before facts.State, from *Held, p Pending) (*Change, error) {
 	l := p.Line
+	if p.By != "" && !accounts.Identifier.MatchString(p.By) || !accounts.Identifier.MatchString(l.About()) {
+		return nil, fmt.Errorf("a change of account %.70s, asked by %.70s: that isn't how an ID looks", ascii(l.About()), ascii(p.By))
+	}
 	if l.Partial { // whatever the server says of it
 		p.Needs = append(p.Needs, "")
 	}
@@ -166,7 +176,6 @@ func (w *World) change(from *Held, p Pending) (*Change, error) {
 		return nil, fmt.Errorf("a change of account %s takes %s", ascii(l.About()), p.Refused())
 	}
 	l.Audience, l.Lifts = w.RPID, nil // which are never the server's word
-	before := w.set.State()
 	old := before.Find(l.About())
 	blocks := slices.DeleteFunc(slices.Clone(before.Blocks), func(b facts.Refusal) bool { return b.Account != l.About() })
 	if l.Purpose == facts.Unblock || l.Purpose == facts.StartOver {
@@ -199,8 +208,7 @@ func (w *World) change(from *Held, p Pending) (*Change, error) {
 		if old != nil && old.Machine != l.Account.Machine {
 			return nil, fmt.Errorf("account %s would turn from a person into a machine, or the reverse", ascii(l.About()))
 		}
-		after := w.with(l)
-		if after.State().Clashing(before) {
+		if w.with(l).Clashing(before) {
 			return nil, fmt.Errorf("account %s would have the username or email of another", ascii(l.About()))
 		}
 		c.Title = "Change " + who
@@ -271,12 +279,10 @@ func (w *World) change(from *Held, p Pending) (*Change, error) {
 	return c, err
 }
 
-// with returns the set with one more line, which comes last.
-func (w *World) with(l facts.Line) *facts.Set {
-	next := facts.Set{Lines: slices.Clone(w.set.Lines), Refusals: slices.Clone(w.set.Refusals)}
+// with returns what one more line, which comes last, makes of what was signed.
+func (w *World) with(l facts.Line) facts.State {
 	l.ID, l.Time = "next", w.set.Latest()+1
-	next.Learn([]facts.Line{l}, nil, facts.State{})
-	return &next
+	return (&facts.Set{Lines: append(slices.Clone(w.set.Lines), l)}).State()
 }
 
 // Sign signs a change, later than all that's signed, and counts it from then on.
@@ -329,10 +335,8 @@ func (w *World) lifts(blocks []facts.Refusal) (text []string) {
 	for _, b := range blocks {
 		var when []string
 		for _, h := range w.Held {
-			for _, known := range h.Blocks {
-				if known.Account == b.Account && known.ID == b.ID {
-					when = append(when, fmt.Sprintf("%s since %s", h.label(), day(known.At)))
-				}
+			if i := slices.IndexFunc(h.Blocks, func(known store.Learned) bool { return known.Account == b.Account && known.ID == b.ID }); i >= 0 { // once, however often it says so
+				when = append(when, fmt.Sprintf("%s since %s", h.label(), day(h.Blocks[i].At)))
 			}
 		}
 		line := "  It lifts a block, known to " + strings.Join(when, " and ") + "."
