@@ -437,6 +437,18 @@ gh attestation verify oci://ghcr.io/justin13888/symbolon@sha256:DIGEST --repo ju
 This proves that the workflow built the image from a commit on `master`, not that the commit is harmless. The list of what's
 inside comes with the image: `docker buildx imagetools inspect IMAGE --format '{{ json .SBOM }}'`.
 
+**The same source gives the same binary, byte for byte.** From 0.7 on, the workflow signs an image only once other machines have built its binaries again, without the container, and got the same. To
+repeat that yourself, with [mise](https://mise.jdx.dev) and Docker or Podman:
+
+```sh
+git clone --branch VERSION https://github.com/justin13888/symbolon && cd symbolon
+mise trust && mise install
+IMAGE=ghcr.io/justin13888/symbolon@sha256:DIGEST VERSION=VERSION mise run reproduce
+```
+
+It prints both hashes, and fails if they differ. `ARCH=arm64` compares the other binary. This shows that GitHub's machines added nothing to the binary. It doesn't show that the source, Go, or a package that both
+builds fetch is harmless.
+
 ## Monitoring
 
 Scrape `/metrics` on the internal port. `/healthz` there says whether the database answers, and `/readyz` whether to [switch traffic](#what-the-answers-mean) to this server.

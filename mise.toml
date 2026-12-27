@@ -69,6 +69,23 @@ mkdir -p bin
 RELEASED="$PWD/bin/released" go test ./internal/server -run RealThing -count 1 -v
 '''
 
+[tasks.reproduce]
+description = "Build the binary in IMAGE again, for VERSION and ARCH, and fail if a byte differs"
+depends = ["ui"]
+# Without the container, so that what the two builds share is their source and the versions of their tools.
+run = '''
+set -e
+: "${IMAGE:?}" "${VERSION:=dev}" "${ARCH:=$(go env GOARCH)}"
+engine=$(command -v docker || command -v podman)
+container=$("$engine" create --platform "linux/$ARCH" "$IMAGE")
+mkdir -p bin
+"$engine" cp "$container:/symbolon" "bin/image-$ARCH"
+"$engine" rm "$container"
+GOOS=linux GOARCH=$ARCH go build -trimpath -buildvcs=false -ldflags="-s -w -X github.com/justin13888/symbolon/internal/server.Version=$VERSION" -o "bin/again-$ARCH" ./cmd/symbolon
+sha256sum "bin/image-$ARCH" "bin/again-$ARCH"
+cmp "bin/image-$ARCH" "bin/again-$ARCH"
+'''
+
 [tasks.fuzz]
 description = "Search for input that breaks what strangers and other servers send, for FUZZTIME each"
 depends = ["ui"]

@@ -77,9 +77,31 @@ jobs:
           push: true
           tags: ghcr.io/${{ github.repository }}:${{ inputs.version }}
 
+  # On other machines, without the container. If this fails, the version stays unsigned and has no tag or notes: fix it and take the next one.
+  reproduce:
+    needs: image
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - run: mise run reproduce
+        env:
+          ARCH: ${{ matrix.arch }}
+          IMAGE: ghcr.io/${{ github.repository }}@${{ needs.image.outputs.digest }}
+          VERSION: ${{ inputs.version }}
+
   # Apart from the build, so that nothing the build runs can get a token that signs.
   attest:
-    needs: image
+    needs: [image, reproduce]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
