@@ -129,6 +129,7 @@ At most 15,000 lines of Go and SQL, 2,000 lines of pages and 10 Go modules that 
 **Except:**
 
 - What it's built on isn't counted: those modules and what they need, Go itself, and SQLite.
+- Nothing limits what comes from npm: the package in the pages (`openapi-fetch`), which the release counts too, and the tools that build them, which it doesn't.
 - Neither are the tests.
 
 **Tried by:** `TestItStaysSmall`

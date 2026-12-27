@@ -13,7 +13,7 @@ published, but for the one about signing out. What it all serves is in [`goals.m
 
 ## Waiting
 
-Each of these may come. [`deployment.md`](deployment.md#not-yet) has more, which no standard here asks for.
+Each of these may come. [`deployment.md`](deployment.md#not-yet) has more, and why some of the empty boxes below wait: keys and bound tokens for machines, and telling apps of a sign-out.
 
 | What | Once |
 | --- | --- |
@@ -69,6 +69,8 @@ no hybrid for passkeys, so they'd depend on it alone, and each further kind is o
   `id_token_algorithm = "RS256"`.
 - **An assertion's audience.** Core 9 suggests the token endpoint's URL. FAPI 5.3.2.1 takes only the issuer, and since November 2026 so do
   RFC 7523 and RFC 9126, as [RFC 10070](#rfc-10070-the-audience-of-an-apps-proof) changed them. symbolon takes only the issuer.
+- **Where to go after signing out.** RP-Initiated Logout 3 allows only an address that exactly matches a registered one. For signing in, RFC 9700 section 2.1 excepts the port of an app on the person's device, which gets another one
+  at each start. symbolon does the same for both.
 - **`token_type`.** Core 3.1.3.3 says `Bearer`, and RFC 9449 section 5 `DPoP`. symbolon says `DPoP` for a bound token.
 
 ## FAPI 2.0 Security Profile
@@ -240,7 +242,7 @@ lets them choose, and doesn't send them on.
 | 2 | OPTIONAL | [ ] | `logout_hint` and `ui_locales` change the page | – |
 | 2 | SHOULD NOT | [x] | No error for an unknown language | `TestSignOutRequests` |
 | 2.1 | MUST | [x] | Publish `end_session_endpoint` | `TestSignOutRequests` |
-| 3 | MUST NOT | [x] | No redirect to an address that isn't registered, but for the port on the device | `TestSignOutFromAnApp`, `TestOnlyThePortMayDiffer` |
+| 3 | MUST NOT | [ ] | No redirect to an address that doesn't exactly match a registered one: on the person's device [the port may differ](#where-they-disagree) | – |
 | 3 | MUST NOT | [x] | No redirect without an ID token, unless `client_id` names an app that registered the address | `TestSignOutRequests` |
 | 3 | – | [ ] | Tell the other apps that the person signed in to | – |
 | 4 | MUST NOT | [x] | No redirect after an error | `TestSignOutRequests` |
@@ -558,7 +560,8 @@ runs it too.
 ## OpenSSF Baseline
 
 [Text](https://baseline.openssf.org/versions/2026-08-28), version 2026-08-28: how a project is run, on three levels. The last column says where to see it. **One maintainer can't meet level 3,** which asks for a second person's
-review of each change. Levels 1 and 2 are missed too, since commits go straight to `master` and are tested there. What makes up for it is that a release takes a commit that passed, an approval, and a second build.
+review of each change. Levels 1 and 2 are missed too. Commits go straight to `master` and are tested only there. Besides that, nothing stops a secret from being committed, whoever commits doesn't say that they may, and how a
+dependency is chosen isn't written down. What makes up for the first is that a release takes a commit that passed, an approval, and a second build.
 
 | Control | Level | | Requirement | Seen in |
 | --- | --- | --- | --- | --- |
@@ -581,7 +584,7 @@ review of each change. Levels 1 and 2 are missed too, since commits go straight 
 | DO-02.01 | 1 | [x] | How to report a flaw | [`SECURITY.md`](../SECURITY.md), [`bug.yml`](../.github/ISSUE_TEMPLATE/bug.yml) |
 | DO-03.01, DO-03.02 | 3 | [x] | How to verify a release, and who made it | [`deployment.md`](deployment.md) |
 | DO-04.01, DO-05.01 | 3 | [x] | Which releases get fixes, and until when | [`SECURITY.md`](../SECURITY.md) |
-| DO-06.01 | 2 | [x] | How dependencies are chosen and followed | [`deployment.md`](deployment.md) |
+| DO-06.01 | 2 | [ ] | How dependencies are chosen, fetched and followed: only [when they're updated and what's scanned](deployment.md#updates-of-what-its-built-from) is written down | – |
 | DO-07.01 | 2 | [x] | How to build it | [`README.md`](../README.md) |
 | GV-01.01, GV-01.02 | 2 | [x] | Who has access, and what they do | [`README.md`](../README.md) |
 | GV-02.01 | 1 | [x] | A place to discuss changes | [`proposal.yml`](../.github/ISSUE_TEMPLATE/proposal.yml) |
@@ -593,7 +596,7 @@ review of each change. Levels 1 and 2 are missed too, since commits go straight 
 | QA-01.01, QA-01.02 | 1 | GitHub | The source and its history are public | – |
 | QA-02.01 | 1 | [x] | A list of direct dependencies | [`go.mod`](../go.mod), [`package.json`](../ui/package.json) |
 | QA-02.02 | 3 | [x] | A list of all that's in the image, with each release | [`release.yml`](../.github/workflows/release.yml) |
-| QA-03.01, QA-06.01 | 2 | [ ] | Tests pass before a commit is on `master`: here after it, and before a release | – |
+| QA-03.01, QA-06.01 | 2 | [ ] | Tests pass before a commit is on `master`: here they run after it, on the last commit of a push, and pass on a release's own commit before it's released | – |
 | QA-05.01, QA-05.02 | 1 | [x] | No programs or other unreadable files in the source, but for one picture | [`screenshot.jpg`](screenshot.jpg) |
 | QA-06.02 | 3 | [x] | When and how tests run | [`README.md`](../README.md) |
 | QA-06.03 | 3 | [ ] | A rule that every large change comes with tests | – |

@@ -152,7 +152,7 @@ symbolon public --key link.key      # goes in the others' configurations
 
 ## Contribute
 
-**Open an issue,** with one of the forms. There are no pull requests: changes go straight to `master` as small commits, each tested by GitHub right after, and a release takes a commit that passed. [`CLAUDE.md`](CLAUDE.md) has the rules
+**Open an issue,** with one of the forms. There are no pull requests: changes go straight to `master` as small commits. GitHub tests the last one of each push, unless the next push comes first, and a release needs a run that passed on its own commit. [`CLAUDE.md`](CLAUDE.md) has the rules
 for a change, which hold for people too.
 
 **There's one maintainer,** [@justin13888](https://github.com/justin13888). Nobody else can change this repository, read what's reported in private, or approve a release.
