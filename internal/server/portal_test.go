@@ -148,8 +148,63 @@ func TestEndSession(t *testing.T) {
 	if status := end(ada, benSession, ada.prove(testkit.Portal, "end-session", benSession, adaKey)); status != http.StatusOK {
 		t.Errorf("an admin couldn't end a session: %d", status)
 	}
+	// The cookies are still there, and worth nothing.
+	if _, _, body := ben.get(testkit.Portal + "/api/portal"); strings.Contains(body, "ben@example.com") {
+		t.Error("the session that an admin ended goes on")
+	}
 	if status := end(ada, adaSession, fields{}); status != http.StatusOK {
 		t.Errorf("one's own session: %d", status)
+	}
+	if _, _, body := ada.get(testkit.Portal + "/api/portal"); strings.Contains(body, "ada@example.com") {
+		t.Error("one's own session goes on")
+	}
+	for origin, page := range map[string]string{testkit.Portal: "/api/portal", testkit.Issuer: "/api/accounts"} {
+		_, session := ada.signIn(origin, adaKey)
+		if status := ada.post(origin+"/api/sign-out", fields{"session": session}, nil); status != http.StatusOK {
+			t.Errorf("signing out: %d", status)
+		}
+		if _, _, body := ada.get(origin + page); strings.Contains(body, "ada@example.com") {
+			t.Errorf("%s: still signed in", origin)
+		}
+	}
+}
+
+// A sign-in ends when its time is over, though the browser keeps its cookie and nobody has cleaned up yet.
+func TestSignInEnds(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	_, session := b.signIn(testkit.Issuer, key)
+	b.signIn(testkit.Portal, key)
+	db, err := sql.Open("sqlite", s.config.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close() //nolint:errcheck // a test
+	// after lets that much time pass, but for the portal's shorter limit without use.
+	after := func(past time.Duration) {
+		t.Helper()
+		if _, err := db.ExecContext(t.Context(), "UPDATE sessions SET reusable = reusable - ?1, expires = expires - ?1", past.Milliseconds()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signedIn := func(want bool) {
+		t.Helper()
+		for _, page := range []string{testkit.Portal + "/api/portal", testkit.Issuer + "/api/accounts"} {
+			if _, _, body := b.get(page); strings.Contains(body, "ada@example.com") != want {
+				t.Errorf("%s: signed in is %v", page, !want)
+			}
+		}
+		if all, err := s.store.Sessions(t.Context()); err != nil || len(all) > 0 != want {
+			t.Errorf("listed: %+v, %v", all, err)
+		}
+	}
+	const last = time.Minute
+	after(time.Duration(s.config.Session) - last)
+	signedIn(true)
+	after(last)
+	signedIn(false)
+	if status := b.post(testkit.Issuer+"/api/requests/"+b.begin()+"/continue", fields{"session": session}, nil); status != http.StatusUnauthorized {
+		t.Errorf("it opens an app: %d", status)
 	}
 }
 

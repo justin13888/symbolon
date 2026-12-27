@@ -50,7 +50,7 @@ It signs people in and takes changes while the others are gone, for any length o
 - While no server with a portal is up, nobody can change an account or add a passkey.
 - A server that starts waits up to 10 seconds for the others.
 
-**Tried by:** `TestTwoServers`, `TestFactsPassOn`, `TestReadyToSwitchTraffic`, `TestAsksTheOthersBeforeItServes`
+**Tried by:** `TestWorksAlone`, `TestTwoServers`, `TestFactsPassOn`, `TestReadyToSwitchTraffic`, `TestAsksTheOthersBeforeItServes`
 
 ## 5. People sign in with passkeys only
 
@@ -75,7 +75,7 @@ By default a code or token works only with a key that never leaves the app. Each
 - A machine's token works for whoever has it, for 10 minutes, and its secret until it ends.
 - `allow_long_session` has a warning, but no count.
 
-**Tried by:** `TestStolenTokens`, `TestCodeIsBoundToItsKey`, `TestPublicAppIsBoundToItsKey`, `TestReplayedCodeEndsItsTokens`, `TestCopiedCookie`, `TestWarnings`, `TestUseIsCounted`
+**Tried by:** `TestStolenTokens`, `TestCodeIsBoundToItsKey`, `TestPublicAppIsBoundToItsKey`, `TestReplayedCodeEndsItsTokens`, `TestCopiedCookie`, `TestSignInEnds`, `TestEndSession`, `TestWarnings`, `TestUseIsCounted`
 
 ## 7. The database and the configuration sign nobody in
 

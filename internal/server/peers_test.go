@@ -104,6 +104,41 @@ func TestTwoServers(t *testing.T) {
 	}
 }
 
+// While the other server is gone, people still sign in to apps, and accounts, passkeys and blocks still change.
+func TestWorksAlone(t *testing.T) {
+	first, _ := pair(t)
+	ada, adaKey := first.admin(t)
+	first.talk(t)
+	first.config.Peers[0].Address = free(t)
+	_ = first.peers.Talk(t.Context(), "auth2.example.com")
+	if all, err := first.peers.Status(t.Context()); err != nil || all[0].Result != peers.Unreachable {
+		t.Fatalf("got %+v, %v", all, err)
+	}
+
+	account := testkit.Accounts()[1]
+	account.Apps = map[string][]string{"notes": {"editor"}}
+	if status := ada.suggest(fields{"account": account}); status != http.StatusOK || first.approve(t) != 1 {
+		t.Errorf("changing an account: %d", status)
+	}
+	ben, benKey := first.member(t, "ben@example.com") // with a new passkey
+	status, session := ben.signIn(testkit.Issuer, benKey)
+	if status != http.StatusOK {
+		t.Fatalf("signing in: %d", status)
+	}
+	got := first.token(t, testkit.Secret, "code", ben.open(ben.begin(), session)) // an app that the change lets them use
+	if status, _ := first.userinfo(t, got.Access); status != http.StatusOK {
+		t.Errorf("an app's token: %d", status)
+	}
+	in := ada.prove(testkit.Portal, "block", "2", adaKey)
+	in["person"] = "2"
+	if status := ada.post(testkit.Portal+"/api/people/block", in, nil); status != http.StatusOK {
+		t.Errorf("blocking: %d", status)
+	}
+	if status, _ := ben.signIn(testkit.Issuer, benKey); status != http.StatusForbidden {
+		t.Errorf("the blocked person signs in: %d", status)
+	}
+}
+
 // Both servers call each other while pages and monitors ask how that went. The race detector sees a lock that's missing.
 func TestEveryoneAsksAtOnce(t *testing.T) {
 	first, second := pair(t)

@@ -534,7 +534,7 @@ runs it too.
 | 2.2.2 | SHALL | [x] | A way that can't be phished: here the only one | `TestCheck` |
 | 2.2.2 | SHALL | proxy | Only over TLS | – |
 | 2.2.2 | SHALL | [ ] | Validated by FIPS 140, for federal agencies | – |
-| 2.2.3 | SHALL | [x] | A sign-in has an end | `TestLoad`, `TestTokensExpire` |
+| 2.2.3 | SHALL | [x] | A sign-in has an end, and what apps got with it too | `TestSignInEnds`, `TestTokensExpire` |
 | 2.2.3 | SHOULD | [x] | It ends within 24 hours, without `allow_long_session` | `TestLoad`, `TestWarnings` |
 | 2.2.3 | SHOULD | [x] | The portal ends within an hour without use | `TestIdlePortalSignsOut` |
 | 2.2.3 | SHOULD | [ ] | So does the sign-in for apps | – |
