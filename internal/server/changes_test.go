@@ -613,6 +613,78 @@ func TestApproverHearsOfLaterLines(t *testing.T) {
 	}
 }
 
+// What was signed about an account may be in a list of all of them. An admin's request has it, and that of whoever has a link has nothing
+// about anyone else.
+func TestRequestAfterABaseline(t *testing.T) {
+	s := start(t)
+	ada, _ := s.admin(t)
+	_, tables, _, err := s.store.Facts(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.use(t, facts.Line{Purpose: facts.Baseline, Baseline: &facts.List{Accounts: tables.Accounts, Passkeys: tables.Passkeys}})
+	shown := func(text string) (*approve.Held, approve.Change) {
+		t.Helper()
+		held, err := approve.ReadRequest(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		world, err := approve.Merge(testkit.LineKey().Public(), []*approve.Held{held}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.Alone = true
+		changes, problems := world.Changes()
+		if len(changes) != 1 || len(problems) != 0 {
+			t.Fatalf("got %+v, %q", changes, problems)
+		}
+		return held, changes[0]
+	}
+
+	secret, ben := ada.invite("ben", false), newBrowser(t, s.Server)
+	if status, _ := ben.join(secret); status != http.StatusOK {
+		t.Fatalf("making the passkey: %d", status)
+	}
+	look := func() string {
+		t.Helper()
+		var state web.InviteState
+		ben.post(testkit.Portal+"/api/invites/look", fields{"invite": secret}, &state)
+		return state.Request
+	}
+	held, c := shown(look())
+	if len(held.Lines)+len(held.Accounts)+len(held.Passkeys) > 0 || !strings.Contains(c.Title, "nothing signed about") {
+		t.Errorf("a link's holder gets %+v, and %s", held, c.Title)
+	}
+	written := func() string {
+		t.Helper()
+		var out web.Written
+		ada.post(testkit.Portal+"/api/changes/request", fields{"change": ada.portal().Changes[0].ID}, &out)
+		return out.Text
+	}
+	if _, c := shown(written()); c.Title != `New passkey for "Ben", account "2"` {
+		t.Errorf("an admin gets %s", c.Title)
+	}
+	s.approve(t)
+
+	// A line of his own is newer than the list, and all that anyone needs.
+	renamed := testkit.Accounts()[1]
+	renamed.Name = "Benjamin"
+	s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &renamed})
+	if status := ada.suggest(fields{"remove": "2"}); status != http.StatusOK {
+		t.Fatalf("got %d", status)
+	}
+	if held, c := shown(written()); len(held.Lines) != 1 || c.Title != `Remove "Benjamin", account "2"` {
+		t.Errorf("got %d lines, and %s", len(held.Lines), c.Title)
+	}
+	s.approve(t)
+	if status := ada.suggest(fields{"account": renamed}); status != http.StatusOK {
+		t.Fatalf("got %d", status)
+	}
+	if _, c := shown(written()); c.Title != `New account "2"` {
+		t.Errorf("after he was removed: %s", c.Title)
+	}
+}
+
 func TestOldLinesAreRefused(t *testing.T) {
 	s := start(t)
 	ben := testkit.Accounts()[1]

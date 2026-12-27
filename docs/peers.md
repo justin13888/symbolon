@@ -99,7 +99,8 @@ change from the others.
 **For a dialog,** another program can ask the question: `--show` prints the changes, each with the SHA-256 of its kind, old side and new side. `--approve HASH` fetches again, and signs only what has
 that hash.
 
-**Without a way to a server,** the portal gives the pending change as text, `symbolon approve --request FILE` prints the signed line, and it's pasted at `/line`, on any server. `symbolon line` still signs `set-account` and
+**Without a way to a server,** the portal gives the pending change as text, `symbolon approve --request FILE` prints the signed line, and it's pasted at `/line`, on any server. A request has what was signed about its account. If that's
+in a `baseline`, which has every account, only an admin's request does. The command then says "unknown" to whoever brings that of a link, as it does for all that a request leaves out: also how many passkeys someone has. `symbolon line` still signs `set-account` and
 `remove-account` with no pending change.
 
 **A block or a removed passkey needs no approval,** so it goes only to the server it was made on, and from there to the others. If that server may be hostile, look at another's portal too.

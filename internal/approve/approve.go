@@ -195,10 +195,14 @@ func (w *World) change(before facts.State, from *Held, p Pending) (*Change, erro
 		}
 	}
 
+	unknown, now := w.Alone && !w.tells(l.About()), "no such account"
+	if unknown {
+		now = "unknown"
+	}
 	who := "account " + ascii(l.About()) // the ID comes last, since the name could look like one
 	if old != nil {
 		who = show(old.Name) + ", " + who
-	} else if w.Alone {
+	} else if unknown {
 		who += ", which the request has nothing signed about"
 	}
 	c := &Change{line: l}
@@ -211,21 +215,27 @@ func (w *World) change(before facts.State, from *Held, p Pending) (*Change, erro
 		if w.with(l).Clashing(before) {
 			return nil, fmt.Errorf("account %s would have the username or email of another", ascii(l.About()))
 		}
-		c.Title = "Change " + who
-		if old == nil {
+		if text, _ = compare(rows(old), rows(l.Account), "now", "after"); old == nil {
+			text = append([]string{"  now: " + now}, text...)
+		}
+		switch c.Title = "Change " + who; {
+		case unknown:
+			c.Title = "Save " + who
+		case old == nil:
 			c.Title = "New " + who
 		}
-		text, _ = compare(rows(old), rows(l.Account), "now", "after")
 	case facts.RemoveAccount:
-		if old == nil && !w.Alone {
+		if old == nil && !unknown {
 			return nil, fmt.Errorf("account %s doesn't exist", ascii(l.About()))
 		}
 		c.Title = "Remove " + who
-		text, _ = compare(rows(old), nil, "now", "after")
+		if text, _ = compare(rows(old), nil, "now", "after"); old == nil {
+			text = []string{"  now: " + now}
+		}
 	case facts.Unblock:
 		c.Title, text = "Unblock "+who, w.lifts(blocks)
 	case facts.AddPasskey, facts.StartOver:
-		if old == nil && !w.Alone || old != nil && old.Machine {
+		if old == nil && !unknown || old != nil && old.Machine {
 			return nil, fmt.Errorf("account %s doesn't exist, or is a machine", ascii(l.About()))
 		}
 		if w.set.Removed(*l.Passkey) {
@@ -240,13 +250,17 @@ func (w *World) change(before facts.State, from *Held, p Pending) (*Change, erro
 				count++
 			}
 		}
+		others, has := plural(count, "other passkey"), "They have "+plural(count, "passkey")+" now."
+		if w.Alone { // a request never says
+			others, has = "other passkeys, an unknown number,", "How many passkeys they have now is unknown."
+		}
 		text = append(text, "  "+describe(*l.Passkey))
 		if c.Title = "New passkey for " + who; l.Purpose == facts.StartOver {
 			c.Title = "Start over with a new passkey for " + who
-			text = append(text, fmt.Sprintf("  It ends their %s and every session.", plural(count, "other passkey")))
+			text = append(text, "  It ends their "+others+" and every session.")
 			text = append(text, w.lifts(blocks)...)
 		} else {
-			text = append(text, fmt.Sprintf("  They have %s now.", plural(count, "passkey")))
+			text = append(text, "  "+has)
 		}
 		if slices.ContainsFunc(before.Clashes, func(a accounts.Account) bool { return a.ID == l.Who }) {
 			text = append(text, "  Another account has the same username or email, so neither can be used, and passkeys they had aren't counted here.")
@@ -277,6 +291,11 @@ func (w *World) change(before facts.State, from *Held, p Pending) (*Change, erro
 	sum := sha256.Sum256(raw)
 	c.Hash = hex.EncodeToString(sum[:])
 	return c, err
+}
+
+// tells reports whether something signed says what an account is, or that there's none.
+func (w *World) tells(account string) bool {
+	return slices.ContainsFunc(w.set.Lines, func(l facts.Line) bool { return l.Purpose == facts.Baseline || l.Replaces() && l.About() == account })
 }
 
 // with returns what one more line, which comes last, makes of what was signed.

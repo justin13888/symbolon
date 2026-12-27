@@ -614,6 +614,46 @@ func TestSaysWhatItCantCount(t *testing.T) {
 	}
 }
 
+// A request says only what one server put into it. What it leaves out may be anything, and mustn't look like nothing.
+func TestRequestSaysWhatsUnknown(t *testing.T) {
+	ask := func(l facts.Line, lines ...facts.Line) *World {
+		h := held(t, "a", lines, l)
+		h.Portal, h.Accounts = "", testkit.Accounts() // which nobody signed
+		w := merge(t, h)
+		w.Alone = true
+		return w
+	}
+	key := testkit.FakePasskey("2", "key")
+	remove, add, over := facts.Line{Purpose: facts.RemoveAccount, Who: "2"}, facts.Line{Purpose: facts.AddPasskey, Who: "2", Passkey: &key}, facts.Line{Purpose: facts.StartOver, Who: "2", Passkey: &key}
+	list := testkit.Sign(t, facts.Line{Purpose: facts.Baseline, Baseline: &facts.List{Accounts: testkit.Accounts()}})
+	without := testkit.Sign(t, facts.Line{Purpose: facts.Baseline, Baseline: &facts.List{Accounts: testkit.Accounts()[:1]}})
+	const silent = `account "2", which the request has nothing signed about`
+	for name, tt := range map[string]struct {
+		w           *World
+		title, text string
+	}{
+		"a hostile portal leaves out Ben": {ask(promoted()), "Save " + silent, "  now: unknown\n  * name, after: \"Ben\""},
+		"and about removing him":          {ask(remove), "Remove " + silent, "  now: unknown"},
+		"or sends what's about others":    {ask(promoted(), testkit.Seed(t)[0]), "Save " + silent, "  now: unknown"},
+		"or an old passkey of his":        {ask(promoted(), testkit.Sign(t, add)), "Save " + silent, "  now: unknown"},
+		"a passkey for whoever that is":   {ask(add), "New passkey for " + silent, "How many passkeys they have now is unknown."},
+		"starting over":                   {ask(over, testkit.Seed(t)...), `Start over with a new passkey for "Ben", account "2"`, "It ends their other passkeys, an unknown number, and every session."},
+		"a line of his own":               {ask(promoted(), testkit.Seed(t)...), `Change "Ben", account "2"`, "  * admin, now: no\n  * admin, after: yes"},
+		"a baseline with him":             {ask(promoted(), list), `Change "Ben", account "2"`, "  * admin, now: no\n  * admin, after: yes"},
+		"a baseline without him":          {ask(promoted(), without), `New account "2"`, "  now: no such account\n  * name, after: \"Ben\""},
+		"he was removed":                  {ask(promoted(), append(testkit.Seed(t), testkit.Sign(t, remove))...), `New account "2"`, "  now: no such account"},
+	} {
+		if c := one(t, tt.w); c.Title != tt.title || !strings.Contains(c.Text, tt.text) {
+			t.Errorf("%s: %s\n%s", name, c.Title, c.Text)
+		}
+	}
+	for name, w := range map[string]*World{"removing nobody": ask(remove, without), "a passkey for nobody": ask(add, without)} {
+		if changes, problems := w.Changes(); len(changes) != 0 || len(problems) != 1 {
+			t.Errorf("%s: %+v, %q", name, changes, problems)
+		}
+	}
+}
+
 func TestSaysForWhichDeployment(t *testing.T) {
 	a := held(t, "a", testkit.Seed(t), promoted())
 	if c := one(t, merge(t, a)); !strings.Contains(c.Text, `For the deployment "`+testkit.RPID+`"`) {

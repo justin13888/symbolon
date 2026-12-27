@@ -112,11 +112,12 @@ func (s *Server) writeRequest(ctx context.Context, me *account, in OfChange) (*W
 	if !me.Admin {
 		return nil, errAdminsOnly
 	}
-	return s.written(ctx, func(p store.Pending) bool { return p.ID == in.Change })
+	return s.written(ctx, func(p store.Pending) bool { return p.ID == in.Change }, true)
 }
 
-// written puts the pending change that fits into text, with what was signed about its account.
-func (s *Server) written(ctx context.Context, fits func(store.Pending) bool) (*Written, error) {
+// written puts the pending change that fits into text, with what was signed about its account. If that's in a baseline, only an admin
+// gets it, since it has every account. For whoever has a link, the command then says that it's unknown.
+func (s *Server) written(ctx context.Context, fits func(store.Pending) bool, admin bool) (*Written, error) {
 	held, err := s.held(ctx, fits, nil)
 	if err != nil {
 		return nil, err
@@ -138,8 +139,15 @@ func (s *Server) written(ctx context.Context, fits func(store.Pending) bool) (*W
 		held.Refusals = append(held.Refusals, b.Refusal)
 	}
 	for _, l := range known.Lines {
-		if l.Purpose == facts.SetAccount && l.About() == who {
+		if l.Replaces() && l.About() == who {
 			held.Lines = append(held.Lines, l.Text)
+		}
+	}
+	if len(held.Lines) == 0 && admin { // any of those is newer than a baseline, or it would be forgotten
+		for _, l := range known.Lines {
+			if l.Purpose == facts.Baseline {
+				held.Lines = append(held.Lines, l.Text)
+			}
 		}
 	}
 	text, err := approve.WriteRequest(*held)
@@ -236,7 +244,7 @@ func (s *Server) lookAtInvite(ctx context.Context, in *body[OfInvite]) (*InviteS
 	}
 	written, err := s.written(ctx, func(p store.Pending) bool {
 		return p.Line.Passkey != nil && string(p.Line.Passkey.ID) == string(invite.Passkey)
-	})
+	}, false)
 	if errors.Is(err, store.ErrNotFound) {
 		out.State = "refused"
 		return out, nil
