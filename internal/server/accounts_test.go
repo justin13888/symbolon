@@ -51,7 +51,7 @@ func TestMachine(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 	status, about := s.introspect(t, "notes", testkit.Secret, got.Access)
-	for name, want := range (fields{"active": true, "aud": "notes", "iss": testkit.Issuer, "sub": "3", "username": "backup", "groups": []any{"reader"}}) {
+	for name, want := range (fields{"active": true, "aud": "notes", "iss": testkit.Issuer, "sub": "3", "username": "backup", "machine": true, "groups": []any{"reader"}}) {
 		if status != http.StatusOK || !reflect.DeepEqual(about[name], want) {
 			t.Errorf("%s: got %v, want %v", name, about[name], want)
 		}
@@ -331,6 +331,48 @@ func TestRefusedMachineSaysWhyInTheLogOnly(t *testing.T) {
 	s.machine(t, "backup", testkit.Secret, "notes")
 	if got := out.String(); !strings.Contains(got, `"event":"app_opened","person":"3","app":"notes","secret":"`+testkit.Accounts()[2].Secrets[0].Name()+`"`) {
 		t.Errorf("which secret was used isn't told: %s", got)
+	}
+}
+
+// A machine ends its own token, and nobody else can. It leaves room for another.
+func TestMachineRevokesItsToken(t *testing.T) {
+	c := testkit.Servers(t, 1)[0]
+	c.MachineTokens = 1
+	s := &site{run(t, c), c}
+	s.seed(t)
+	other := testkit.Accounts()[2]
+	other.ID, other.Username = "4", "other"
+	s.learn(t, facts.Line{Purpose: facts.SetAccount, Account: &other})
+	token := s.machine(t, "backup", testkit.Secret, "notes").Access
+	works := func() bool {
+		_, about := s.introspect(t, "notes", testkit.Secret, token)
+		return about["active"] == true
+	}
+	out := logged(t)
+	for name, tt := range map[string]struct {
+		id, secret, token string
+		want              int
+	}{
+		"another machine":       {"other", testkit.Secret, token, http.StatusOK}, // it isn't told whose it is
+		"the app that it's for": {"notes", testkit.Secret, token, http.StatusOK},
+		"a wrong secret":        {"backup", "wrong", token, http.StatusUnauthorized},
+		"no secret":             {"backup", "", token, http.StatusUnauthorized},
+		"a person":              {"ada", testkit.Secret, token, http.StatusUnauthorized},
+		"nobody":                {"nobody", testkit.Secret, token, http.StatusUnauthorized},
+		"what's no token":       {"backup", testkit.Secret, "nonsense", http.StatusOK},
+	} {
+		if status, _ := s.post(t, "/oauth/revoke", "client_id", tt.id, "client_secret", tt.secret, "token", tt.token); status != tt.want || !works() {
+			t.Errorf("%s: %d, and it works: %v", name, status, works())
+		}
+	}
+	if got := strings.Count(out.String(), `"event":"machine_refused"`); got != 3 {
+		t.Errorf("%d are told, of the 3 that name an account", got)
+	}
+	if status, _ := s.post(t, "/oauth/revoke", "client_id", "backup", "client_secret", testkit.Secret, "token", token); status != http.StatusOK || works() {
+		t.Errorf("by itself: %d, and it works: %v", status, works())
+	}
+	if s.machine(t, "backup", testkit.Secret, "notes").Access == "" {
+		t.Error("one that it ended still counts")
 	}
 }
 

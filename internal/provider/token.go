@@ -45,19 +45,29 @@ func (p *Provider) introspectPerson(ctx context.Context, token, app string) (abo
 }
 
 // revoke ends what a person's access or refresh token belongs to, if it's this app's. As RFC 7009 asks, the answer is the
-// same for a token that's worth nothing. A machine's token only lasts minutes, so it's left to end.
+// same for a token that's worth nothing. A machine ends its own tokens, which end nothing else.
 func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 	ctx, db := r.Context(), p.store
 	if err := readForm(r); err != nil {
 		p.refuse(w, r, err)
 		return
 	}
+	token := strings.TrimSpace(r.PostFormValue("token"))
 	app, err := p.authenticate(r)
 	if err != nil {
-		p.refuse(w, r, err)
+		machine, secret, why, bad := p.machine(r)
+		switch {
+		case bad != nil || machine.ID == "":
+			p.refuse(w, r, err)
+		case why != "":
+			p.refuseMachine(w, r, machine, secret, why)
+		default:
+			if err := db.EndMachineToken(ctx, token, machine.ID); err != nil {
+				p.refuse(w, r, failure(err))
+			}
+		}
 		return
 	}
-	token := strings.TrimSpace(r.PostFormValue("token"))
 	g, err := db.ByRefresh(ctx, token)
 	if errors.Is(err, store.ErrNotFound) {
 		var access *store.Access

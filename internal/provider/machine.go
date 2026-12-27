@@ -26,8 +26,7 @@ func (p *Provider) machineToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if why != "" {
-		p.events.Record(ctx, telemetry.MachineRefused, "person", machine.ID, "reason", why, "secret", secret.Name())
-		refuse(refusal(invalidClient, "wrong client ID or secret")) // whatever the reason, or a thief would learn which it is
+		p.refuseMachine(w, r, machine, secret, why)
 		return
 	}
 	// A token works at one app only, so that no app can use it at another.
@@ -99,6 +98,12 @@ func (p *Provider) machine(r *http.Request) (*accounts.Account, *accounts.Secret
 	return machine, secret, why, nil
 }
 
+// refuseMachine records why a machine didn't prove itself. The answer is the same whatever that is, or a thief would learn it.
+func (p *Provider) refuseMachine(w http.ResponseWriter, r *http.Request, machine *accounts.Account, secret *accounts.Secret, why string) {
+	p.events.Record(r.Context(), telemetry.MachineRefused, "person", machine.ID, "reason", why, "secret", secret.Name())
+	p.refuse(w, r, refusal(invalidClient, "wrong client ID or secret"))
+}
+
 // Introspection tells an app whose token it holds. An inactive token gets no other field.
 type Introspection struct {
 	Active     bool              `json:"active"`
@@ -111,6 +116,8 @@ type Introspection struct {
 	Groups     []string          `json:"groups,omitempty"`
 	Attributes map[string]string `json:"attributes,omitempty"`
 	Expires    int64             `json:"exp,omitempty"`
+	// Machine tells a machine's token from a person's.
+	Machine bool `json:"machine,omitempty"`
 	// Client and Scope are set for a person's token: the app they signed in to, and what it asked for.
 	Client string `json:"client_id,omitempty"`
 	Scope  string `json:"scope,omitempty"`
@@ -158,7 +165,7 @@ func (p *Provider) introspect(w http.ResponseWriter, r *http.Request) {
 	default:
 		answer(w, r, Introspection{
 			Active: true, App: app, Issuer: p.config.Issuer, Subject: machine.ID, Username: machine.Username, Name: machine.Name,
-			Groups: machine.Apps[app], Attributes: machine.Attributes, Expires: expires / 1000,
+			Groups: machine.Apps[app], Attributes: machine.Attributes, Expires: expires / 1000, Machine: true,
 		})
 	}
 }

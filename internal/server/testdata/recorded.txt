@@ -1569,7 +1569,7 @@ POST /oauth/token
 POST /oauth/introspect client_id=notes token=<52 random letters>
   200
   Content-Type: application/json
-  {"active":true,"aud":"notes","exp":"<a time>","groups":["reader"],"iss":"https://auth.example.com","name":"Backup","sub":"3","username":"backup"}
+  {"active":true,"aud":"notes","exp":"<a time>","groups":["reader"],"iss":"https://auth.example.com","machine":true,"name":"Backup","sub":"3","username":"backup"}
 
 POST /oauth/token client_secret=wrong
   401

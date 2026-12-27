@@ -86,6 +86,12 @@ func (s *Store) CreateMachineToken(ctx context.Context, account, secret, app str
 	})
 }
 
+// EndMachineToken ends a token if it's this account's.
+func (s *Store) EndMachineToken(ctx context.Context, token, account string) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM machine_tokens WHERE id = ? AND account = ?", hash(token), account)
+	return err
+}
+
 // SecretUse is a machine's secret, by its hash.
 type SecretUse struct{ Account, Secret string }
 

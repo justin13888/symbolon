@@ -317,7 +317,7 @@ lets them choose, and doesn't send them on.
 | --- | --- | --- | --- | --- |
 | 2 | MUST | [x] | Revoke refresh tokens | `TestRevoking` |
 | 2 | SHOULD | [x] | Revoke people's access tokens | `TestRevoking` |
-| 2 | SHOULD | [ ] | Revoke machines' access tokens | – |
+| 2 | SHOULD | [x] | Revoke machines' access tokens, which the machine asks for itself | `TestMachineRevokesItsToken` |
 | 2.1 | MUST | [x] | Check the app's credentials, and that the token is its own | `TestRevoking` |
 | 2.1 | MUST | [x] | Find the token whatever the hint says | `TestRevoking` |
 | 2.1 | SHOULD | [x] | Ending a refresh token ends its access tokens | `TestRevoking` |
