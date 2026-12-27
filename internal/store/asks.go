@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -50,6 +51,9 @@ func suggest(ctx context.Context, tx *sql.Tx, l facts.Line, by string, allowed [
 	}
 	if wait, err := get(ctx, tx, metaWait); err != nil || wait != "" {
 		return errors.Join(err, ErrWaiting)
+	}
+	if out, err := blocked(ctx, tx); err != nil || slices.Contains(out, by) { // since the page checked who asks
+		return cmp.Or(err, ErrBlocked)
 	}
 	if l.Replaces() {
 		known, err := loadFacts(ctx, tx)

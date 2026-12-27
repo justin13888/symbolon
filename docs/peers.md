@@ -72,6 +72,8 @@ and a Cancel. There's at most one for each account, and another has to wait unti
 
 The page then waits, and goes on by itself once it's approved. The pending passkey goes away if its account is blocked, or if the passkey that allowed it is removed.
 
+**Blocking an admin takes back what they asked for,** on every server that learns of the block: each change of theirs that waits, whoever it's about. While they're blocked they can't ask for another.
+
 **`symbolon approve`** takes the line key on standard input, and the address of every server's portal:
 
 1. **Fetch,** from each. It signs a request with the time and that address. A server answers only to a signature by the line key that's less than a minute old, and names it.

@@ -393,7 +393,7 @@ func endRefused(ctx context.Context, tx *sql.Tx, fresh []facts.Refusal) error {
 		ends := []string{"DELETE FROM ceremonies WHERE person = ?"} // it may have allowed a passkey that isn't made yet
 		if r.Kind == facts.Block {
 			ends = append(ends, "DELETE FROM sessions WHERE person = ?", "DELETE FROM machine_tokens WHERE account = ?",
-				"DELETE FROM invites WHERE account = ?", "DELETE FROM pending WHERE account = ? AND line ->> 'passkey' IS NOT NULL")
+				"DELETE FROM invites WHERE account = ?", "DELETE FROM pending WHERE account = ?1 AND line ->> 'passkey' IS NOT NULL OR \"by\" = ?1")
 		}
 		for _, end := range ends {
 			if _, err := tx.ExecContext(ctx, end, r.Account); err != nil {

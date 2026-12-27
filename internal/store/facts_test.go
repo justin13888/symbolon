@@ -206,6 +206,27 @@ func TestPartialChangeStaysPending(t *testing.T) {
 	}
 }
 
+// Whoever took over an admin's session may have asked for a change of anyone, which another admin could then approve.
+func TestBlockedAdminsChangesGo(t *testing.T) {
+	a, b, ctx := openSeeded(t), openSeeded(t), t.Context()
+	ben, eve := testkit.Accounts()[1], accounts.Account{ID: "9", Username: "eve", Name: "Eve", Email: "eve@example.com"}
+	ben.Admin = true
+	edit := facts.Line{Purpose: facts.SetAccount, Account: &ben}
+	for _, s := range []*Store{a, b} {
+		check(t, s.Suggest(ctx, edit, "1"), nil)
+		check(t, s.Suggest(ctx, facts.Line{Purpose: facts.RemoveAccount, Who: "3"}, "2"), nil)
+		check(t, s.Suggest(ctx, facts.Line{Purpose: facts.SetAccount, Account: &eve}, "1"), nil)
+	}
+	check(t, a.Block(ctx, "1"), nil)
+	tell(t, a, b)
+	for name, s := range map[string]*Store{"where the block was made": a, "at another server": b} {
+		if left := must[[]Pending](t)(s.Pending(ctx)); len(left) != 1 || left[0].By != "2" {
+			t.Errorf("%s: %+v", name, left)
+		}
+		check(t, s.Suggest(ctx, edit, "1"), ErrBlocked) // from a page that was asked just before
+	}
+}
+
 func TestNewPasskeyWaits(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a", "b", "stolen")
