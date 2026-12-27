@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\"name\":\"a\",\"rpId\":\"exa\xfeple.com\",\"now\":1000000000000,\"pending\":[{\"by\":\"\xd8\",\"line\":{\"purpose\":\"remove-account\",\"bho\":\"2\"}}],\"lines\":[\"symbolon-line-v3.e30.e30\",\"x\"]}")

@@ -1,6 +1,6 @@
 [files]
-# Published standards, kept byte for byte.
-extend-exclude = ["docs/standards/*.txt", "docs/standards/*.html"]
+# Published standards, kept byte for byte, and what fuzzing found.
+extend-exclude = ["docs/standards/*.txt", "docs/standards/*.html", "internal/*/testdata/fuzz/"]
 
 [default.extend-identifiers]
 COSEAlgorithmIdentifier = "COSEAlgorithmIdentifier"

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"told\":true,\"li\x7fes\":[\"symbolon-line-0.ee3v2.30\"],\"later\":[\"symbolon-line-v3.e30.e30\"]}")

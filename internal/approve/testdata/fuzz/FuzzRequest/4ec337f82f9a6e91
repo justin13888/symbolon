@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\"name\":\"a\",\"rpId\":\"example.com\",\"now\":1000000000000,\"pending\":[{\"by\":\"1\",\"line\":{\"purpose\":\"set-account\",\"account\":{\"id\":\"2\",\"username\":\"ben\",\"name\":\"\xfe\xfe\xfe\xfe\xfeBen\",\"email\":\"ben@example.com\",\"admin\":true,\"apps\":{\"not       es\":[\"reader\"]},\"attributes\":{\"team\":\"\\u001b[2J\\u202e\"}}}}]}")

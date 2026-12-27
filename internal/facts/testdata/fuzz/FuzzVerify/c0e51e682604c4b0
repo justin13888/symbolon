@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\"audience\":\"example.com\",\"id\":\"x\",\"time\":1,\"purpose\":\"add-passkey\",\"who\":\"1\",\"passkey\":{\"id\":\"ay==\",\"person\":\"1\",\"credential\":\"{\\\"id\\\":\\\"eA=\\\",\\\"publicKeA\\\":\\\"eA==\\\"}\"}}")

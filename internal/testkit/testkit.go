@@ -101,7 +101,7 @@ func Configs(t *testing.T) (first, second *config.Config) {
 }
 
 // Servers returns the configurations of up to three servers, each a peer of the others.
-func Servers(t *testing.T, count int) []*config.Config {
+func Servers(t testing.TB, count int) []*config.Config {
 	t.Helper()
 	dir := t.TempDir()
 	write := func(name, content string) string {

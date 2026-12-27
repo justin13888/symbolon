@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\"name\":\"a\",\"rpId\":\"examp\",\"now\":1000000000000,\"pending\":[{\"by\":\"1\",\"line\":{\"purpose\":\"unblock\",\"who\":\"2\"}}],\"refusals\":[{\"kind\":\"block\",\"account\":\"2\",\"id\":\"FVYRMQVXE2YEIALCPSU7XLBS6X\"}]}")

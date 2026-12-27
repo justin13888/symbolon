@@ -1,0 +1,3 @@
+go test fuzz v1
+string("{}")
+string("{\"iss\":\"ledger\",\"sub\":\"ledger\",\"aud\":\"https://auth.exa\x81ple.com\",\"jti\x1a:\"ONCE\",\"exp\":LA;ER}")

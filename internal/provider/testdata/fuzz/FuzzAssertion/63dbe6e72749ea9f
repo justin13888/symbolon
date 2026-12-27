@@ -1,0 +1,3 @@
+go test fuzz v1
+string("{\"alg\":4444444}")
+string("{\"iss\":t\"Yedger\",\"sub\"2\"notes\",\"aud\":\"https://auth.exampl\xf7Q\x9e\x86o\x8e\xf3e.com\",\"jti\":\"O\x80CE\"exp\":LATER}")

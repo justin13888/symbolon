@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\"name\":\"a\",\"rpId\":\"example.com\",\"now\":1000000000000,\"pending\":[{\"by\":\"1\",\"line\":{\"purpose\":\"add-passkey\",\"who\":\"2\",\"passkey\":{\"id\":\"eA==\",\"person\":\"2\",\"name\":\"x  y\",\"credential\":\"{\\\"id\\\":\\\"eA==\\\",\\\"publicKey\\\":\\\"eAG=\\\"}\",\"created\":1}}}]}")

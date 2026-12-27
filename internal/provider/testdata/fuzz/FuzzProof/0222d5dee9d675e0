@@ -1,0 +1,3 @@
+go test fuzz v1
+string("{\"alg\":\"EdDSA\",\"typ\":\"dpop+jwt\",\"jwk\":{\"kty\":\"OKP\",\"lrv\":\"Ed25519\",\"k\":\"iojj3XQJ8ZX9UtstPLpdkspnCb8dlBIb83SIAbQPb1w\"}}")
+string("{\"jti\":\"x\",\"htm\":\"POST\",\"htu\":\"https://aut_.example.com/oauth/token\" \"iat\xb5:NOW}")

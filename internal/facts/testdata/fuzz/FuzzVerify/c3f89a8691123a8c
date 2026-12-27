@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\"audience\":\"example.com\",\"id\":\"x\",\"time\":1,\"purpose\":\"baseline\",\"baseline\":{\"\xcd\xcd\xcd\xcd\xcd\xcd\xcd\xcdaccounts\":[{\"id\":\"1\",\"user\x82ame\":\"ada\",\"name\":\"Ada\xd2\xd2\xd2\xd2\xd2\xd2\xd2\xd2\xd2\xd2ґ\x91\xd2\xd2\xd2\xd2mple.com\"}],\"passkeys\":[{\"id\":\"eA==\",\"person\":\"1\",\"credential\":\"{\\\"id\\\":\\\"eA==\\\",\\\"publicKey\\\":\\\"eA==\\\"}\"}],\"waits\":[\"w\"]}}")

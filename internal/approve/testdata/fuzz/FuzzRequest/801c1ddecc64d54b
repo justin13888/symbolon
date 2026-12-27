@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\"name\":\"a\",\"rpId\":\"example.com\",\"now\":1000000000000,\"pending\":[{\"by\":\"1\",\"line\":{\"purpose\":\"set-account\",\"account\":{\"id\":\"3\",\"username\":\"\xd6ackup\",\"namp\":\"Backue\",\"machiOe\":true,\"secrets\":[{\"hash\":\"a1a1a1a1a1a1a1a1a1\xff\xff\xff\x7fa1a1a1a1a1a1a1a1a1a1ae1a1a1a1a1a1a1a1a1a1a1\",\"expires\":\"2099-01-01T00:00:00Z\"}]}}}]}")

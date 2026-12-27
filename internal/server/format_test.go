@@ -1,8 +1,6 @@
 package server
 
 import (
-	"bytes"
-	"crypto/sha512"
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
@@ -11,26 +9,8 @@ import (
 
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/facts"
-	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
-
-// madeUp is a line key of another scheme, both halves in one. It's worth nothing but for tests.
-type madeUp string
-
-func (k madeUp) String() string { return "made-up." + string(k) }
-
-func (k madeUp) Sign(purpose string, message []byte) ([]byte, error) {
-	sum := sha512.Sum512([]byte(string(k) + "\x00" + purpose + "\x00" + string(message)))
-	return bytes.Repeat(sum[:], hybrid.SignatureSize)[:hybrid.SignatureSize], nil
-}
-
-func (k madeUp) Verify(purpose string, message, signature []byte) error {
-	if want, _ := k.Sign(purpose, message); !bytes.Equal(want, signature) {
-		return hybrid.ErrSignature
-	}
-	return nil
-}
 
 // everyone fails unless exactly these people can sign in at both servers, with the passkey they have.
 func everyone(t *testing.T, when string, keys map[string]*testkit.Passkey, want string, first, second *site) {
@@ -114,7 +94,7 @@ func TestAnotherScheme(t *testing.T) {
 	first.talk(t)
 	everyone(t, "before", keys, "ada ben dee", first, second)
 
-	next := madeUp("next")
+	next := testkit.MadeUp("next")
 	second.config.LineKey = next
 	first, second = restarted(t, first, second)
 	first.keepOut(t, "5") // which needs no line key, so it gets through

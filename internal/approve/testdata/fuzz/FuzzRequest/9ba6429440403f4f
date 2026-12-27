@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\"name\":\"a\",\"rpId\":\"example.com\",\"now\":1000000000000,\"pending\":[{\"by\":\"1\",\"line\":{\"purpose\":\"start-over\",\"who\":\"2\",\"passkey\":{\"id\":\"eA==\",\"person\":\"2\",\"credential\":\"{\\\"id\\\":\\\"eA==\\\",\\\"publicKey\\\":\\\"eA==\\\"}\"}}}],\"refusals\":[{\"kind\":\"block\",\"account\":\"2\",\"id\":\"FVYRMQVXE2YEIALCPSU7XLBS6X\"}],\"blocks\":[{\"kind\":\"block\",\"nt\":\"2\",\"id\":\"FVYRMQVXE2YEIALCPSU7XLBS6X\",\"at\":1}]}")

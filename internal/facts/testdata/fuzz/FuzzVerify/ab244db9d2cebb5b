@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\"audience\":\"example.com\",\"id\":\"x\",\"time\":1,\"purpose\":\"set-account\",\"account\":{\"id\":\"1\",\"usernam6\x92^e\":\"ada\",\"nae\":\"Ada\",\"email\":\"ada@example.com\",\"apps\":{\"notes\":[\"editor\"]}}}")

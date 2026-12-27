@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"told\":true,\"refusals\":[{\"kin\xd8\xd8\xd8\xd8\xd8\xd8d\":\"passkey\",\"aCc'''''''''''''\":\"x\"}]}")

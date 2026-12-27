@@ -1,7 +1,9 @@
 package testkit
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/json"
@@ -24,6 +26,26 @@ var LineKey = sync.OnceValue(func() *hybrid.PrivateKey {
 	}
 	return key
 })
+
+// MadeUp is a line key of another scheme, both halves in one, which signs quickly and always the same. It's worth nothing but for tests.
+type MadeUp string
+
+// String is the public half, which gives the key away.
+func (k MadeUp) String() string { return "made-up." + string(k) }
+
+// Sign returns as many bytes as a real signature has.
+func (k MadeUp) Sign(purpose string, message []byte) ([]byte, error) {
+	sum := sha512.Sum512([]byte(string(k) + "\x00" + purpose + "\x00" + string(message)))
+	return bytes.Repeat(sum[:], hybrid.SignatureSize)[:hybrid.SignatureSize], nil
+}
+
+// Verify fails unless Sign returns this signature.
+func (k MadeUp) Verify(purpose string, message, signature []byte) error {
+	if want, _ := k.Sign(purpose, message); !bytes.Equal(want, signature) {
+		return hybrid.ErrSignature
+	}
+	return nil
+}
 
 // clock has each line come after the last.
 var clock struct {

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"end\":[\" ons\"],\"sessions\":[{\"id\":\"s\",\"person\":\"1\",\"passkey\":\"0123456789abcdef\",\"agent\":\"Firefox on \x7finux\",\"apps\":[\"notes\"],\"created\":1,\"used\":1}],\"wait\":\"KDTSDZE4AEWPSCY2UFK\"}")

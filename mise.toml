@@ -45,6 +45,20 @@ description = "Run the tests"
 depends = ["ui"]
 run = "go test ./..."
 
+[tasks.fuzz]
+description = "Search for input that breaks what strangers and other servers send, for FUZZTIME each"
+depends = ["ui"]
+# Clocks and databases never cover the same code twice, which Go would take a minute to make smaller, each time.
+run = '''
+set -e
+listed=$(go test -list '^Fuzz' "${FUZZ:-./...}")
+targets=$(echo "$listed" | awk '/^Fuzz/ { all[n++] = $1 } /^ok/ { for (i = 0; i < n; i++) print $2, all[i]; n = 0 }')
+test -n "$targets"
+echo "$targets" | while read -r package target; do
+  go test "$package" -run '^$' -fuzz "^$target\$" -fuzztime "${FUZZTIME:-10s}" -fuzzminimizetime 10x
+done
+'''
+
 [tasks.browser]
 description = "Run the pages in Chromium"
 depends = ["build"]
