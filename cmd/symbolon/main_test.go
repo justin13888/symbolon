@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"errors"
 	"io"
 	"os"
@@ -119,6 +120,35 @@ func TestCheckSaysYesOrNo(t *testing.T) {
 	hears("")
 	refused("no: upgrade auth2.example.com first")
 	server.Version = "dev"
+
+	guide, err := os.ReadFile("../../docs/deployment.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, back, _ := strings.Cut(string(guide), "\n### Back\n")
+	_, back, _ = strings.Cut(back, "Go on if it says `")
+	goOn, _, _ := strings.Cut(back, "`")
+	said(goOn)
+	raw, err := sql.Open("sqlite", c.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close() //nolint:errcheck // a test
+	run := func(change string) {
+		t.Helper()
+		if _, err := raw.ExecContext(t.Context(), change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("INSERT INTO meta VALUES ('oldest', '8')")
+	said("is from 0.7, and stays as it is", "going back: NOT POSSIBLE")
+	if got := symbolon(t, "check", "--config", file); strings.Contains(got, goOn) {
+		t.Errorf("the guide goes back on %q in %s", goOn, got)
+	}
+	run("DELETE FROM meta WHERE key = 'oldest'")
+	// What 0.6 leaves has none of what came after it.
+	run("ALTER TABLE peers DROP COLUMN version; ALTER TABLE peers DROP COLUMN reads; DROP TABLE later; PRAGMA user_version = 7")
+	said("is from 0.6, and gets later.text, peers.reads, peers.version\n", "snapshot: "+store.Snapshot(c.Database)+" is made first\n", "going back: 0.6 can use", goOn)
 
 	text, err := os.ReadFile(file)
 	if err != nil {

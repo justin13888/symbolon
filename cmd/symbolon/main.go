@@ -127,7 +127,7 @@ func begin(c *config.Config) error {
 	if trial.Back != "" {
 		fmt.Printf("going back: %s can use the database afterwards\n", trial.Back)
 	} else if trial.From != "" {
-		fmt.Println("going back: NOT POSSIBLE. No older version can use the database afterwards")
+		fmt.Println("going back: NOT POSSIBLE. No older version can use what's in it")
 	}
 	if trial.Waits {
 		not = append(not, "this server would wait for symbolon approve --baseline")
