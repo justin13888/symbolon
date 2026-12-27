@@ -47,6 +47,13 @@ description = "Run the tests"
 depends = ["ui"]
 run = "go test ./..."
 
+[tasks.race]
+description = "Run the tests with the race detector, which needs a C compiler"
+depends = ["ui"]
+# It takes several times the memory, so the test that limits that can't pass.
+run = "go test -race -skip '^TestHostilePeerTakesNoMemory$' ./..."
+env = { CGO_ENABLED = "1" }
+
 [tasks.last-release]
 description = "Run the last release beside this version: on one database, as a peer, approving, and after going back"
 depends = ["ui"]
@@ -108,4 +115,4 @@ run = ["govulncheck ./...", "pnpm --dir ui audit --prod"]
 
 [tasks.ci]
 description = "What CI runs"
-run = ["mise run lint", "mise run test", "mise run fuzz", "mise run last-release", "mise run vuln", "mise run browser"]
+run = ["mise run lint", "mise run test", "mise run race", "mise run fuzz", "mise run last-release", "mise run vuln", "mise run browser"]

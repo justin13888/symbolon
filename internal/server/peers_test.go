@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/justin13888/symbolon/internal/facts"
+	"github.com/justin13888/symbolon/internal/peers"
 	"github.com/justin13888/symbolon/internal/testkit"
 	"github.com/justin13888/symbolon/internal/web"
 )
@@ -95,6 +97,28 @@ func TestTwoServers(t *testing.T) {
 	first.talk(t)
 	if status, _ := newBrowser(t, first.Server).signIn(testkit.Issuer, benKey); status != http.StatusOK {
 		t.Errorf("the unblocked person can't sign in at the first: %d", status)
+	}
+}
+
+// Both servers call each other while pages and monitors ask how that went. The race detector sees a lock that's missing.
+func TestEveryoneAsksAtOnce(t *testing.T) {
+	first, second := pair(t)
+	second.config.Peers[0].Address = first.config.Peers[0].Address // which is itself, so that fails
+	var all sync.WaitGroup
+	for _, s := range []*site{first, second} {
+		for range 5 {
+			all.Go(func() { _ = s.peers.Talk(t.Context(), s.config.Peers[0].Name()) })
+			all.Go(func() {
+				if _, err := s.peers.Status(t.Context()); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}
+	all.Wait()
+	first.talk(t)
+	if now, err := first.peers.Status(t.Context()); err != nil || now[0].Result != peers.Reached {
+		t.Errorf("got %+v, %v", now, err)
 	}
 }
 
