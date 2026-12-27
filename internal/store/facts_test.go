@@ -558,6 +558,48 @@ func TestNewAccountFieldStartsNoWait(t *testing.T) {
 	}
 }
 
+// After going back, only a line of a later version may say what signed a field that this version doesn't know. So while there's one,
+// nothing here takes the field away, unless a line that can be read says something else about the account.
+func TestLaterLineKeepsNewAccountField(t *testing.T) {
+	path, ctx := filepath.Join(t.TempDir(), "test.db"), t.Context()
+	s := openAt(t, path)
+	seed(t, s)
+	later := testkit.Later(t, testkit.LineKey(), "gives 2 and 3 a colour")
+	meddle(t, s, "INSERT INTO signed (id, text) VALUES ('later', '"+later+"')")
+	meddle(t, s, "UPDATE accounts SET data = json_set(data, '$.colour', 'red') WHERE id IN ('2', '3')")
+	newer := must[table](t)(loadTables(ctx, s.read)).hash()
+	meddle(t, s, "UPDATE meta SET value = '"+newer+"' WHERE key = 'written'") // as that version leaves it
+	coloured := func(after string, want ...string) {
+		t.Helper()
+		got, err := query(ctx, s.read, scanText, "SELECT id FROM accounts WHERE data ->> 'colour' = 'red' ORDER BY id")
+		check(t, err, nil)
+		if wait := must[string](t)(s.Wait(ctx)); !slices.Equal(got, want) || wait != "" {
+			t.Errorf("after %s, %q have the field, and it waits for %q", after, got, wait)
+		}
+	}
+
+	s = openAt(t, path)
+	coloured("a start", "2", "3")
+	if written := must[string](t)(get(ctx, s.read, metaWritten)); written != newer {
+		t.Error("the newer version would take its own accounts for changed")
+	}
+	enter(t, s, addPasskey("2", "a"))
+	coloured("another change", "2", "3")
+	ben, machine := testkit.Accounts()[1], testkit.Accounts()[2]
+	enter(t, s, facts.Line{Purpose: facts.SetAccount, Account: &ben})
+	coloured("a line that says the same of the rest", "2", "3")
+	check(t, s.Block(ctx, "2"), nil)
+	coloured("a block", "2", "3")
+	machine.Name = "Someone Else"
+	enter(t, s, facts.Line{Purpose: facts.SetAccount, Account: &machine})
+	coloured("a line that says something else of 3", "2")
+
+	// Once every line can be read, none of them has the field, so it was signed away.
+	meddle(t, s, "DELETE FROM signed WHERE id = 'later'")
+	check(t, s.Learn(ctx, nil, nil), nil)
+	coloured("the last later line went")
+}
+
 // The hash is the one that 0.6 writes, so that neither it nor this version takes the other for an older one.
 func TestHashIsThatOf06(t *testing.T) {
 	s := openSeeded(t)

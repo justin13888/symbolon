@@ -346,7 +346,7 @@ func (s *Store) change(ctx context.Context, do func(tx *sql.Tx, set *facts.Set, 
 		if wait != "" {
 			state = facts.State{Accounts: held.Accounts, Passkeys: slices.DeleteFunc(slices.Clone(held.Passkeys), known.Removed), Blocks: state.Blocks}
 		}
-		return writeTables(ctx, tx, held, state)
+		return writeTables(ctx, tx, held, state, len(known.Later) > 0)
 	})
 }
 
@@ -404,14 +404,15 @@ func endRefused(ctx context.Context, tx *sql.Tx, fresh []facts.Refusal) error {
 	return nil
 }
 
-// writeTables brings the tables from one state to another, and remembers what they hold.
-func writeTables(ctx context.Context, tx *sql.Tx, from, to facts.State) error {
+// writeTables brings the tables from one state to another, and remembers what they hold. later means that a line of a later version
+// is held, which may be what signed a field that this version doesn't know.
+func writeTables(ctx context.Context, tx *sql.Tx, from, to facts.State, later bool) error {
 	// All that change go first, since two accounts may have swapped names. Each ID is there once on each side, and other servers decide
 	// how many there are.
 	same := func(a, old accounts.Account) bool {
 		x, _ := json.Marshal(a) // plain fields always marshal
 		y, _ := json.Marshal(old)
-		return string(x) == string(y) && (a.Partial || !old.Partial) // or a row would keep what a newer version signed away
+		return string(x) == string(y) && (a.Partial || !old.Partial || later) // or a row would keep what a newer version signed away
 	}
 	after, kept := map[string]accounts.Account{}, map[string]bool{}
 	for _, a := range to.Accounts {

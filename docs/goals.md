@@ -117,9 +117,9 @@ Before it, `symbolon check` says yes or no. After it, the version before still r
 **Except:**
 
 - 0.6.1 can do little of this yet: it doesn't tell the others its version, and has no `/readyz`.
-- [#26](https://github.com/justin13888/symbolon/issues/26): after going back from a later version, a field that only that one knows can be lost.
+- After going back from a later version, an account follows the lines that this version can read. If they say something else than that version left, the account loses its new fields too, until that version runs again.
 
-**Tried by:** `TestGuideWithTheRealThing`, `TestUpgradeWithTheRealThing`, `TestNewDatabaseGoesBackToTheRealThing`, `TestNewDatabaseIsThatOf06`, `TestPeerOfTheRealThing`, `TestNextVersionBesideTheRealThing`, `TestBackFromTheNextVersionByTheRealThing`, `TestCheckSaysYesOrNo`, `TestStepsAreUnchanged`, `TestWrongDatabaseIsLeftAlone`, `TestFullDiskChangesNothing`, `TestKilledUpgradeChangesAllOrNothing`, `TestTwoUpgradeAtOnce`, `TestOutdatedServerIsNotAFailure`, `TestRefusesWhatItWouldDrop`
+**Tried by:** `TestGuideWithTheRealThing`, `TestUpgradeWithTheRealThing`, `TestNewDatabaseGoesBackToTheRealThing`, `TestNewDatabaseIsThatOf06`, `TestPeerOfTheRealThing`, `TestNextVersionBesideTheRealThing`, `TestBackFromTheNextVersionByTheRealThing`, `TestCheckSaysYesOrNo`, `TestStepsAreUnchanged`, `TestWrongDatabaseIsLeftAlone`, `TestFullDiskChangesNothing`, `TestKilledUpgradeChangesAllOrNothing`, `TestTwoUpgradeAtOnce`, `TestOutdatedServerIsNotAFailure`, `TestRefusesWhatItWouldDrop`, `TestLaterLineKeepsNewAccountField`
 
 ## 11. One person can audit it
 
