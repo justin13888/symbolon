@@ -25,7 +25,8 @@ What each release changes for whoever runs symbolon. `release.yml` publishes a v
 - **`symbolon check` tries an upgrade on a copy** of the database, and says yes or no. `serve` makes a snapshot before it changes the schema, and refuses a database that isn't its own or is too new.
 - **`/readyz`** says whether to switch traffic to a server, and why not.
 - **Servers and `symbolon approve` know each other's version,** and say which one to upgrade. A mismatch never stops anyone from signing in.
-- **Signed lines of a later version are kept and passed over,** and so are an account's fields that only such a version knows. So 0.7 can run beside what comes next.
+- **Signed lines of a later version are kept and passed over,** so 0.7 can run beside what comes next. An account keeps the fields that only such a version knows, unless a line that 0.7 can read says something else about it.
+  [Use nothing new before the older version has stopped](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#versions-that-work-together).
 - **Admins see each app's ID** first, then its name.
 - **Less to audit:** what only 0.3 to 0.5 needed is gone, such as an old step of the schema that deleted every passkey and block. The guides for those versions are [those of 0.6.1](https://github.com/justin13888/symbolon/blob/v0.6.1/docs/deployment.md#from-05-to-06).
 - **Releases** need an approval, and an image is signed only if a second build gives the same binary. Their notes say how many lines there are to audit.

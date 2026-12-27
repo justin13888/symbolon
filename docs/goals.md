@@ -117,7 +117,10 @@ Before it, `symbolon check` says yes or no. After it, the version before still r
 **Except:**
 
 - 0.6.1 can do little of this yet: it doesn't tell the others its version, and has no `/readyz`.
-- After going back from a later version, an account follows the lines that this version can read. If they say something else than that version left, the account loses its new fields too, until that version runs again.
+- An older version goes by the lines that it can read, after going back and also beside a newer one on the same database. No line is lost, but both use the accounts that it writes, and the newer one puts them right
+  only when it next starts, or at the next change that it makes or gets from another server. So [use nothing new before the older one has stopped](deployment.md#versions-that-work-together). Until they're right:
+  - If the lines that the older one can read say something else about an account, it loses its new fields, also one that restricts it. An account or passkey that they don't have is gone, with its sign-ins.
+  - While the older one has any line that it can't read, even about someone else, an account can keep a new field that was taken away since.
 
 **Tried by:** `TestGuideWithTheRealThing`, `TestUpgradeWithTheRealThing`, `TestNewDatabaseGoesBackToTheRealThing`, `TestNewDatabaseIsThatOf06`, `TestPeerOfTheRealThing`, `TestNextVersionBesideTheRealThing`, `TestBackFromTheNextVersionByTheRealThing`, `TestCheckSaysYesOrNo`, `TestStepsAreUnchanged`, `TestWrongDatabaseIsLeftAlone`, `TestFullDiskChangesNothing`, `TestKilledUpgradeChangesAllOrNothing`, `TestTwoUpgradeAtOnce`, `TestOutdatedServerIsNotAFailure`, `TestRefusesWhatItWouldDrop`, `TestLaterLineKeepsNewAccountField`
 

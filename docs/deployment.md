@@ -243,7 +243,12 @@ server on it before any goes further.
 
 - **The portal, the metrics and the log call a server `outdated`** if it can't read all that's shared, or is more than one minor version behind. It still gets every change and block.
 - **The portal refuses a change that some server can't read yet,** and names those servers. So does `/line`.
-- **After going back** with something new in use, the older version works, and keeps what it can't read. It calls itself outdated, and changes no account that has something it can't read. Blocks and removed passkeys work.
+- **After going back** with something new in use, the older version works, and keeps every line that it can't read. It calls itself outdated, and lets no admin change an account that has something it can't read. Blocks and
+  removed passkeys work.
+
+**Use nothing new on any server before the older version has stopped on each of them.** That's step 6 of [the way up](#up), and nothing checks for an older one on the same database. While the older one shares a database, or after going back, it goes by the
+lines that it can read: an account can lose what's new about it, also what restricts it, or keep what was taken away since. A newer one beside it then does the same, until its next start or change.
+[Goal 10](goals.md#10-an-upgrade-cant-be-got-wrong-quietly) has the details.
 
 ### Moving the portal to another name
 
