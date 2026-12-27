@@ -55,7 +55,7 @@ run = "go test -race -skip '^(TestHostilePeerTakesNoMemory|TestManyRefusalsAreQu
 env = { CGO_ENABLED = "1" }
 
 [tasks.last-release]
-description = "Run the last release beside this version: on one database, as a peer, approving, and after going back"
+description = "Run the last release beside this version: on one database, as a peer, approving, after going back, and by the guide"
 depends = ["ui"]
 run = '''
 set -e

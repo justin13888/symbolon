@@ -1,19 +1,29 @@
 package store
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/justin13888/symbolon/internal/facts"
+	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
@@ -573,5 +583,313 @@ func TestTokensExpire(t *testing.T) {
 			t.Fatalf("got %q", token)
 		}
 		seen[token] = true
+	}
+}
+
+// Two databases with the same number must be the same. Add a line for a new step, and never change one.
+func TestStepsAreUnchanged(t *testing.T) {
+	pinned := []string{
+		"bcd63fa8949dd39806203fbfb2edb23f6615bc3339750f2e6e3cb399e3c0ac2a",
+		"96cc1447ef201884757d85a7ee135332b349ec215395138fa99340a2bb80db58",
+		"4d8c81b556bb17118937f432d045f591c580027f714e29b84ae57155e4352087",
+		"12cdb41875e39ec5358119bb5262712b75bd60592372e3fdc8175a1b9fd9ae60",
+		"2ebcaa087ad0bed2752c907eb4cde081cc0c9626819919361e9824455146da15",
+		"768fdc471601489165ba658625b89f8a6bbedb79e13691d545021d7142f16c25",
+		"766ccc6321b9071b0cf6e87f757aa7c04a8475a382cf64e597c9fb5da4cc5854",
+		"091143e08a85e6614040d19a5bf25060df91a35e472a107033d852727f04a0ba",
+		"92978e61ff648c98aafc9709451a287668c5b26262a2a9e11f8a3410cb700b96",
+	}
+	if len(pinned) != len(migrations) || releases[len(releases)-1].steps != len(migrations) {
+		t.Fatalf("%d steps, of which %d are pinned, and %d are in releases", len(migrations), len(pinned), releases[len(releases)-1].steps)
+	}
+	for i, step := range migrations {
+		if sum := sha256.Sum256([]byte(step)); hex.EncodeToString(sum[:]) != pinned[i] {
+			t.Errorf("step %d has changed", i+1)
+		}
+	}
+}
+
+// from06 makes a database as 0.6 leaves it, with ben in it, and returns the connection of a server that still runs.
+func from06(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	db := must[*sql.DB](t)(connect(path, "rwc", "journal_mode(WAL)", "wal_autocheckpoint(0)"))
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	run(t, db, strings.Join(migrations[:7], ";")+"; PRAGMA user_version = 7; INSERT INTO passkeys (id, person, name, credential, created) VALUES (x'01', 'ben', '', '{}', 1)")
+	return db
+}
+
+// run changes a database by hand.
+func run(t *testing.T, db *sql.DB, change string) {
+	t.Helper()
+	if _, err := db.ExecContext(t.Context(), change); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// stepsOf returns how many steps a database has had. It fails unless that's sound, and ben is in it.
+func stepsOf(t *testing.T, path string) (steps int) {
+	t.Helper()
+	db := must[*sql.DB](t)(connect(path, "ro"))
+	defer db.Close() //nolint:errcheck // a test
+	var state string
+	var bens int
+	check(t, db.QueryRowContext(t.Context(), "SELECT user_version, (SELECT group_concat(integrity_check) FROM pragma_integrity_check), (SELECT count(*) FROM passkeys WHERE person = 'ben') FROM pragma_user_version").Scan(&steps, &state, &bens), nil)
+	if state != "ok" || bens != 1 {
+		t.Fatalf("the database is %s, with ben %d times", state, bens)
+	}
+	return steps
+}
+
+func TestWrongDatabaseIsLeftAlone(t *testing.T) {
+	all := strings.Join(migrations, ";")
+	for name, c := range map[string]struct {
+		make string
+		want error
+	}{
+		"another program's":          {"CREATE TABLE notes (id); PRAGMA user_version = 99", ErrForeign},
+		"another's without a number": {"CREATE TABLE notes (id)", ErrForeign},
+		"nothing but a number":       {"PRAGMA user_version = 9", ErrForeign},
+		"a negative number":          {all + "; PRAGMA user_version = -1", ErrForeign},
+		"one with a column missing":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 9", ErrForeign},
+		"one from 0.2":               {migrations[0] + "; PRAGMA user_version = 1", ErrTooOld},
+		"one marked by a later one":  {all + "; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '10')", ErrTooNew},
+		"one marked, a column gone":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '10')", ErrTooNew},
+		"one marked, a table gone":   {all + "; DROP TABLE later; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '10')", ErrTooNew},
+		"another's with a meta":      {"CREATE TABLE meta (key, value); PRAGMA user_version = 99", ErrForeign},
+		"another's with another":     {"CREATE TABLE meta (id); PRAGMA user_version = 99", ErrForeign},
+		"a later one's":              {all + "; CREATE TABLE more (id); PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '9')", nil},
+		"no database":                {"", ErrForeign},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "test.db")
+			if c.make == "" {
+				check(t, os.WriteFile(path, []byte(strings.Repeat("a letter to someone. ", 100)), 0o600), nil)
+			} else {
+				db := must[*sql.DB](t)(connect(path, "rwc"))
+				run(t, db, c.make)
+				check(t, db.Close(), nil)
+			}
+			before := must[[]byte](t)(os.ReadFile(path))
+			_, err := Try(t.Context(), path, testkit.LineKey().Public(), testkit.RPID, nil)
+			check(t, err, c.want)
+			for _, open := range []func(context.Context, string) (*Store, error){Open, OpenAsIs} {
+				if !bytes.Equal(must[[]byte](t)(os.ReadFile(path)), before) {
+					t.Fatal("it was changed")
+				}
+				s, err := open(t.Context(), path)
+				check(t, err, c.want)
+				if err == nil {
+					check(t, s.Close(), nil)
+					return
+				}
+			}
+			if left := must[[]os.DirEntry](t)(os.ReadDir(filepath.Dir(path))); len(left) != 1 || !bytes.Equal(must[[]byte](t)(os.ReadFile(path)), before) {
+				t.Errorf("it was changed, or something is beside it: %v", left)
+			}
+		})
+	}
+}
+
+func TestOnlyTheServerUpgrades(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	_, err := OpenAsIs(t.Context(), path)
+	check(t, err, os.ErrNotExist)
+	from06(t, path)
+	_, err = OpenAsIs(t.Context(), path)
+	check(t, err, ErrUnmigrated)
+	if steps := stepsOf(t, path); steps != 7 {
+		t.Errorf("it has had %d steps", steps)
+	}
+}
+
+func TestSnapshotBeforeAnUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	old := from06(t, path)
+	for _, stale := range []string{Snapshot(path), Snapshot(path) + ".new"} { // of an earlier upgrade, and one that was killed
+		check(t, os.WriteFile(stale, []byte("stale"), 0o644), nil)
+	}
+	openAt(t, path)
+	run(t, old, "INSERT INTO blocks (person, created) VALUES ('eve', 1)") // by the old server, which still runs
+	openAt(t, path)
+	if info := must[os.FileInfo](t)(os.Stat(Snapshot(path))); info.Mode() != 0o600 {
+		t.Errorf("the snapshot is %s", info.Mode())
+	}
+	if was, is := stepsOf(t, Snapshot(path)), stepsOf(t, path); was != 7 || is != len(migrations) {
+		t.Errorf("the snapshot has had %d steps, and the database %d", was, is)
+	}
+	if _, err := os.Stat(Snapshot(path) + ".new"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("an unfinished snapshot is left: %v", err)
+	}
+}
+
+// TestUpgradingProcess is no test, but what the next ones start: a server that upgrades, on a disk that takes files of so many bytes.
+func TestUpgradingProcess(t *testing.T) {
+	path := os.Getenv("UPGRADE")
+	if path == "" {
+		t.Skip("it's for other tests")
+	}
+	if size, err := strconv.ParseUint(os.Getenv("ROOM"), 10, 64); err == nil {
+		check(t, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: size, Max: size}), nil)
+	}
+	fmt.Println("STARTS")
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println("UPGRADED")
+	_ = s.Close()
+}
+
+// upgrading returns that process, which isn't started yet.
+func upgrading(t *testing.T, path, room string) *exec.Cmd {
+	t.Helper()
+	command := exec.Command(os.Args[0], "-test.run", "^TestUpgradingProcess$")
+	command.Env = append(os.Environ(), "UPGRADE="+path, "ROOM="+room, "GORACE=atexit_sleep_ms=0") // or the race detector waits for a second
+	return command
+}
+
+// A disk may be full for the snapshot, or for the change itself: the old server goes on either way.
+func TestFullDiskChangesNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	old := from06(t, path)
+	for i := range 20 { // makes the log longer than a snapshot, so that some disks have room for only that
+		run(t, old, fmt.Sprintf("INSERT OR REPLACE INTO meta VALUES ('filler', zeroblob(%d))", 40_000+i))
+	}
+	without, with := 0, 0
+	for room := 4 << 10; ; room += 48 << 10 {
+		out, err := upgrading(t, path, strconv.Itoa(room)).CombinedOutput()
+		if err == nil {
+			break
+		}
+		if room > 4<<20 {
+			t.Fatalf("it never finds room: %s", out)
+		}
+		if _, err := os.Stat(Snapshot(path)); err == nil {
+			with++
+		} else {
+			without++
+		}
+		if _, err := os.Stat(Snapshot(path) + ".new"); err == nil {
+			t.Error("half a snapshot is left")
+		}
+		if steps := stepsOf(t, path); steps != 7 {
+			t.Fatalf("with room for %d bytes, it has had %d steps", room, steps)
+		}
+		run(t, old, fmt.Sprintf("INSERT INTO blocks (person, created) VALUES ('%d', 1)", room))
+	}
+	if without == 0 || with == 0 {
+		t.Errorf("it failed %d times before the snapshot, and %d times after", without, with)
+	}
+	if was, is := stepsOf(t, Snapshot(path)), stepsOf(t, path); was != 7 || is != len(migrations) {
+		t.Errorf("the snapshot has had %d steps, and the database %d", was, is)
+	}
+}
+
+func TestKilledUpgradeChangesAllOrNothing(t *testing.T) {
+	const rounds = 24
+	seen := map[int]int{}
+	var whole time.Duration
+	for i := range rounds + 1 { // the first shows how long it takes
+		path := filepath.Join(t.TempDir(), "test.db")
+		old := from06(t, path)
+		process := upgrading(t, path, "")
+		out := bufio.NewReader(must[io.ReadCloser](t)(process.StdoutPipe()))
+		check(t, process.Start(), nil)
+		must[string](t)(out.ReadString('\n'))
+		if i == 0 {
+			began := time.Now()
+			must[string](t)(out.ReadString('\n'))
+			whole = time.Since(began)
+		} else {
+			time.Sleep(whole * time.Duration(i) / rounds)
+		}
+		_ = process.Process.Kill()
+		_ = process.Wait()
+		steps := stepsOf(t, path)
+		if seen[steps]++; steps != 7 && steps != len(migrations) {
+			t.Fatalf("it has had %d steps", steps)
+		}
+		if _, err := os.Stat(Snapshot(path)); err == nil && stepsOf(t, Snapshot(path)) != 7 || err != nil && steps != 7 {
+			t.Fatalf("after %d steps, the snapshot is no good: %v", steps, err)
+		}
+		run(t, old, "INSERT INTO blocks (person, created) VALUES ('eve', 1)")
+		openAt(t, path)
+	}
+	t.Logf("killed in %s, by steps: %v", whole, seen)
+}
+
+func TestTwoUpgradeAtOnce(t *testing.T) {
+	for range 10 {
+		path := filepath.Join(t.TempDir(), "test.db")
+		old := from06(t, path)
+		var both sync.WaitGroup
+		for range 2 {
+			both.Go(func() {
+				if out, err := upgrading(t, path, "").CombinedOutput(); err != nil {
+					t.Errorf("%v: %s", err, out)
+				}
+			})
+		}
+		for i := range 50 {
+			run(t, old, fmt.Sprintf("INSERT INTO blocks (person, created) VALUES ('%d', 1)", i))
+		}
+		both.Wait()
+		if was, is := stepsOf(t, Snapshot(path)), stepsOf(t, path); was != 7 || is != len(migrations) {
+			t.Fatalf("the snapshot has had %d steps, and the database %d", was, is)
+		}
+	}
+}
+
+func TestTryChangesNothing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "test.db")
+	try := func(key facts.Key) *Trial {
+		t.Helper()
+		trial := must[*Trial](t)(Try(t.Context(), path, key, testkit.RPID, []string{"auth2.example.com"}))
+		for _, one := range must[[]os.DirEntry](t)(os.ReadDir(dir)) {
+			if !strings.HasPrefix(one.Name(), "test.db") {
+				t.Errorf("%s is left", one.Name())
+			}
+		}
+		return trial
+	}
+	key := testkit.LineKey().Public()
+	if got := try(key); got.From != "" || got.Waits || len(got.Gains) > 0 {
+		t.Errorf("a new one: %+v", got)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("it made a database: %v", err)
+	}
+	old := from06(t, path)
+	before := must[[]byte](t)(os.ReadFile(path + "-wal"))
+	got := try(key)
+	if got.From != "0.6" || got.Back != "0.6" || !got.Waits || !slices.Equal(got.Gains, []string{"later.text", "peers.reads", "peers.version"}) {
+		t.Errorf("one from 0.6, with a passkey that nobody signed: %+v", got)
+	}
+	if steps := stepsOf(t, path); steps != 7 || !bytes.Equal(must[[]byte](t)(os.ReadFile(path+"-wal")), before) {
+		t.Errorf("it was changed, and has had %d steps", steps)
+	}
+	run(t, old, "DELETE FROM passkeys")
+	if try(key).Waits {
+		t.Error("it would wait for a baseline without a reason")
+	}
+
+	s := openAt(t, path)
+	check(t, s.Heard(t.Context(), Peer{Name: "auth2.example.com", Holds: "x", Says: facts.Says{Version: "v0.7.0"}}, nil), nil)
+	if got := try(key); got.From != "0.7" || got.Back != "0.6" || got.Waits || len(got.Gains) > 0 || got.Peers[0].Version != "v0.7.0" {
+		t.Errorf("one of its own: %+v", got)
+	}
+	other := must[*hybrid.PrivateKey](t)(hybrid.GenerateKey())
+	if !try(other.Public()).Waits {
+		t.Error("it doesn't say that another line key makes it wait")
+	}
+	run(t, old, "INSERT INTO meta VALUES ('oldest', '8')")
+	if got := try(key); got.Back != "" {
+		t.Errorf("marked, it says that %s can use it", got.Back)
+	}
+	run(t, old, "DELETE FROM meta WHERE key = 'oldest'; INSERT INTO signed VALUES ('x', '"+testkit.Later(t, testkit.LineKey(), "x")+"')")
+	if got := try(key); got.Back != "" {
+		t.Errorf("with a later line, it says that %s can use it", got.Back)
 	}
 }

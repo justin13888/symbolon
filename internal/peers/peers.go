@@ -125,11 +125,12 @@ const (
 var Results = []Result{Reached, Unreachable, Unproven, Refused, Outdated, Failed}
 
 // errUnreachable marks the network's errors, errUnproven those of whoever answers, and errRefused the peer's once it's proven.
-// errOutdated comes after everything else went well.
+// errOutdated comes after everything else went well, and errTrouble with an errRefused that's no fault of this server's.
 var (
 	errUnreachable = errors.New("no working link")
 	errUnproven    = errors.New("the peer's proof")
 	errRefused     = errors.New("refused")
+	errTrouble     = errors.New("it's busy, or something fails there")
 	errOutdated    = errors.New("upgrade that server: it can't read all that's shared, or is more than one minor version behind")
 )
 
@@ -171,6 +172,7 @@ type peer struct {
 	mu     sync.Mutex
 	tried  int64
 	result Result
+	barred bool // for Status
 }
 
 // New returns what talks to the configured peers, by name.
@@ -248,6 +250,7 @@ func (p *Peers) Talk(ctx context.Context, name string) error {
 	one.mu.Lock()
 	defer one.mu.Unlock()
 	one.tried, one.result = time.Now().UnixMilli(), resultOf(err)
+	one.barred = one.result == Refused && !errors.Is(err, errTrouble)
 	return err
 }
 
@@ -403,6 +406,8 @@ type Status struct {
 	// Portal is the URL of its portal, or empty.
 	Portal string
 	Result Result
+	// Barred means that it was Refused for what this server is or says, not because the other one is in trouble.
+	Barred bool
 	// Checked is when this process last tried, in Unix milliseconds, or 0.
 	Checked int64
 	// InStep means that it had the same facts as this server has now, that both can read them all, and that it has no sessions left to
@@ -429,7 +434,7 @@ func (p *Peers) Status(ctx context.Context) ([]Status, error) {
 	all := []Status{}
 	for _, one := range p.links {
 		one.mu.Lock()
-		tried, result := one.tried, one.result
+		tried, result, barred := one.tried, one.result, one.barred
 		one.mu.Unlock()
 		if time.Since(time.UnixMilli(tried)) > recent {
 			one.wake()
@@ -443,7 +448,7 @@ func (p *Peers) Status(ctx context.Context) ([]Status, error) {
 			return nil, err
 		}
 		all = append(all, Status{
-			Name: one.Name(), Portal: one.Portal, Result: result, Checked: tried, Waits: said.Wait != "", Partial: partial, Version: said.Version,
+			Name: one.Name(), Portal: one.Portal, Result: result, Barred: barred, Checked: tried, Waits: said.Wait != "", Partial: partial, Version: said.Version,
 			InStep: said.Holds == hash && len(ends) == 0 && !partial && !said.Lacks(needs),
 		})
 	}

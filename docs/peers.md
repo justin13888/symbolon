@@ -154,6 +154,8 @@ are never in step then, which is true: 0.6 lacks something.
 3. **A new scheme for signatures gets a new line version,** so that nobody takes its lines for forged ones.
 4. **A version that can read lines of the table `later` must verify them first.** Only their signature was checked, not whom they're for.
 5. **Nothing writes a new version until every server in the list can read it,** and the release before can still run on the same database.
+6. **A step of the schema that the release before can't live with marks the database:** it puts how many steps a version must know into `meta`, as `oldest`. From 0.7 on, an older version then refuses to
+   start and changes nothing. That ends the way back, so it takes a release in between that can read both.
 
 **A new field of an account** starts no wait for a baseline, since the saved hash covers accounts as they're stored. An older version doesn't use it, and rule 2 decides whether that's safe. From 0.7 on, one notices the
 field and leaves that account alone.

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"time"
 
 	_ "modernc.org/sqlite" // the database driver
@@ -43,7 +44,8 @@ const (
 	maxSessions = 100
 )
 
-// migrations are applied in order. Only ever append, and only ever add to the schema.
+// migrations are applied in order. Only ever append, and only ever add to the schema. TestStepsAreUnchanged pins each.
+// One that an older version can't live with also sets metaOldest.
 var migrations = []string{schema, accountsSchema, refreshesSchema, usedSchema, boundSchema, proofsSchema, factsSchema, laterSchema, saysSchema}
 
 // schema is the first migration.
@@ -119,9 +121,37 @@ func (t turns) take(do func() error) error {
 	}
 }
 
-// Open opens the database at path, creating or migrating it.
+// Open opens the database at path for a server, creating or migrating it.
 func Open(ctx context.Context, path string) (*Store, error) {
-	db, err := connect(path, "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(1)")
+	s, err := opened(ctx, path, true)
+	if err != nil {
+		return nil, fmt.Errorf("database %s: %w", path, err)
+	}
+	return s, nil
+}
+
+// OpenAsIs opens the database at path for any other command, which neither creates nor migrates it.
+func OpenAsIs(ctx context.Context, path string) (*Store, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, err
+	}
+	s, err := opened(ctx, path, false)
+	if err != nil {
+		return nil, fmt.Errorf("database %s: %w", path, err)
+	}
+	return s, nil
+}
+
+// opened does the work of both. It looks before it opens the file for writing, which alone may change it.
+func opened(ctx context.Context, path string, migrate bool) (*Store, error) {
+	steps, err := look(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if !migrate && steps < len(migrations) {
+		return nil, ErrUnmigrated
+	}
+	db, err := connect(path, "rwc", "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(1)")
 	if err != nil {
 		return nil, err
 	}
@@ -129,33 +159,41 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	// at once made some wait five seconds and fail.
 	db.SetMaxOpenConns(1)
 	// Reads wait for no writer, not even another process's.
-	read, err := connect(path, "query_only(1)")
+	read, err := connect(path, "rwc", "query_only(1)")
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
 	read.SetMaxOpenConns(4)
 	s := &Store{db: db, read: read, requests: make(turns, maxWaiting), prompts: make(turns, maxWaiting), machines: make(turns, maxWaiting)}
-	if err := s.migrate(ctx); err != nil {
-		return nil, errors.Join(fmt.Errorf("database %s: %w", path, err), s.Close())
+	if steps < len(migrations) {
+		if err := s.migrate(ctx, path); err != nil {
+			return nil, errors.Join(err, s.Close())
+		}
 	}
 	return s, nil
 }
 
-// connect returns a pool of connections to the file at path.
-func connect(path string, pragmas ...string) (*sql.DB, error) {
+// connect returns a pool of connections to the file at path. The mode is SQLite's: ro, or rwc to write and create it.
+func connect(path, mode string, pragmas ...string) (*sql.DB, error) {
 	dsn := url.URL{Scheme: "file", Opaque: path, RawQuery: url.Values{
+		"mode":    {mode},
 		"_txlock": {"immediate"},
 		"_pragma": append([]string{"busy_timeout(5000)"}, pragmas...),
 	}.Encode()}
 	return sql.Open("sqlite", dsn.String())
 }
 
-// migrate brings the schema up to date, in one transaction.
-func (s *Store) migrate(ctx context.Context) error {
+// migrate brings the schema up to date, in one transaction, after a snapshot of what was there.
+func (s *Store) migrate(ctx context.Context, path string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		var version int
+		var version int // another process may have migrated it just now
 		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 			return err
+		}
+		if version > 0 && version < len(migrations) {
+			if err := snapshot(ctx, path); err != nil {
+				return err
+			}
 		}
 		for ; version < len(migrations); version++ {
 			if _, err := tx.ExecContext(ctx, migrations[version]); err != nil {
