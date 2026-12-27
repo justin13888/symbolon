@@ -106,6 +106,9 @@ connection has.
 Once a minute, and after each change, a server sends each other one the hash of its facts, without unsigned ones about what it doesn't know. If the other's hash differs, both send all their facts. The answer also has the other's sessions, for the portal
 to show, and the request names those to end. Any server passes on what it learned from another, so one that's gone is no loss. **Connect every pair,** so that none in the middle can keep two others apart.
 
+**There's always room for the others.** A connection that hasn't proven a server's key is a stranger's. There are 64 of those at most, and a new one takes the place of the oldest. A server that has proven itself has 4 places
+of its own, which nobody else can use up, and is refused a fifth. Every connection ends after 20 seconds, or after 5 in which it's silent between requests.
+
 A server that starts asks the others first, for at most 10 seconds, so that one that was off for weeks doesn't let in someone who was removed meanwhile. If none answers, it works alone.
 
 **All facts must fit in a message of 2 MiB.** A signed line has about 6 kB, so that's an account and two passkeys each for over 100 people, or for about 700 right after a `baseline`, which is one line. Each `unblock` and each removed passkey
@@ -197,6 +200,7 @@ blocked stays.
 | It has its sessions carry a message, or its wait a strange ID | Nothing | A browser's name is one that we know, an app one that the account may use, and a wait's ID has one form |
 | It's the server chosen for a `baseline` | Add an account or passkey, if an admin says yes to a difference that they shouldn't | What another server doesn't have, or has otherwise, is asked by itself |
 | It floods the others | Use the space for 16 blocks an account, hide a real one among them, and keep a fifth of a processor busy | "And more" keeps the account blocked until an admin lifts that too. A message has at most 2 MiB and 40,000 commas, so it can't fill the memory. A server handles one call at a time from each other one, which then waits four times as long as that took, and checks no more signatures after one of our version that's wrong. It keeps 64 lines that only a later version can read, and none that the line key didn't sign |
+| It holds all the connections it can | Use its own 4 places, and otherwise what a stranger can (below) | Each server has places of its own, and a connection ends after 20 seconds |
 | It keeps a machine's secret that was sent to it | Use it wherever that machine may use an app | Nothing. Give a machine that uses two servers two accounts, each with apps of one |
 | Its pages set cookies for the whole domain, since all share it | Fill someone's browser with so many that another server refuses it, until they delete them | No cookie of ours can be set or read that way. For an admin, a browser profile that never opens the exposed server helps |
 | Its pages use the shared `rp_id` | Have a person's device replace the passkey they have for all servers, if they agree to a prompt there, or hide it, in some browsers without one | The new one counts nowhere until it's approved. Two passkeys in different places are the way back |
@@ -204,6 +208,7 @@ blocked stays.
 | **An admin's open portal** | Make pending changes, and nothing else without a passkey | Nothing counts without the approver |
 | **A stolen link for a new passkey** | Make a passkey that waits for approval, and then read what was signed about the account: its email, apps and groups | The link works once, so its owner finds it used and says so. Approve while they're asking |
 | **The network, or the name in DNS** | Refuse service. With a certificate for the name: read a pending change while it's fetched, or show another | It has no signature. What's signed is what was shown |
+| **A stranger at the port for servers** | Hold 64 connections, and keep a processor busy with handshakes and proofs. Keep servers apart only while they open 64 new ones in the time that a server takes to prove itself, which is a few round trips, each time one tries | It hears no fact, and no message of its is read. Its oldest connection makes room for a new one. Only the other servers should reach that port: [what the deployment must provide](deployment.md#what-the-deployment-must-provide) |
 | **A stranger at the portal** | Nothing | Pending changes are for admins and the line key |
 | **A line that was signed and never used** | Use it, if they have it: at a server within 30 minutes, from a server they hold at any time | It says what an admin once approved. A newer fact about an account undoes it. For a passkey, that's removing it, or `start-over` |
 | **The line key** | Everything | |
