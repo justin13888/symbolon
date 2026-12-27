@@ -123,21 +123,27 @@ func (r *room) track(conn net.Conn, state http.ConnState) {
 	}
 }
 
-// admit gives a stranger that proved itself one of the peer's places, or returns false if there's none left.
-func (r *room) admit(conn net.Conn, from *peer) bool {
+// What admit fails with. Only errFull is the peer's own doing: strangers took the place of a connection with errEvicted.
+var (
+	errFull    = errors.New("it holds too many links")
+	errEvicted = errors.New("strangers took its place before its proof was checked")
+)
+
+// admit gives a stranger that proved itself one of the peer's places.
+func (r *room) admit(conn net.Conn, from *peer) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	i := r.find(conn)
-	if i < 0 { // it lost its place meanwhile
-		return false
+	if i < 0 {
+		return errEvicted
 	}
 	if r.held[i].from != from {
 		if r.count(from) >= maxEach {
-			return false
+			return errFull
 		}
 		r.held[i].from = from
 	}
-	return true
+	return nil
 }
 
 // count returns how many connections a peer has, or strangers if it's nil. The caller holds mu, as for find and drop.

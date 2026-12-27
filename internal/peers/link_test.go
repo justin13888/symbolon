@@ -223,6 +223,49 @@ func TestStrangersMakeRoom(t *testing.T) {
 	}
 }
 
+// TestEvictedPeerIsNotBlamed has strangers take a peer's place after it sent its proof, and before that's checked.
+func TestEvictedPeerIsNotBlamed(t *testing.T) {
+	first, second := testkit.Configs(t)
+	home := prepare(t, first)
+	server, err := home.Server()
+	check(t, err)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	check(t, err)
+	address, inner := listener.Addr().String(), server.Handler
+	answered := make(chan int, 1)
+	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			inner.ServeHTTP(w, r)
+			return
+		}
+		for range maxStrangers {
+			conn, err := tls.Dial("tcp", address, &tls.Config{InsecureSkipVerify: true})
+			if err != nil {
+				t.Error(err)
+				break
+			}
+			defer conn.Close() //nolint:errcheck // a test
+		}
+		seen := httptest.NewRecorder()
+		inner.ServeHTTP(seen, r)
+		answered <- seen.Code
+	})
+	go func() { _ = server.ServeTLS(listener, "", "") }()
+	t.Cleanup(func() { _ = server.Close() })
+	l, err := dial(t.Context(), address, second.Peers[0].Key)
+	check(t, err)
+	defer l.conn.Close() //nolint:errcheck // a test
+	if _, err = l.exchange(t.Context(), http.MethodPost, callerProof(t, second.Issuer, second.Link.Key, l.bound), []byte("{}")); err == nil {
+		t.Error("it kept its place, so this tests nothing")
+	}
+	if got := <-answered; got != http.StatusServiceUnavailable {
+		t.Errorf("its message was read without a place: status %d", got)
+	}
+	if refused(t, home) {
+		t.Error("an honest peer is blamed for what strangers did")
+	}
+}
+
 // TestEachPeerHasItsOwnRoom has a hostile peer prove itself on as many connections as it can. Another one still gets in.
 func TestEachPeerHasItsOwnRoom(t *testing.T) {
 	all := testkit.Servers(t, 3)
@@ -241,9 +284,15 @@ func TestEachPeerHasItsOwnRoom(t *testing.T) {
 		check(t, err)
 		held = append(held, link)
 	}
+	if refused(t, home) {
+		t.Error("its own places count as an attack")
+	}
 	extra, err := call(hostile)
 	if resultOf(err) != Refused {
 		t.Errorf("it got one more: %v", err)
+	}
+	if !refused(t, home) {
+		t.Error("one more doesn't count as an attack")
 	}
 	if !ended(extra.conn, 5*time.Second) {
 		t.Error("the one that was refused stays open")
