@@ -120,6 +120,26 @@ key files, and prints which kinds of signing key the apps need:
 symbolon check --without-keys --config FILE
 ```
 
+**Upgrade `symbolon approve` first, then the servers one by one.** A newer `approve` works with older servers. An older one signs nothing that a newer server
+says it can't read in full, and from 0.7 on it checks that itself too.
+
+### Versions that work together
+
+**One minor version apart is supported,** between servers, between them and `approve`, on one database during a swap, and for going back. Go through each minor version in between, and have every
+server on it before any goes further.
+
+| Versions | Between servers | `approve` with a server | On one database, and back |
+| --- | --- | --- | --- |
+| 0.6.1 and 0.7 | Yes. 0.6.1 doesn't say its version, so whatever is new later waits for it | Yes, either way | Yes |
+| 0.7 and 0.8 | Yes. What only 0.8 can read waits until every server has it | 0.8's with both. 0.7's too, but for what only 0.8 can read | Yes. Once something new is used, see below |
+| 0.6.1 and 0.8 | Unsupported: `outdated` | Unsupported | No: go through 0.7 |
+
+**A mismatch never stops anyone from signing in.** It holds back what's new, and says what to upgrade:
+
+- **The portal, the metrics and the log call a server `outdated`** if it can't read all that's shared, or is more than one minor version behind. It still gets every change and block.
+- **The portal refuses a change that some server can't read yet,** and names those servers. So does `/line`.
+- **After going back** with something new in use, the older version works, and keeps what it can't read. It calls itself outdated, and changes no account that has something it can't read. Blocks and removed passkeys work.
+
 | Upgrade | What people notice |
 | --- | --- |
 | 0.6 to 0.7 | Nothing |
@@ -144,11 +164,11 @@ Apps' `redirect_uris` don't change either: those are the apps' own, and the issu
 
 ### From 0.6 to 0.7
 
-Upgrade the servers in any order. No setting changes, nobody signs in again, and no `baseline` is needed, neither now nor after going back to 0.6.1.
+Upgrade `symbolon approve`, then the servers in any order. No setting changes, nobody signs in again, and no `baseline` is needed, neither now nor after going back to 0.6.1.
 
 **0.7 is the first version that can run beside a newer one with something new in it.** It passes over [lines of a later version](peers.md#lines-of-a-later-version), and an account's new field starts no
 wait. **0.6.1 can do neither:** it waits for a new `baseline` after a newer version gave an account a field that it doesn't know, and doesn't start on a database with a newer line. So upgrade every
-server to 0.7 before any goes further.
+server to 0.7 before any goes further. 0.7 holds back what's new until then: [Versions that work together](#versions-that-work-together).
 
 Only an app that strays from the standards may notice something:
 
@@ -327,11 +347,13 @@ Scrape `/metrics` on the internal port.
 | `symbolon_events_total{event}` | Security events since the start. Each is also a JSON log line with the account's ID and the client's address |
 | `symbolon_machine_secret_expires_timestamp_seconds{account}` | When the machine's last secret ends |
 | `symbolon_state_info{hash}` | Names what the server was told about accounts, passkeys and blocks. Equal on every server once they're in step |
-| `symbolon_peer_in_step{peer}` | 1 if that server had the same when it last answered |
+| `symbolon_peer_in_step{peer}` | 1 if that server had the same when it last answered, and both can read all of it |
+| `symbolon_peer_info{peer,version}` | The version that server says it runs. Empty for 0.6, or if it never answered |
 | `symbolon_peer_attempt_timestamp_seconds{peer}` | When this one last tried. If it stands still, this server is what's broken |
 | `symbolon_peer_result{peer,result}` | 1 for how that went, 0 for the rest |
 | `symbolon_waiting`, `symbolon_peer_waiting{peer}` | 1 if that server waits for `symbolon approve --baseline` |
 | `symbolon_clashes` | Accounts that can't be used, since another has the same username or email. Change one of each |
+| `symbolon_outdated` | 1 if this server has something that only a later version can read, in whatever line. Upgrade it |
 | `symbolon_later_lines` | Signed lines that only a later version can read. If it isn't 0, [upgrade this server](peers.md#lines-of-a-later-version): what they say doesn't count here |
 
 | `result` | Look at |
@@ -340,6 +362,7 @@ Scrape `/metrics` on the internal port.
 | `unreachable` | The network, the firewall, or whether that server runs |
 | `unproven` | The address and `key` of that `[[peer]]`. If both are right, something else is answering for it |
 | `refused` | The other server's log: this one's key or issuer |
+| `outdated` | That server's version: upgrade it. All else went well. The event `peer_outdated` says so too |
 | `failed` | This server's log. If the facts no longer fit in a message, sign a new `baseline` ([docs/peers.md](peers.md#how-servers-talk)). The other server then says `refused` |
 
 Alert on any increase of these events:

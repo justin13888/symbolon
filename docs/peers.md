@@ -83,6 +83,10 @@ The page then waits, and goes on by itself once it's approved. The pending passk
 5. **Sign** what was shown, with a time and a random ID.
 6. **Send it to every server,** and say which took it. One that has the pending change drops it. One that didn't answer gets it from the others.
 
+**It signs nothing that it can't read in full,** since signing an account replaces all of it. It says in each request which version it is and what it can read. A server withholds a change or list that
+this one would sign without a part, and says why. The command also checks by itself, whatever the server says: a change, account or passkey with something unknown is refused. Once a server holds a line that the
+line key signed and the command can't read in full, it signs nothing until it's updated.
+
 So a change that's swapped after it was shown isn't what gets signed, and one approval can't land on another change: the signature covers the content, not a number. And one server can't keep an approved
 change from the others.
 
@@ -108,18 +112,30 @@ A server that starts asks the others first, for at most 10 seconds, so that one 
 stays, too. Once it's too much, the servers no longer hear of anything from each other, blocks included, though each still works alone. The log says that the facts no longer fit, `symbolon_peer_result` is `failed` or `refused`, and the portal shows it. **Sign a
 new `baseline`** then, which drops every earlier line but an `unblock`.
 
-**The portal lists every server by name, in lexical order,** its own among them: whether it answered, and whether it has the same facts.
+**The portal lists every server by name, in lexical order,** its own among them: whether it answered, whether it has the same facts, and which one needs an upgrade.
+
+### Servers of different versions
+
+**Each message says the sender's version and what it can read:** the version of lines, and each feature of them that came after 0.6. Only servers that proved themselves are told, and the approver. Of the answer, a
+server keeps the version if it has the form of one, and the names that it knows itself. So none of it is in the other one's words.
+
+- **"In step" means the same facts, and that both can read all of them.** One that can't is `outdated`, which is neither `refused` nor `unproven`. Facts still go both ways.
+- **A new feature waits for every server in the list.** An admin can't ask for a change that needs one before each has said that it can read it, and a signed line with it is refused. 0.6.1 says nothing, so it can't. One that lies, or
+  went back to an older version, holds back that feature and nothing else, until it's upgraded or taken out of the list.
+- **A server that has something it can't read says that it's the outdated one.** That can happen after going back. It passes the line on whole, works from what it knows, and refuses to change or remove that account, or
+  to be the source of a `baseline`: either would erase the rest.
+
+[Versions that work together](deployment.md#versions-that-work-together) has the table and the order to upgrade in.
 
 ### Lines of a later version
 
 A line starts with its version, now `symbolon-line-v2`. A server that meets a later one, in its database or from another server, passes over it: the line counts for nothing there,
-and stops none of the others. It's no attack, so it raises no `peer_refused`. The log and `symbolon approve` say so, and `symbolon_later_lines` counts those it has.
+and stops none of the others. It's no attack, so it raises no `peer_refused`. The log, the portal and `symbolon approve` say so, and `symbolon_later_lines` counts those it has.
 
 - **In the database, one is never deleted,** unless the line key changes and the new one didn't sign it.
 - **From another server, it's kept if the line key signed it,** which can be checked without understanding it. There's room for 64 of at most 16 KiB each, and they're
   passed on if they fit in the message. The rest is only passed over, and comes again after an upgrade.
-- **Two servers that each hold 64 or more show as in step, even if they hold different ones.** Each filled up in its own order, and would otherwise never be in step again.
-  So while `symbolon_later_lines` is 64 or more, "in step" says nothing about those lines: upgrade.
+- **No server is in step while it holds one,** since it can't read it. Two that each hold 64 or more may hold different ones, and count as having the same: each filled up in its own order.
 - **A line of our own version with a wrong signature is refused,** as is every line after it.
 
 0.6 can do none of this: it doesn't start with one in its table `signed`, and as a peer it stops at the first. So 0.7 keeps those it's sent in another table, and sends them in another field. The two
@@ -130,11 +146,13 @@ are never in step then, which is true: 0.6 lacks something.
 1. **A line keeps its three parts,** version, content and signature, with "." between them, and its version is the signature's purpose. Otherwise an older server can't tell who signed it.
 2. **What restricts someone never travels as a field that an older version ignores.** That version would let the person in, and every monitor would be green. It gets a new line version, which
    an older server passes over, and says so. A field may be added only if ignoring it lets nobody in who should stay out.
+   Either is a feature, listed in `internal/facts/reads.go`: a test fails for a field that isn't.
 3. **A new scheme for signatures gets a new line version,** so that nobody takes its lines for forged ones.
 4. **A version that can read lines of the table `later` must verify them first.** Only their signature was checked, not whom they're for.
 5. **Nothing writes a new version until every server in the list can read it,** and the release before can still run on the same database.
 
-**A new field of an account** starts no wait for a baseline, since the saved hash covers accounts as they're stored. An older version neither shows nor uses it, and rule 2 decides whether that's safe.
+**A new field of an account** starts no wait for a baseline, since the saved hash covers accounts as they're stored. An older version doesn't use it, and rule 2 decides whether that's safe. From 0.7 on, one notices the
+field and leaves that account alone.
 
 ### Which servers get a portal
 
@@ -173,6 +191,8 @@ blocked stays.
 | It shows the approver an old account as the present one | Nothing, if another server answers | The newest signed fact of all is shown. With no other answer, its date tells |
 | **It has a portal, and shows its own passkey there as someone's new one** | **Get in as that person, everywhere, if an admin approves it** | Only by an approval. No server can prove whose passkey it is, so approve one only while that person is asking, and give no portal to a server you trust less |
 | It offers a `baseline`, sends an old one, or pretends to wait | Nothing | One is signed only when it's asked for, from the server that was chosen, after every difference was shown. An old one ends no wait. By not answering it can stop one from being made, until it's left out |
+| It lies about its version, or about what it can read | Hold back what's new, until it's taken out of the list | A change that needs nothing new asks for none of that. Saying that it can read everything only means that it ignores a part itself |
+| It says that the approver, or itself, can't read a change | Hold back what waits on it, or a `baseline`, until it's left out | Only the line key's own lines can stop the command for all |
 | It has its sessions carry a message, or its wait a strange ID | Nothing | A browser's name is one that we know, an app one that the account may use, and a wait's ID has one form |
 | It's the server chosen for a `baseline` | Add an account or passkey, if an admin says yes to a difference that they shouldn't | What another server doesn't have, or has otherwise, is asked by itself |
 | It floods the others | Use the space for 16 blocks an account, hide a real one among them, and keep a fifth of a processor busy | "And more" keeps the account blocked until an admin lifts that too. A message has at most 2 MiB and 40,000 commas, so it can't fill the memory. A server handles one call at a time from each other one, which then waits four times as long as that took, and checks no more signatures after one of our version that's wrong. It keeps 64 lines that only a later version can read, and none that the line key didn't sign |
