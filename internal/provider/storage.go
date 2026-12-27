@@ -74,7 +74,6 @@ func (s *storage) CreateAuthRequest(ctx context.Context, r *oidc.AuthRequest, hi
 		Challenge:   r.CodeChallenge,
 		Silent:      slices.Contains(r.Prompt, oidc.PromptNone),
 		Person:      hint,
-		Created:     time.Now().UnixMilli(),
 		MaxAge:      r.MaxAge,
 		Pushed:      about.Pushed,
 		Key:         about.Key,

@@ -25,9 +25,6 @@ type Request struct {
 	Key    string `json:"key,omitempty"`
 	// Silent means the app wants an answer without showing a page.
 	Silent bool `json:"silent"`
-	// Created is when the request arrived, in Unix milliseconds. Only version 0.4 and older read it: without it, they'd take
-	// any sign-in for a fresh one, during a swap or after a rollback.
-	Created int64 `json:"created"`
 	// MaxAge is how many seconds ago the passkey may have been used, unless it was for this very request. The library makes
 	// it 0 for prompt=login.
 	MaxAge *uint `json:"max_age"`
