@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"time"
 
 	"github.com/justin13888/symbolon/internal/config"
+	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
@@ -104,6 +106,11 @@ func apart(t *testing.T, c *config.Config, peer string) (public, link string, pe
 
 // call sends one message to a server's link as its peer, and returns the status, or 0 if the link broke.
 func call(ctx context.Context, address, issuer string, key *hybrid.PrivateKey, body []byte) int {
+	return stay(ctx, address, issuer, key, body, nil)
+}
+
+// stay is call, but then runs hold, if there's one, and keeps the link until the other end closes it.
+func stay(ctx context.Context, address, issuer string, key *hybrid.PrivateKey, body []byte, hold func()) int {
 	conn, err := (&tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true}}).DialContext(ctx, "tcp", address)
 	if err != nil {
 		return 0
@@ -122,7 +129,98 @@ func call(ctx context.Context, address, issuer string, key *hybrid.PrivateKey, b
 		return 0
 	}
 	_, _ = io.Copy(io.Discard, response.Body)
+	if hold != nil {
+		hold()
+		_, _ = conn.Read(make([]byte, 1))
+	}
 	return response.StatusCode
+}
+
+// TestBlockArrivesThroughAFlood has a hostile server and strangers hold all the connections they can get, at both of the others. A
+// block made at one still reaches the other within the minute that docs/peers.md promises.
+func TestBlockArrivesThroughAFlood(t *testing.T) {
+	t.Parallel()
+	all := testkit.Servers(t, 3)
+	home, hostile, honest := all[0], all[1], all[2]
+	for _, c := range []*config.Config{home, honest} {
+		c.Listen, c.InternalListen, c.Link.Listen = free(t), free(t), free(t)
+	}
+	sites := []*site{}
+	for _, c := range []*config.Config{home, honest} {
+		for _, p := range c.Peers {
+			switch p.Address = "127.0.0.1:1"; p.Issuer {
+			case home.Issuer:
+				p.Address = home.Link.Listen
+			case honest.Issuer:
+				p.Address = honest.Link.Listen
+			}
+		}
+		sites = append(sites, &site{run(t, c), c})
+	}
+	sites[1].seed(t)
+	ctx, stop := context.WithCancel(t.Context())
+	var running sync.WaitGroup
+	defer running.Wait()
+	defer stop()
+	for _, s := range sites {
+		running.Go(func() {
+			if err := s.Run(ctx); err != nil && ctx.Err() == nil {
+				t.Error(err)
+			}
+		})
+	}
+	knows := func(is func(facts.Set) bool) func() bool {
+		return func() bool {
+			known, _, _, err := sites[0].store.Facts(t.Context())
+			return err == nil && is(known)
+		}
+	}
+	synced := knows(func(known facts.Set) bool { return len(known.Lines) > 0 })
+	wait(t, func() bool {
+		sites[1].peers.Changed() // whichever started first found nobody
+		return synced()
+	})
+
+	stranger, err := hybrid.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var holding atomic.Int64
+	for _, address := range []string{home.Link.Listen, honest.Link.Listen} {
+		for i := range 88 {
+			issuer, key := "https://auth9.example.com", stranger
+			if i < 8 {
+				issuer, key = hostile.Issuer, hostile.Link.Key
+			}
+			running.Go(func() {
+				for ctx.Err() == nil {
+					held := false
+					stay(ctx, address, issuer, key, []byte("{}"), func() { held = true; holding.Add(1) })
+					if held {
+						holding.Add(-1)
+					}
+					time.Sleep(time.Second)
+				}
+			})
+		}
+	}
+	wait(t, func() bool { return holding.Load() >= 100 }) // of the 64 that strangers get at each
+	time.Sleep(3 * time.Second)                           // so that they try for the last ones too
+	if err := sites[1].store.Block(t.Context(), "2"); err != nil {
+		t.Fatal(err)
+	}
+	sites[1].peers.Changed()
+	blocked := knows(func(known facts.Set) bool {
+		return slices.ContainsFunc(known.Refusals, func(r facts.Refusal) bool { return r.Kind == facts.Block && r.Account == "2" })
+	})
+	began := time.Now()
+	for !blocked() {
+		if time.Since(began) > time.Minute {
+			t.Fatal("the block didn't arrive")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Logf("it took %v, with %d connections held", time.Since(began), holding.Load())
 }
 
 // messages returns what costs most to read, for a limit on bytes and one on commas.
@@ -215,7 +313,7 @@ func TestHostilePeerTakesNoMemory(t *testing.T) {
 			}
 		})
 	}
-	for range 40 { // links that say nothing
+	for range 80 { // links that say nothing, more than there's room for
 		flooding.Go(func() {
 			for ctx.Err() == nil {
 				if conn, err := (&tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true}}).DialContext(ctx, "tcp", link); err == nil {

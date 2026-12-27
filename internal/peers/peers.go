@@ -20,7 +20,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/justin13888/symbolon/internal/accounts"
@@ -43,8 +42,10 @@ const (
 	maxCommas = 40_000
 	// maxHash bounds the name of a server's facts, which is kept.
 	maxHash = 2 * sha256.Size
-	// maxLinks bounds the connections to this server, most of which come from strangers if there are many.
-	maxLinks = 64
+	// maxStrangers bounds the connections to this server that haven't proven a peer's key.
+	maxStrangers = 64
+	// maxEach bounds those of one peer. An honest one has one, or two during a swap, and those that broke off take time to end.
+	maxEach = 4
 	// rest is how many times as long as a message took its sender waits for the next, for at most maxRest. So one peer gets a fifth
 	// of a processor.
 	rest, maxRest = 4, 2 * time.Second
@@ -159,6 +160,7 @@ type Peers struct {
 	store  *store.Store
 	events *telemetry.Recorder
 	links  []*peer
+	room   room
 }
 
 // peer is one other server, and how this process last fared with it.
@@ -175,7 +177,7 @@ type peer struct {
 
 // New returns what talks to the configured peers, by name.
 func New(c *config.Config, s *store.Store, events *telemetry.Recorder) *Peers {
-	p := &Peers{config: c, store: s, events: events}
+	p := &Peers{config: c, store: s, events: events, room: room{idle: idleTimeout, life: linkTimeout}}
 	for _, one := range c.Peers {
 		p.links = append(p.links, &peer{Peer: one, changed: make(chan struct{}, 1), serving: make(chan struct{}, 1)})
 	}
@@ -482,20 +484,15 @@ func (p *Peers) Server() (*http.Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /facts", p.prove)
 	mux.HandleFunc("POST /facts", p.receive)
-	var open atomic.Int64
-	count := func(conn net.Conn, state http.ConnState) {
-		switch state {
-		case http.StateNew:
-			if open.Add(1) > maxLinks {
-				_ = conn.Close()
-			}
-		case http.StateClosed:
-			open.Add(-1)
-		}
-	}
 	var plain http.Protocols // HTTP/2 would let one connection send many requests at once
 	plain.SetHTTP1(true)
-	return &http.Server{Protocols: &plain, Addr: p.config.Link.Listen, Handler: mux, TLSConfig: secure, ReadHeaderTimeout: linkTimeout, ConnState: count, ErrorLog: log.New(quiet{}, "", 0)}, err
+	return &http.Server{
+		Protocols: &plain, Addr: p.config.Link.Listen, Handler: mux, TLSConfig: secure, ReadHeaderTimeout: linkTimeout, ErrorLog: log.New(quiet{}, "", 0),
+		ConnState: p.room.track,
+		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
+			return context.WithValue(ctx, connKey{}, conn)
+		},
+	}, err
 }
 
 // prove signs the connection, so that the caller knows who is at this end.
@@ -522,6 +519,18 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 		p.events.Record(ctx, telemetry.PeerRefused, "error", err)
 		http.Error(w, "refused", http.StatusForbidden)
 		return
+	}
+	if conn, tracked := ctx.Value(connKey{}).(net.Conn); tracked {
+		if err := p.room.admit(conn, from); err != nil {
+			if errors.Is(err, errEvicted) {
+				slog.WarnContext(ctx, "a peer's connection was lost", "peer", from.Name(), "error", err)
+			} else {
+				p.events.Record(ctx, telemetry.PeerRefused, "peer", from.Name(), "error", err)
+			}
+			w.Header().Set("Connection", "close")
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
 	}
 	// One at a time from each, so that many can't fill the memory together.
 	select {

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"log/slog"
 	"math/big"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
@@ -162,39 +164,202 @@ func TestHandshakesStayOutOfTheLog(t *testing.T) {
 	}
 }
 
-// TestTooManyLinks has strangers hold as many connections as they like. More are closed at once, and those that end make room.
-func TestTooManyLinks(t *testing.T) {
+// open serves a server's link as Run does, and returns the address.
+func open(t *testing.T, p *Peers) string {
+	t.Helper()
+	server, err := p.Server()
+	check(t, err)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	check(t, err)
+	go func() { _ = server.ServeTLS(listener, "", "") }()
+	t.Cleanup(func() { _ = server.Close() })
+	return listener.Addr().String()
+}
+
+// stranger connects without proving anything.
+func stranger(t *testing.T, address string) net.Conn {
+	t.Helper()
+	conn, err := tls.Dial("tcp", address, &tls.Config{InsecureSkipVerify: true})
+	check(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+// ended reports whether the other end closes a connection within a time.
+func ended(conn net.Conn, within time.Duration) bool {
+	_ = conn.SetReadDeadline(time.Now().Add(within))
+	_, err := conn.Read(make([]byte, 1))
+	late, ok := errors.AsType[net.Error](err)
+	return err != nil && (!ok || !late.Timeout())
+}
+
+// TestStrangersMakeRoom has strangers hold as many connections as they can. The oldest makes room for a peer, and only that one.
+func TestStrangersMakeRoom(t *testing.T) {
+	first, second := testkit.Configs(t)
+	address := open(t, prepare(t, first))
+	var held []net.Conn
+	for range maxStrangers {
+		held = append(held, stranger(t, address))
+	}
+	link, err := dial(t.Context(), address, second.Peers[0].Key)
+	if err != nil {
+		t.Fatalf("a peer isn't let in: %v", err)
+	}
+	defer link.conn.Close() //nolint:errcheck // a test
+	if !ended(held[0], 5*time.Second) {
+		t.Error("the oldest is still there, so there's no limit")
+	}
+	if ended(held[1], 100*time.Millisecond) {
+		t.Error("more than one had to go")
+	}
+	// Once it has proven itself, no number of strangers takes its place.
+	proof := callerProof(t, second.Issuer, second.Link.Key, link.bound)
+	for range 2 {
+		_, err = link.exchange(t.Context(), http.MethodPost, proof, []byte("{}"))
+		check(t, err)
+		for range maxStrangers + 1 {
+			stranger(t, address)
+		}
+	}
+}
+
+// TestEvictedPeerIsNotBlamed has strangers take a peer's place after it sent its proof, and before that's checked.
+func TestEvictedPeerIsNotBlamed(t *testing.T) {
 	first, second := testkit.Configs(t)
 	home := prepare(t, first)
 	server, err := home.Server()
 	check(t, err)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	check(t, err)
+	address, inner := listener.Addr().String(), server.Handler
+	answered := make(chan int, 1)
+	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			inner.ServeHTTP(w, r)
+			return
+		}
+		for range maxStrangers {
+			conn, err := tls.Dial("tcp", address, &tls.Config{InsecureSkipVerify: true})
+			if err != nil {
+				t.Error(err)
+				break
+			}
+			defer conn.Close() //nolint:errcheck // a test
+		}
+		seen := httptest.NewRecorder()
+		inner.ServeHTTP(seen, r)
+		answered <- seen.Code
+	})
 	go func() { _ = server.ServeTLS(listener, "", "") }()
-	defer server.Close() //nolint:errcheck // a test
-	var held []net.Conn
-	for range maxLinks {
-		conn, err := tls.Dial("tcp", listener.Addr().String(), &tls.Config{InsecureSkipVerify: true})
+	t.Cleanup(func() { _ = server.Close() })
+	l, err := dial(t.Context(), address, second.Peers[0].Key)
+	check(t, err)
+	defer l.conn.Close() //nolint:errcheck // a test
+	if _, err = l.exchange(t.Context(), http.MethodPost, callerProof(t, second.Issuer, second.Link.Key, l.bound), []byte("{}")); err == nil {
+		t.Error("it kept its place, so this tests nothing")
+	}
+	if got := <-answered; got != http.StatusServiceUnavailable {
+		t.Errorf("its message was read without a place: status %d", got)
+	}
+	if refused(t, home) {
+		t.Error("an honest peer is blamed for what strangers did")
+	}
+}
+
+// TestEachPeerHasItsOwnRoom has a hostile peer prove itself on as many connections as it can. Another one still gets in.
+func TestEachPeerHasItsOwnRoom(t *testing.T) {
+	all := testkit.Servers(t, 3)
+	home, hostile, honest := prepare(t, all[0]), all[1], all[2]
+	address, key := open(t, home), all[0].Link.Key.Public()
+	call := func(from *config.Config) (*link, error) {
+		link, err := dial(t.Context(), address, key)
 		check(t, err)
-		held = append(held, conn)
+		t.Cleanup(func() { _ = link.conn.Close() })
+		_, err = link.exchange(t.Context(), http.MethodPost, callerProof(t, from.Issuer, from.Link.Key, link.bound), []byte("{}"))
+		return link, err
 	}
-	reach := func() error {
-		link, err := dial(t.Context(), listener.Addr().String(), second.Peers[0].Key)
-		if err == nil {
-			_ = link.conn.Close()
+	var held []*link
+	for range maxEach {
+		link, err := call(hostile)
+		check(t, err)
+		held = append(held, link)
+	}
+	if refused(t, home) {
+		t.Error("its own places count as an attack")
+	}
+	extra, err := call(hostile)
+	if resultOf(err) != Refused {
+		t.Errorf("it got one more: %v", err)
+	}
+	if !refused(t, home) {
+		t.Error("one more doesn't count as an attack")
+	}
+	if !ended(extra.conn, 5*time.Second) {
+		t.Error("the one that was refused stays open")
+	}
+	_, err = call(honest)
+	check(t, err)
+	// Those that end make room.
+	_ = held[0].conn.Close()
+	for began := time.Now(); ; time.Sleep(100 * time.Millisecond) {
+		if _, err = call(hostile); err == nil {
+			break
 		}
-		return err
-	}
-	if reach() == nil {
-		t.Error("one more is let in")
-	}
-	for _, conn := range held {
-		_ = conn.Close()
-	}
-	for began := time.Now(); reach() != nil; time.Sleep(10 * time.Millisecond) {
-		if time.Since(began) > 5*time.Second {
-			t.Fatal("those that ended make no room")
+		if time.Since(began) > 10*time.Second {
+			t.Fatal("one that ended makes no room")
 		}
+	}
+}
+
+// TestNoLinkStays has a peer and strangers keep a connection in every way there is. None outlasts the limits.
+func TestNoLinkStays(t *testing.T) {
+	const short, long = 300 * time.Millisecond, time.Minute
+	proven := func(t *testing.T, l *link, c *config.Config) {
+		_, err := l.exchange(t.Context(), http.MethodPost, callerProof(t, c.Issuer, c.Link.Key, l.bound), []byte("{}"))
+		check(t, err)
+	}
+	ask := func(conn net.Conn) { _, _ = conn.Write([]byte("GET /facts HTTP/1.1\r\nHost: peer\r\n\r\n")) }
+	for name, tt := range map[string]struct {
+		idle, life time.Duration
+		stay       func(t *testing.T, l *link, c *config.Config)
+	}{
+		"a stranger is idle": {short, long, func(*testing.T, *link, *config.Config) {}},
+		"a peer is idle":     {short, long, proven},
+		"a stranger asks all the time": {long, short, func(t *testing.T, l *link, _ *config.Config) {
+			go func() {
+				for t.Context().Err() == nil {
+					ask(l.conn)
+					time.Sleep(short / 10)
+				}
+			}()
+		}},
+		"a stranger never ends its request": {short, 2 * short, func(_ *testing.T, l *link, _ *config.Config) {
+			_, _ = l.conn.Write([]byte("GET /facts HTTP/1.1\r\n"))
+		}},
+		"a peer never ends its message": {short, 2 * short, func(t *testing.T, l *link, c *config.Config) {
+			r, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://peer/facts", nil)
+			r.Header = callerProof(t, c.Issuer, c.Link.Key, l.bound)
+			r.Header.Set("Content-Length", "100")
+			_, _ = l.conn.Write([]byte("POST /facts HTTP/1.1\r\nHost: peer\r\n"))
+			_ = r.Header.Write(l.conn)
+			_, _ = l.conn.Write([]byte("\r\n{"))
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			first, second := testkit.Configs(t)
+			home := prepare(t, first)
+			home.room.idle, home.room.life = tt.idle, tt.life
+			l, err := dial(t.Context(), open(t, home), second.Peers[0].Key)
+			check(t, err)
+			defer l.conn.Close() //nolint:errcheck // a test
+			tt.stay(t, l, second)
+			_ = l.conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+			_, err = io.Copy(io.Discard, l.conn)
+			if late, ok := errors.AsType[net.Error](err); ok && late.Timeout() {
+				t.Error("it's still there")
+			}
+		})
 	}
 }
 
