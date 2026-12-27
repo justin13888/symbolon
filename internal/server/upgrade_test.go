@@ -101,7 +101,7 @@ func (o *old) stop() {
 // wait fails if something doesn't come true soon.
 func wait(t *testing.T, is func() bool) {
 	t.Helper()
-	for range 200 {
+	for range 600 {
 		if is() {
 			return
 		}
@@ -169,12 +169,12 @@ func (o *old) passkey(who string) *testkit.Passkey {
 	return key
 }
 
-// block has an admin keep someone out.
-func (b *browser) block(person string, key *testkit.Passkey) {
+// block has an admin keep someone out, at one of the portals.
+func (b *browser) block(portal, person string, key *testkit.Passkey) {
 	b.t.Helper()
-	in := b.prove(testkit.Portal, "block", person, key)
+	in := b.prove(portal, "block", person, key)
 	in["person"] = person
-	if status := b.post(testkit.Portal+"/api/people/block", in, nil); status != http.StatusOK {
+	if status := b.post(portal+"/api/people/block", in, nil); status != http.StatusOK {
 		b.t.Fatalf("blocking %s: %d", person, status)
 	}
 }
@@ -278,9 +278,9 @@ func (s *site) waiting(t *testing.T) bool {
 	return wait != ""
 }
 
-// TestUpgradeWithTheRealThing goes from an older version to this one, with both running for a while, back, and up again. OLD_SYMBOLON
-// holds paths of older versions' binaries, with ":" between them. With DUMP=1 it also writes testdata for TestUpgrade.
-func TestUpgradeWithTheRealThing(t *testing.T) {
+// TestUpgradeFromAReplica goes from a version before 0.6 to this one, with both running for a while, back, and up again. OLD_SYMBOLON
+// holds paths of older versions' binaries, with ":" between them. With DUMP=1 it also writes testdata for TestUpgrade, which CI runs.
+func TestUpgradeFromAReplica(t *testing.T) {
 	binaries := filepath.SplitList(os.Getenv("OLD_SYMBOLON"))
 	if len(binaries) == 0 {
 		t.Skip("OLD_SYMBOLON names no older version")
@@ -301,7 +301,7 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 			adas, bens, cyds, dees := o.passkey("ada"), o.passkey("ben"), o.passkey("cyd"), o.passkey("dee")
 			ada := o.browse()
 			ada.signIn(testkit.Portal, adas)
-			ada.block("3", adas)
+			ada.block(testkit.Portal, "3", adas)
 			ada.signIn(testkit.Issuer, adas)
 			ada.signIn(testkit.Portal, adas)
 			wait(t, func() bool { return signsIn(t, o, testkit.Other, bens) }) // the replica has its copy
@@ -326,7 +326,7 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 			// What the old one still does counts, though a list was fetched before it did.
 			still, _ := baseline(t, func() {
 				ada.client.Transport = o
-				ada.block("4", adas)
+				ada.block(testkit.Portal, "4", adas)
 				o.save("2", "benjamin", "")
 			}, first, second)
 			if !still {

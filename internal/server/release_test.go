@@ -1,0 +1,367 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"math/rand/v2"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/config"
+	"github.com/justin13888/symbolon/internal/facts"
+	"github.com/justin13888/symbolon/internal/testkit"
+)
+
+// versions returns the binary of the last release, which `mise run last-release` fetches, and one of this version.
+func versions(t *testing.T) (released, this string) {
+	t.Helper()
+	if released = os.Getenv("RELEASED"); released == "" {
+		t.Skip("RELEASED names no binary of the last release")
+	}
+	this = filepath.Join(t.TempDir(), "symbolon")
+	if out, err := exec.Command("go", "build", "-o", this, "../../cmd/symbolon").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	return released, this
+}
+
+// process is a server of either version, on its own.
+type process struct {
+	t                *testing.T
+	portal           string // its URL
+	public, internal string // addresses
+	running          *exec.Cmd
+}
+
+// launch starts two servers that are peers, on the databases of testkit's configurations, each with a binary.
+func launch(t *testing.T, binaries [2]string, configs ...*config.Config) (both [2]*process) {
+	t.Helper()
+	// Each has an address of its own, as Linux allows, so that no connection from here can have taken its ports.
+	hosts := [2]string{}
+	for i := range hosts {
+		hosts[i] = fmt.Sprintf("127.%d.%d.%d", 1+rand.IntN(254), rand.IntN(256), 1+rand.IntN(254))
+	}
+	for i, c := range configs {
+		p := &process{t: t, portal: c.Portal.URL, public: hosts[i] + ":8080", internal: hosts[i] + ":9090"}
+		raw, err := os.ReadFile(strings.TrimSuffix(c.Database, ".db") + ".toml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.NewReplacer("peer.invalid", hosts[1-i], "[link]\n", fmt.Sprintf("[link]\nlisten = \"%s:9443\"\n", hosts[i])).Replace(string(raw))
+		path := filepath.Join(t.TempDir(), "config.toml")
+		if err := os.WriteFile(path, fmt.Appendf(nil, "listen = %q\ninternal_listen = %q\n%s", p.public, p.internal, text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		log := &bytes.Buffer{}
+		p.running = exec.Command(binaries[i], "serve", "--config", path)
+		p.running.Stdout, p.running.Stderr = log, log
+		if err := p.running.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			p.stop()
+			if t.Failed() {
+				lines := slices.DeleteFunc(strings.SplitAfter(log.String(), "\n"), func(line string) bool { return strings.Contains(line, "weaker than") })
+				t.Logf("%s at %s:\n%s", binaries[i], p.portal, strings.Join(lines, ""))
+			}
+		})
+		both[i] = p
+	}
+	for _, p := range both {
+		wait(t, func() bool { return p.ask("/healthz") != "" })
+	}
+	return both
+}
+
+// stop ends it, as a deploy does in the end.
+func (p *process) stop() {
+	_ = p.running.Process.Kill()
+	_ = p.running.Wait()
+}
+
+// ask returns what the internal port answers, with a line break, or nothing if it doesn't.
+func (p *process) ask(path string) string {
+	response, err := http.Get("http://" + p.internal + path)
+	if err != nil {
+		return ""
+	}
+	defer response.Body.Close() //nolint:errcheck // a test
+	body, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK {
+		return ""
+	}
+	return string(body) + "\n"
+}
+
+// RoundTrip reaches it by name, as its proxy does.
+func (p *process) RoundTrip(r *http.Request) (*http.Response, error) {
+	in := r.Clone(r.Context())
+	in.Host, in.URL.Scheme, in.URL.Host = r.URL.Host, "http", p.public
+	response, err := http.DefaultTransport.RoundTrip(in)
+	if err == nil {
+		response.Request = r
+	}
+	return response, err
+}
+
+// browse returns a new browser.
+func (p *process) browse() *browser {
+	jar, _ := cookiejar.New(nil)
+	return &browser{p.t, &http.Client{Transport: p, Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+// approval runs one version's `symbolon approve` with every server, and returns what it shows.
+func approval(t *testing.T, binary string, servers [2]*process, more ...string) (shown []map[string]any) {
+	t.Helper()
+	key := filepath.Join(t.TempDir(), "line.key")
+	if err := os.WriteFile(key, []byte(testkit.LineKey().Encode()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := append([]string{"approve", "--key", key}, more...)
+	for _, p := range servers {
+		portal, _ := url.Parse(p.portal)
+		tunnel := httptest.NewServer(&httputil.ReverseProxy{Transport: p, Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(portal) }})
+		defer tunnel.Close()
+		args = append(args, "--server", p.portal+"="+tunnel.URL)
+	}
+	command, said := exec.Command(binary, args...), &bytes.Buffer{}
+	command.Stderr = said
+	out, err := command.Output()
+	if err != nil || strings.Contains(said.String(), "didn't") || strings.Contains(said.String(), "refused") || strings.Contains(said.String(), "NO EFFECT") {
+		t.Fatalf("%s %q: %v: %s", binary, more, err, said)
+	}
+	if slices.Contains(more, "--show") {
+		if err := json.Unmarshal(out, &shown); err != nil {
+			t.Fatalf("%v in %s", err, out)
+		}
+	}
+	return shown
+}
+
+// approves signs the only thing that waits.
+func approves(t *testing.T, binary string, servers [2]*process, more ...string) {
+	t.Helper()
+	shown := approval(t, binary, servers, append(more, "--show")...)
+	if len(shown) != 1 {
+		t.Fatalf("%d things wait: %v", len(shown), shown)
+	}
+	approval(t, binary, servers, append(more, "--approve", shown[0]["hash"].(string))...)
+}
+
+// join gives someone an account, and a passkey that one version's command approves.
+func join(t *testing.T, binary string, servers [2]*process, id, name string) *testkit.Passkey {
+	t.Helper()
+	account := &accounts.Account{ID: id, Username: name, Name: name, Email: name + "@example.com", Admin: name == "ada", Apps: map[string][]string{"notes": {"reader"}}}
+	b := servers[0].browse()
+	if status := b.paste(testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: account}).Text); status != http.StatusOK {
+		t.Fatalf("an account for %s: %d", name, status)
+	}
+	status, key := b.join(b.invite(name, false))
+	if status != http.StatusOK {
+		t.Fatalf("a passkey for %s: %d", name, status)
+	}
+	approves(t, binary, servers)
+	return key
+}
+
+// agree waits until both servers say that they're in step, and fails if either waits for a baseline.
+func agree(t *testing.T, servers [2]*process) {
+	t.Helper()
+	for i, peer := range []string{testkit.Other, testkit.Issuer} {
+		inStep := fmt.Sprintf("symbolon_peer_in_step{peer=%q} 1\n", strings.TrimPrefix(peer, "https://"))
+		wait(t, func() bool { return strings.Contains(servers[i].ask("/metrics"), inStep) })
+	}
+	atEase(t, servers)
+}
+
+// atEase fails if a server waits for a baseline.
+func atEase(t *testing.T, servers [2]*process) {
+	t.Helper()
+	for _, p := range servers {
+		if !strings.Contains(p.ask("/metrics"), "symbolon_waiting 0\n") {
+			t.Errorf("%s waits for a baseline", p.portal)
+		}
+	}
+}
+
+// TestUpgradeWithTheRealThing swaps the last release for this version, with both on the same databases for a while, goes back, and up
+// again. Nobody signs in again, whoever is kept out stays out, and it takes no baseline.
+func TestUpgradeWithTheRealThing(t *testing.T) {
+	released, this := versions(t)
+	a, b := testkit.Configs(t)
+	old := launch(t, [2]string{released, released}, a, b)
+	version, _, _ := strings.Cut(os.Getenv("RELEASE"), "@")
+	if !strings.Contains(old[0].ask("/metrics"), fmt.Sprintf("symbolon_build_info{version=%q} 1\n", version)) {
+		t.Fatalf("that isn't %q", version)
+	}
+	keys := map[string]*testkit.Passkey{}
+	for id, name := range map[string]string{"1": "ada", "2": "ben", "3": "cyd", "4": "dee"} {
+		keys[name] = join(t, released, old, id, name)
+	}
+	ada, app := old[0].browse(), old[0].browse()
+	ada.signIn(testkit.Portal, keys["ada"])
+	ada.block(testkit.Portal, "3", keys["ada"])
+	_, session := app.signIn(testkit.Issuer, keys["ada"])
+	held := trade(t, old[0], testkit.Secret, "code", app.open(app.begin(), session))
+	agree(t, old)
+	// signedIn fails unless the app still works at every one, with what another one gave it, and the browser needs no passkey.
+	signedIn := func(when string, at ...*process) {
+		t.Helper()
+		for _, p := range at {
+			if status, _ := about(t, p, held.Access); status != http.StatusOK {
+				t.Errorf("%s, an access token gets %d", when, status)
+			}
+			next := trade(t, p, testkit.Secret, "grant_type", "refresh_token", "refresh_token", held.Refresh)
+			if next.Access == "" || next.Refresh == "" {
+				t.Fatalf("%s, a refresh token gets %+v", when, next)
+			}
+			held = next
+			app.client.Transport = p
+			app.open(app.begin(), session)
+		}
+	}
+
+	// Beside each other.
+	now := launch(t, [2]string{this, this}, a, b)
+	atEase(t, now)
+	for _, both := range [][2]*process{old, now} {
+		everyone(t, "during the swap", keys, "ada ben dee", both[0], both[1])
+	}
+	signedIn("during the swap", now[0], old[0], now[0])
+	ada.block(testkit.Portal, "4", keys["ada"])
+	if signsIn(t, now[0], testkit.Issuer, keys["dee"]) {
+		t.Error("whom the old one blocks gets in at the new one")
+	}
+	ada.client.Transport = now[0]
+	ada.block(testkit.Portal, "2", keys["ada"])
+	if signsIn(t, old[0], testkit.Issuer, keys["ben"]) {
+		t.Error("whom the new one blocks gets in at the old one")
+	}
+	unblock := func(who string) {
+		t.Helper()
+		if status := ada.post(testkit.Portal+"/api/changes/suggest", fields{"unblock": who}, nil); status != http.StatusOK {
+			t.Fatalf("asking to unblock %s: %d", who, status)
+		}
+	}
+	unblock("2")
+	approves(t, this, now)
+	if !signsIn(t, old[0], testkit.Issuer, keys["ben"]) {
+		t.Error("whom the new one lets in again is kept out at the old one")
+	}
+	t.Run("both busy", func(t *testing.T) {
+		for i := range 8 {
+			t.Run(fmt.Sprint(i), func(t *testing.T) {
+				t.Parallel()
+				for range 20 {
+					if !signsIn(t, [][2]*process{old, now}[i%2][0], testkit.Issuer, keys["ben"]) {
+						t.Error("a sign-in failed")
+					}
+				}
+			})
+		}
+	})
+	agree(t, old)
+	agree(t, now)
+
+	// The new one alone, then back.
+	old[0].stop()
+	old[1].stop()
+	keys["eve"] = join(t, this, now, "5", "eve")
+	agree(t, now)
+	everyone(t, "after the upgrade", keys, "ada ben eve", now[0], now[1])
+	signedIn("after the upgrade", now[0])
+	now[0].stop()
+	now[1].stop()
+	old = launch(t, [2]string{released, released}, a, b)
+	agree(t, old)
+	everyone(t, "after going back", keys, "ada ben eve", old[0], old[1])
+	signedIn("after going back", old[0])
+	ada.client.Transport = old[0]
+	unblock("4")
+	approves(t, released, old)
+	agree(t, old)
+	old[0].stop()
+	old[1].stop()
+
+	now = launch(t, [2]string{this, this}, a, b)
+	agree(t, now)
+	everyone(t, "up again", keys, "ada ben dee eve", now[0], now[1])
+	signedIn("up again", now[0])
+}
+
+// TestPeerOfTheRealThing has the last release and this version share facts, whichever has the first portal and whichever's command
+// approves.
+func TestPeerOfTheRealThing(t *testing.T) {
+	released, this := versions(t)
+	both := [2]string{released, this}
+	for i := range 4 {
+		binaries, approver := [2]string{both[i%2], both[1-i%2]}, both[i/2]
+		names := [2]string{"the release", "this version"}
+		t.Run(fmt.Sprintf("%s first, %s approves", names[i%2], names[i/2]), func(t *testing.T) {
+			t.Parallel()
+			a, b := testkit.Configs(t)
+			servers := launch(t, binaries, a, b)
+			keys := map[string]*testkit.Passkey{"ada": join(t, approver, servers, "1", "ada"), "ben": join(t, approver, servers, "2", "ben")}
+			agree(t, servers)
+			everyone(t, "at first", keys, "ada ben", servers[0], servers[1])
+
+			// A session at the second ends from the first.
+			ben, here, there := servers[1].browse(), servers[0].browse(), servers[1].browse()
+			_, session := ben.signIn(testkit.Other, keys["ben"])
+			here.signIn(testkit.Portal, keys["ada"])
+			wait(t, func() bool {
+				here.get(testkit.Portal + "/api/status") // which has the first ask the second again, if it's been a while
+				_, _, body := here.get(testkit.Portal + "/api/portal")
+				return strings.Contains(body, session)
+			})
+			in := here.prove(testkit.Portal, "end-session", session, keys["ada"])
+			in["session"] = session
+			if status := here.post(testkit.Portal+"/api/sessions/end", in, nil); status != http.StatusOK {
+				t.Fatalf("ending a session: %d", status)
+			}
+			wait(t, func() bool {
+				_, _, body := ben.get(testkit.Other + "/api/accounts")
+				return !strings.Contains(body, "ben@example.com")
+			})
+
+			// Someone is blocked and let in again, from the second.
+			there.signIn(testkit.Portal2, keys["ada"])
+			there.block(testkit.Portal2, "2", keys["ada"])
+			agree(t, servers)
+			everyone(t, "blocked", keys, "ada", servers[0], servers[1])
+			if status := there.post(testkit.Portal2+"/api/changes/suggest", fields{"unblock": "2"}, nil); status != http.StatusOK {
+				t.Fatalf("asking to unblock: %d", status)
+			}
+			// What reads --show finds all that it did.
+			was, is := approval(t, released, servers, "--show"), approval(t, this, servers, "--show")
+			if len(was) != 1 || len(is) != 1 {
+				t.Fatalf("the old command shows %v, and the new one %v", was, is)
+			}
+			for name := range maps.Keys(was[0]) {
+				if text, _ := is[0][name].(string); text == "" {
+					t.Errorf("--show lost %q", name)
+				}
+			}
+			approves(t, approver, servers)
+			agree(t, servers)
+			everyone(t, "unblocked", keys, "ada ben", servers[0], servers[1])
+
+			approves(t, approver, servers, "--baseline", testkit.Portal)
+			agree(t, servers)
+			everyone(t, "after a baseline", keys, "ada ben", servers[0], servers[1])
+		})
+	}
+}

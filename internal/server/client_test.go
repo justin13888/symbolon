@@ -303,6 +303,12 @@ type tokens struct {
 // token is an app calling the token endpoint. Pairs change the parameters.
 func (s *Server) token(t *testing.T, secret string, pairs ...string) tokens {
 	t.Helper()
+	return trade(t, s, secret, pairs...)
+}
+
+// trade is token at whatever runs there.
+func trade(t *testing.T, at http.RoundTripper, secret string, pairs ...string) tokens {
+	t.Helper()
 	q := url.Values{"grant_type": {"authorization_code"}, "redirect_uri": {callback}, "code_verifier": {verifier}}
 	client := "notes"
 	for i := 0; i < len(pairs); i += 2 {
@@ -315,7 +321,10 @@ func (s *Server) token(t *testing.T, secret string, pairs ...string) tokens {
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, testkit.Issuer+"/oauth/token", strings.NewReader(q.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.SetBasicAuth(client, secret)
-	response, _ := s.RoundTrip(r)
+	response, err := at.RoundTrip(r)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var out tokens
 	if err := json.NewDecoder(response.Body).Decode(&out); err != nil {
 		t.Fatal(err)
@@ -326,9 +335,18 @@ func (s *Server) token(t *testing.T, secret string, pairs ...string) tokens {
 // userinfo returns the status and claims an access token gives.
 func (s *Server) userinfo(t *testing.T, token string) (int, fields) {
 	t.Helper()
+	return about(t, s, token)
+}
+
+// about is userinfo at whatever runs there.
+func about(t *testing.T, at http.RoundTripper, token string) (int, fields) {
+	t.Helper()
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, testkit.Issuer+"/userinfo", nil)
 	r.Header.Set("Authorization", "Bearer "+token)
-	response, _ := s.RoundTrip(r)
+	response, err := at.RoundTrip(r)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var claims fields
 	_ = json.NewDecoder(response.Body).Decode(&claims) // an error has no JSON
 	return response.StatusCode, claims

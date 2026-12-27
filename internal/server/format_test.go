@@ -13,9 +13,9 @@ import (
 )
 
 // everyone fails unless exactly these people can sign in at both servers, with the passkey they have.
-func everyone(t *testing.T, when string, keys map[string]*testkit.Passkey, want string, first, second *site) {
+func everyone(t *testing.T, when string, keys map[string]*testkit.Passkey, want string, first, second http.RoundTripper) {
 	t.Helper()
-	for name, s := range map[string]*site{testkit.Issuer: first, testkit.Other: second} {
+	for name, s := range map[string]http.RoundTripper{testkit.Issuer: first, testkit.Other: second} {
 		for who, key := range keys {
 			if in := signsIn(t, s, name, key); in != strings.Contains(want, who) {
 				t.Errorf("%s, %s signs in at %s: %v", when, who, name, in)

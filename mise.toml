@@ -18,6 +18,8 @@ golangci-lint = "2.16.0"
 [env]
 CGO_ENABLED = "0"
 HK_MISE = "1"
+# The last release and its image's digest. Change this line with each release.
+RELEASE = "v0.6.1@sha256:451d6a21aaf2d0a574147103fff2493666e9967626cec90661054d5330f13097"
 
 [hooks]
 postinstall = "hk install --mise"
@@ -45,6 +47,21 @@ description = "Run the tests"
 depends = ["ui"]
 run = "go test ./..."
 
+[tasks.last-release]
+description = "Run the last release beside this version: on one database, as a peer, approving, and after going back"
+depends = ["ui"]
+run = '''
+set -e
+image="ghcr.io/justin13888/symbolon@${RELEASE#*@}"
+gh attestation verify "oci://$image" --repo justin13888/symbolon --signer-workflow justin13888/symbolon/.github/workflows/release.yml --source-ref refs/heads/master
+engine=$(command -v docker || command -v podman)
+container=$("$engine" create "$image")
+mkdir -p bin
+"$engine" cp "$container:/symbolon" bin/released
+"$engine" rm "$container"
+RELEASED="$PWD/bin/released" go test ./internal/server -run RealThing -count 1 -v
+'''
+
 [tasks.fuzz]
 description = "Search for input that breaks what strangers and other servers send, for FUZZTIME each"
 depends = ["ui"]
@@ -55,7 +72,10 @@ listed=$(go test -list '^Fuzz' "${FUZZ:-./...}")
 targets=$(echo "$listed" | awk '/^Fuzz/ { all[n++] = $1 } /^ok/ { for (i = 0; i < n; i++) print $2, all[i]; n = 0 }')
 test -n "$targets"
 echo "$targets" | while read -r package target; do
-  go test "$package" -run '^$' -fuzz "^$target\$" -fuzztime "${FUZZTIME:-10s}" -fuzzminimizetime 10x
+  go test "$package" -run '^$' -fuzz "^$target\$" -fuzztime "${FUZZTIME:-10s}" -fuzzminimizetime 10x || {
+    git ls-files --others --exclude-standard 'internal/*/testdata/fuzz' | xargs -r tail -n +1 # what broke it, to save as a test
+    exit 1
+  }
 done
 '''
 
@@ -88,4 +108,4 @@ run = ["govulncheck ./...", "pnpm --dir ui audit --prod"]
 
 [tasks.ci]
 description = "What CI runs"
-run = ["mise run lint", "mise run test", "mise run vuln", "mise run browser"]
+run = ["mise run lint", "mise run test", "mise run fuzz", "mise run last-release", "mise run vuln", "mise run browser"]
