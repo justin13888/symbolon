@@ -9,10 +9,12 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -207,7 +209,11 @@ redirect_uris = ["http://127.0.0.1/"]
 // Passkey is a software passkey.
 type Passkey struct {
 	// Options change how it answers.
-	Options    virtualwebauthn.AuthenticatorOptions
+	Options virtualwebauthn.AuthenticatorOptions
+	// Page is what the browser says about the page besides its origin, such as "crossOrigin".
+	Page map[string]any
+	// Sign signs in place of the passkey's own ES256 key, unless it's nil.
+	Sign       func(message []byte) []byte
 	credential virtualwebauthn.Credential
 }
 
@@ -224,7 +230,7 @@ func (p *Passkey) Register(t *testing.T, origin string, options any) []byte {
 		t.Fatal(err)
 	}
 	p.Options.UserHandle = []byte(parsed.UserID)
-	return []byte(virtualwebauthn.CreateAttestationResponse(party(origin, parsed.RelyingPartyID),
+	return p.finish(t, virtualwebauthn.CreateAttestationResponse(party(origin, parsed.RelyingPartyID),
 		virtualwebauthn.NewAuthenticatorWithOptions(p.Options), p.credential, *parsed))
 }
 
@@ -235,8 +241,58 @@ func (p *Passkey) Answer(t *testing.T, origin string, options any) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return []byte(virtualwebauthn.CreateAssertionResponse(party(origin, parsed.RelyingPartyID),
+	return p.finish(t, virtualwebauthn.CreateAssertionResponse(party(origin, parsed.RelyingPartyID),
 		virtualwebauthn.NewAuthenticatorWithOptions(p.Options), p.credential, *parsed))
+}
+
+// ID returns what names the passkey.
+func (p *Passkey) ID() []byte { return p.credential.ID }
+
+// finish adds Page to an answer, and signs a sign-in's again. An attestation's signature is left wrong.
+func (p *Passkey) finish(t *testing.T, answer string) []byte {
+	t.Helper()
+	if p.Page == nil && p.Sign == nil {
+		return []byte(answer)
+	}
+	var all map[string]any
+	if err := json.Unmarshal([]byte(answer), &all); err != nil {
+		t.Fatal(err)
+	}
+	response := all["response"].(map[string]any)
+	read := func(name string) []byte {
+		raw, err := base64.RawURLEncoding.DecodeString(response[name].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	var page map[string]any
+	if err := json.Unmarshal(read("clientDataJSON"), &page); err != nil {
+		t.Fatal(err)
+	}
+	maps.Copy(page, p.Page)
+	client := []byte(text(t, page))
+	response["clientDataJSON"] = base64.RawURLEncoding.EncodeToString(client)
+	if response["signature"] != nil {
+		sum := sha256.Sum256(client)
+		message := append(read("authenticatorData"), sum[:]...)
+		sign := p.Sign
+		if sign == nil {
+			sign = p.sign
+		}
+		response["signature"] = base64.RawURLEncoding.EncodeToString(sign(message))
+	}
+	return []byte(text(t, all))
+}
+
+// sign signs with the passkey's own key.
+func (p *Passkey) sign(message []byte) []byte {
+	digest := sha256.Sum256(message)
+	signature, err := p.credential.Key.Sign(digest[:])
+	if err != nil {
+		panic(err)
+	}
+	return signature
 }
 
 // party returns the relying party a virtual passkey signs for.

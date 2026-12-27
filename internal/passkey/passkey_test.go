@@ -79,6 +79,14 @@ func TestCheck(t *testing.T) {
 		{"for another purpose", testkit.Issuer, "b", browser, nil, false},
 		{"in another browser", testkit.Issuer, "a", "other", nil, false},
 		{"without verifying the user", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Options.UserNotVerified = true }, false},
+		{"on a page that isn't embedded", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Page = map[string]any{"crossOrigin": false} }, true},
+		{"embedded in another site", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Page = map[string]any{"crossOrigin": true} }, false},
+		{"embedded in a site it names", testkit.Issuer, "a", browser, func(p *testkit.Passkey) {
+			p.Page = map[string]any{"crossOrigin": true, "topOrigin": "https://evil.example.com"}
+		}, false},
+		{"embedded in the portal", testkit.Issuer, "a", browser, func(p *testkit.Passkey) {
+			p.Page = map[string]any{"crossOrigin": true, "topOrigin": testkit.Portal}
+		}, false},
 		{"claiming another person", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Options.UserHandle = []byte("2") }, false},
 		{"claiming a machine", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Options.UserHandle = []byte("3") }, false},
 		{"claiming nobody", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Options.UserHandle = []byte("9") }, false},
