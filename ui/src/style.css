@@ -199,11 +199,15 @@ legend { padding: 0; margin-bottom: .4rem; font-weight: 600; font-size: .9rem; }
 .rows { display: grid; gap: .6rem; }
 .rows:empty { display: none; }
 .cells { display: flex; align-items: center; gap: .5rem; }
-.cells > :is(input, .tick) { flex: 1; min-width: 0; }
+.cells > :is(input, .tick, .typed) { flex: 1; min-width: 0; }
+.cells:has(> .typed) { align-items: start; }
+.typed { display: grid; gap: .2rem; }
+.app { overflow-wrap: anywhere; }
+.app code { color: var(--text); }
 fieldset > .quiet { justify-self: start; }
 fieldset > .quiet, form > .cells .quiet { margin-left: -1rem; padding-inline: 1rem; }
 .tick { display: flex; align-items: center; gap: .7rem; min-height: 2.25rem; }
-.tick span { display: grid; }
+.tick > span { display: grid; min-width: 0; }
 .tick input { flex: none; width: 1.25rem; height: 1.25rem; padding: 0; accent-color: var(--accent); }
 input:read-only:not([type="checkbox"]) { background: none; color: var(--muted); }
 .link { padding: .7rem .9rem; border-radius: .7rem; background: color-mix(in oklab, var(--accent), transparent 84%); overflow-wrap: anywhere; user-select: all; }
@@ -217,7 +221,7 @@ menu { display: flex; flex-flow: row-reverse wrap; gap: .5rem; padding: 0; }
 
 @media (max-width: 34rem) {
   .cells:has(> :nth-child(3)) { flex-wrap: wrap; justify-content: flex-end; }
-  .cells:has(> :nth-child(3)) > input { flex-basis: 100%; }
+  .cells:has(> :nth-child(3)) > :is(input, .typed) { flex-basis: 100%; }
   .portal .row { flex-wrap: wrap; justify-content: flex-end; }
   .portal .row .who { flex-basis: 12rem; }
   details { margin-left: 0; }

@@ -31,7 +31,7 @@ type Session struct {
 	Used    int64    `json:"used" doc:"When it was last used, at most a minute behind, in Unix milliseconds."`
 	Passkey string   `json:"passkey" doc:"The name of the passkey it began with, or the start of its hash. Empty if the server doesn't say."`
 	Current bool     `json:"current"`
-	Apps    []string `json:"apps"`
+	Apps    []string `json:"apps" doc:"Names in one's own sessions, or an ID if this server doesn't have the app. In other people's, always IDs."`
 }
 
 // Person is a person or machine an admin looks after.
@@ -260,9 +260,12 @@ func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]Ses
 	}
 	byPerson := map[string][]Session{}
 	for i, session := range local {
-		apps := make([]string, len(session.Apps))
-		for i, app := range session.Apps {
-			apps[i] = s.appName(app)
+		apps := orEmpty(session.Apps)
+		if session.Person == me.ID {
+			apps = make([]string, len(session.Apps))
+			for i, app := range session.Apps {
+				apps[i] = s.appName(app)
+			}
 		}
 		byPerson[session.Person] = append(byPerson[session.Person],
 			Session{
@@ -285,9 +288,9 @@ func (s *Server) appName(id string) string {
 }
 
 // orEmpty makes a missing list an empty one, since JSON would call it null.
-func orEmpty(list []Session) []Session {
+func orEmpty[T any](list []T) []T {
 	if list == nil {
-		return []Session{}
+		return []T{}
 	}
 	return list
 }

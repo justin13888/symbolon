@@ -1,5 +1,5 @@
 import { api, ok, Refused, type Schemas } from "./api";
-import { accountForm, type Record as Account } from "./editor";
+import { accountForm, appLabel, type Record as Account } from "./editor";
 import { ask, button, fill, h, join, leave, run, say, showCard, showSections } from "./page";
 import { ahead, createPasskey, usePasskey, type Answered } from "./passkey";
 import { avatar, signIn, signOut } from "./signin";
@@ -222,20 +222,20 @@ function passkeys(list: Schemas["Passkey"][], waits: boolean) {
   return made;
 }
 
-/** Shows one session, with a button that ends it. */
-const session = (one: Session, end: () => Promise<void>) =>
+/** Shows one session, with a button that ends it. An admin sees the IDs of someone else's apps, and gives this server's. */
+const session = (one: Session, end: () => Promise<void>, apps?: Schemas["AppName"][]) =>
   h("li", { className: "row" },
     h("span", { className: "who" },
       h("strong", {}, one.agent, one.current && h("em", { className: "tag" }, "This session")),
       h("small", {}, `${one.where} · `, range(one.created, one.used), one.passkey && ` · passkey ${one.passkey}`),
-      one.apps.length > 0 && h("small", {}, one.apps.join(", "))),
+      one.apps.length > 0 && h("small", {}, ...(apps ? one.apps.flatMap((id, i) => [i > 0 && ", ", appLabel(id, apps)]) : [one.apps.join(", ")]))),
     button("End", "quiet danger", end));
 
 /** Shows someone an admin looks after. */
 function person(one: Schemas["Person"], changes: Schemas["Change"][], apps: Schemas["AppName"][]) {
   const waits = changes.some(({ account }) => account === one.id); // only one change of an account can wait
   const sessions = one.sessions.length > 0 && h("details", { open: unfolded.has(one.id) }, h("summary", {}, count(one.sessions.length, "session")),
-    h("ul", {}, ...one.sessions.map((theirs) => session(theirs, () => endTheirs(one, theirs)))));
+    h("ul", {}, ...one.sessions.map((theirs) => session(theirs, () => endTheirs(one, theirs), apps))));
   if (sessions) sessions.ontoggle = () => unfolded[sessions.open ? "add" : "delete"](one.id);
   return h("li", {},
     h("div", { className: "row" }, avatar(one.name),
