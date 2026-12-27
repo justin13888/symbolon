@@ -188,20 +188,14 @@ func TestShowsBothSides(t *testing.T) {
 	if c.Title != `Change "Ben", account "2"` {
 		t.Errorf("got %s", c.Title)
 	}
-	var admin, name string
-	for _, line := range strings.Split(c.Text, "\n") {
-		switch fields := strings.Fields(strings.TrimPrefix(strings.TrimSpace(line), "* ")); {
-		case len(fields) == 3 && fields[0] == "admin":
-			admin = line
-		case len(fields) == 3 && fields[0] == "name":
-			name = line
+	all := strings.Split(c.Text, "\n")
+	for _, want := range []string{`    name: "Ben"`, `    email: "ben@example.com"`, "  * admin, now: no", "  * admin, after: yes"} {
+		if !slices.Contains(all, want) {
+			t.Errorf("no line %q in %s", want, c.Text)
 		}
 	}
-	if !strings.HasPrefix(admin, "  * ") || strings.Join(strings.Fields(admin)[2:], " ") != "no yes" {
-		t.Errorf("the change isn't marked: %q", admin)
-	}
-	if strings.Contains(name, "*") || strings.Count(name, `"Ben"`) != 2 {
-		t.Errorf("what stays: %q", name)
+	if strings.Count(c.Text, "  * ") != 2 {
+		t.Errorf("more is marked than what changes: %s", c.Text)
 	}
 	if !strings.Contains(c.Text, `Asked by "Ada", account "1"`) {
 		t.Errorf("got %s", c.Text)
@@ -248,6 +242,55 @@ func TestNothingEscapesItsQuotes(t *testing.T) {
 	}
 	if strings.Contains(c.Text, "\nadmin") {
 		t.Error("a line break gets through")
+	}
+}
+
+// A hostile portal picks text that runs from right to left, or that looks like something else. The old side and the new one keep their
+// own lines, and all but people's own words is spelled out.
+func TestOtherScriptsCantMislead(t *testing.T) {
+	const hebrew, cyrillic = "\u05d0\u05d1", "\u0430"
+	l := promoted()
+	l.Account.Name, l.Account.Email = hebrew, "ben@ex"+cyrillic+"mple.com"
+	l.Account.Apps = map[string][]string{"not" + cyrillic: {cyrillic + "dmin"}}
+	l.Account.Attributes = map[string]string{"te" + cyrillic + "m": hebrew}
+	c := one(t, merge(t, held(t, "a", testkit.Seed(t), l)))
+	all := strings.Split(c.Text, "\n")
+	for _, want := range []string{
+		`  * name, now: "Ben"`, `  * name, after: "` + hebrew + `"`, `  * email, now: "ben@example.com"`, `  * email, after: "ben@ex\u0430mple.com"`,
+		`  * app "not\u0430", now: -`, `  * app "not\u0430", after: "\u0430dmin"`, `  * attribute "te\u0430m", after: "` + hebrew + `"`,
+	} {
+		if !slices.Contains(all, want) {
+			t.Errorf("no line %q in %s", want, c.Text)
+		}
+	}
+
+	key := testkit.FakePasskey(cyrillic, "key")
+	for name, pending := range map[string]Pending{
+		"who asks": {Line: promoted(), By: cyrillic}, "whom it's about": {Line: facts.Line{Purpose: facts.RemoveAccount, Who: cyrillic}},
+		"whose passkey it is": {Line: facts.Line{Purpose: facts.AddPasskey, Who: cyrillic, Passkey: &key}},
+	} {
+		h := held(t, "a", testkit.Seed(t))
+		h.Pending = []Pending{pending}
+		changes, problems := merge(t, h).Changes()
+		if shown := fmt.Sprint(changes, problems); strings.Contains(shown, cyrillic) || !strings.Contains(shown, `\u0430`) {
+			t.Errorf("%s: %s", name, shown)
+		}
+	}
+
+	// The same in the questions about a baseline, and in the list.
+	a, b := held(t, "a", nil), held(t, "b", nil)
+	a.Accounts[1], b.Accounts[0].Email = *l.Account, cyrillic
+	list, err := merge(t, a, b).Baseline(a.Portal, nil)
+	if err != nil || len(list.Differences) != 2 {
+		t.Fatalf("%+v, %v", list, err)
+	}
+	whole, err := list.Change()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shown := list.Differences[0].Text + list.Differences[1].Text + whole.Text; strings.Contains(shown, cyrillic) ||
+		!strings.Contains(shown, `  * email, there: "\u0430"`+"\n"+`  * email, in the list: "ada@example.com"`) || !strings.Contains(shown, hebrew) {
+		t.Errorf("got %s", shown)
 	}
 }
 

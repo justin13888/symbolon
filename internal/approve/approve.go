@@ -42,7 +42,7 @@ func (h *Held) label() string {
 	if h.Portal != "" {
 		return h.Portal
 	}
-	return show(h.Name)
+	return ascii(h.Name)
 }
 
 // Merge checks every signature, and puts together what the servers know. It refuses if this machine's clock differs from all
@@ -163,7 +163,7 @@ func (w *World) change(from *Held, p Pending) (*Change, error) {
 		p.Needs = append(p.Needs, "")
 	}
 	if !p.OK(facts.Say("")) {
-		return nil, fmt.Errorf("a change of account %s takes %s", show(l.About()), p.Refused())
+		return nil, fmt.Errorf("a change of account %s takes %s", ascii(l.About()), p.Refused())
 	}
 	l.Audience, l.Lifts = w.RPID, nil // which are never the server's word
 	before := w.set.State()
@@ -174,7 +174,7 @@ func (w *World) change(from *Held, p Pending) (*Change, error) {
 			l.Lifts = append(l.Lifts, b.ID)
 		}
 		if l.Purpose == facts.Unblock && len(blocks) == 0 {
-			return nil, fmt.Errorf("account %s isn't blocked", show(l.About()))
+			return nil, fmt.Errorf("account %s isn't blocked", ascii(l.About()))
 		}
 	}
 	if err := l.Check(); err != nil {
@@ -182,11 +182,11 @@ func (w *World) change(from *Held, p Pending) (*Change, error) {
 	}
 	for _, h := range w.Held {
 		if h.Lacks(facts.Needs(l)) {
-			return nil, fmt.Errorf("a change of account %s takes an upgrade of %s first, which runs %s", show(l.About()), h.label(), cmp.Or(h.Kept().Version, "0.6 or before"))
+			return nil, fmt.Errorf("a change of account %s takes an upgrade of %s first, which runs %s", ascii(l.About()), h.label(), cmp.Or(h.Kept().Version, "0.6 or before"))
 		}
 	}
 
-	who := "account " + show(l.About()) // the ID comes last, since the name could look like one
+	who := "account " + ascii(l.About()) // the ID comes last, since the name could look like one
 	if old != nil {
 		who = show(old.Name) + ", " + who
 	} else if w.Alone {
@@ -197,33 +197,34 @@ func (w *World) change(from *Held, p Pending) (*Change, error) {
 	switch l.Purpose {
 	case facts.SetAccount:
 		if old != nil && old.Machine != l.Account.Machine {
-			return nil, fmt.Errorf("account %s would turn from a person into a machine, or the reverse", show(l.About()))
+			return nil, fmt.Errorf("account %s would turn from a person into a machine, or the reverse", ascii(l.About()))
 		}
 		after := w.with(l)
 		if after.State().Clashing(before) {
-			return nil, fmt.Errorf("account %s would have the username or email of another", show(l.About()))
+			return nil, fmt.Errorf("account %s would have the username or email of another", ascii(l.About()))
 		}
 		c.Title = "Change " + who
 		if old == nil {
 			c.Title = "New " + who
 		}
-		text = compare(old, l.Account)
+		text, _ = compare(rows(old), rows(l.Account), "now", "after")
 	case facts.RemoveAccount:
 		if old == nil && !w.Alone {
-			return nil, fmt.Errorf("account %s doesn't exist", show(l.About()))
+			return nil, fmt.Errorf("account %s doesn't exist", ascii(l.About()))
 		}
-		c.Title, text = "Remove "+who, compare(old, nil)
+		c.Title = "Remove " + who
+		text, _ = compare(rows(old), nil, "now", "after")
 	case facts.Unblock:
 		c.Title, text = "Unblock "+who, w.lifts(blocks)
 	case facts.AddPasskey, facts.StartOver:
 		if old == nil && !w.Alone || old != nil && old.Machine {
-			return nil, fmt.Errorf("account %s doesn't exist, or is a machine", show(l.About()))
+			return nil, fmt.Errorf("account %s doesn't exist, or is a machine", ascii(l.About()))
 		}
 		if w.set.Removed(*l.Passkey) {
-			return nil, fmt.Errorf("a passkey for account %s that was removed for good", show(l.About()))
+			return nil, fmt.Errorf("a passkey for account %s that was removed for good", ascii(l.About()))
 		}
 		if l.Purpose == facts.AddPasskey && len(blocks) > 0 {
-			return nil, fmt.Errorf("account %s is blocked", show(l.About()))
+			return nil, fmt.Errorf("account %s is blocked", ascii(l.About()))
 		}
 		count := 0
 		for _, k := range before.Passkeys {
@@ -249,12 +250,12 @@ func (w *World) change(from *Held, p Pending) (*Change, error) {
 	}
 	asked := "whoever has the link"
 	if p.By != "" {
-		asked = "account " + show(p.By)
+		asked = "account " + ascii(p.By)
 		if a := before.Find(p.By); a != nil {
 			asked = show(a.Name) + ", " + asked
 		}
 	}
-	head := []string{"  For the deployment " + show(w.RPID) + ".", fmt.Sprintf("  Asked by %s, says %s.", asked, from.label())}
+	head := []string{"  For the deployment " + ascii(w.RPID) + ".", fmt.Sprintf("  Asked by %s, says %s.", asked, from.label())}
 	if w.Alone {
 		head = append(head, "  The request is from "+day(from.Now)+". What was signed since isn't shown here, and this would undo it.")
 	}
@@ -289,12 +290,19 @@ func (w *World) Sign(key *hybrid.PrivateKey, c Change) (string, error) {
 	return l.Text, nil
 }
 
-// show quotes what a server said, with everything that isn't a visible character escaped. So is a space after another, since
-// many could push the rest onto a line that looks like one of ours.
-func show(text string) string {
+// show quotes words that people chose, such as a name, and leaves their letters readable. Everything that isn't a visible character is
+// escaped.
+func show(text string) string { return visible(strconv.Quote(text)) }
+
+// ascii quotes what must be told apart exactly, such as an email or a group, where a letter of another script could look like ours.
+func ascii(text string) string { return visible(strconv.QuoteToASCII(text)) }
+
+// visible escapes what Go calls printable, but nobody sees. So is a space after another, since many could push the rest onto a line
+// that looks like one of ours.
+func visible(quoted string) string {
 	var out strings.Builder
 	var last rune
-	for _, r := range strconv.Quote(text) {
+	for _, r := range quoted {
 		if r == ' ' && last == ' ' || r == '\u2800' || unicode.In(r, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
 			fmt.Fprintf(&out, "\\U%08x", r)
 		} else {
@@ -349,19 +357,19 @@ func rows(a *accounts.Account) []row {
 	if a == nil {
 		return nil
 	}
-	all := []row{{"name", show(a.Name)}, {"username", show(a.Username)}, {"email", show(a.Email)}, {"admin", yes(a.Admin)}, {"machine", yes(a.Machine)}}
+	all := []row{{"name", show(a.Name)}, {"username", ascii(a.Username)}, {"email", ascii(a.Email)}, {"admin", yes(a.Admin)}, {"machine", yes(a.Machine)}}
 	for _, app := range slices.Sorted(maps.Keys(a.Apps)) {
 		groups := make([]string, len(a.Apps[app]))
 		for i, g := range a.Apps[app] {
-			groups[i] = show(g)
+			groups[i] = ascii(g)
 		}
-		all = append(all, row{"app " + show(app), cmp.Or(strings.Join(groups, ", "), "no groups")})
+		all = append(all, row{"app " + ascii(app), cmp.Or(strings.Join(groups, ", "), "no groups")})
 	}
 	for _, name := range slices.Sorted(maps.Keys(a.Attributes)) {
-		all = append(all, row{"attribute " + show(name), show(a.Attributes[name])})
+		all = append(all, row{"attribute " + ascii(name), show(a.Attributes[name])})
 	}
 	for _, s := range a.Secrets {
-		all = append(all, row{"secret " + show(s.Hash), "until " + s.Expires.UTC().Format(time.RFC3339)})
+		all = append(all, row{"secret " + ascii(s.Hash), "until " + s.Expires.UTC().Format(time.RFC3339)})
 	}
 	return all
 }
@@ -374,29 +382,31 @@ func yes(chosen bool) string {
 	return "no"
 }
 
-// compare shows two accounts side by side, in full, with what changes marked. Either may be nil.
-func compare(old, after *accounts.Account) []string {
+// compare shows two sides in full, either of which may be nil, and reports whether they differ. What does is marked, and has a line for
+// each side, called was and is: on one line, text that runs from right to left could swap them.
+func compare(old, after []row, was, is string) (text []string, differ bool) {
 	left, right := map[string]string{}, map[string]string{}
 	var names []string
-	for _, r := range rows(old) {
+	for _, r := range old {
 		left[r.name], names = r.value, append(names, r.name)
 	}
-	for _, r := range rows(after) {
+	for _, r := range after {
 		if right[r.name] = r.value; left[r.name] == "" {
 			names = append(names, r.name)
 		}
 	}
-	wide, half := len("now"), len("now")
 	for _, name := range names {
-		wide, half = max(wide, len([]rune(name))), max(half, len([]rune(left[name])))
-	}
-	text := []string{fmt.Sprintf("    %-*s  %-*s  %s", wide, "", half, "now", "after")}
-	for _, name := range names {
-		mark := "  "
-		if left[name] != right[name] {
-			mark = "* "
+		if left[name] == right[name] {
+			text = append(text, "    "+name+": "+left[name])
+			continue
 		}
-		text = append(text, fmt.Sprintf("  %s%-*s  %-*s  %s", mark, wide, name, half, cmp.Or(left[name], "-"), cmp.Or(right[name], "-")))
+		differ = true
+		if old != nil {
+			text = append(text, "  * "+name+", "+was+": "+cmp.Or(left[name], "-"))
+		}
+		if after != nil {
+			text = append(text, "  * "+name+", "+is+": "+cmp.Or(right[name], "-"))
+		}
 	}
-	return text
+	return text, differ
 }

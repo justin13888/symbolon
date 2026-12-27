@@ -40,7 +40,7 @@ machine that has the line key:
 symbolon approve --key line.key --server https://account.example.com
 ```
 
-It fetches what waits at the portal, or at each one if you give more, shows old and new side by side from signatures it checked itself, asks about each change, and sends what
+It fetches what waits at the portal, or at each one if you give more, shows old and new from signatures it checked itself, asks about each change, and sends what
 it signed back. Servers without a portal get it from the others. The portal's page then goes on by itself. **A new passkey needs this too.** Approve one only while that person is asking
 you: whoever holds it can be them.
 

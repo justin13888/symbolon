@@ -79,8 +79,9 @@ The page then waits, and goes on by itself once it's approved. The pending passk
 1. **Fetch,** from each. It signs a request with the time and that address. A server answers only to a signature by the line key that's less than a minute old, and names it.
    Everything else gets the same refusal, whether something is pending or not.
 2. **Check.** The old side is the newest signed fact that any of them has. It checks each signature itself. It says which servers didn't answer.
-3. **Show.** Old and new, side by side, each account in full with what changes marked, and when the old side was signed. For an `unblock`, how many blocks and when each was made. The words are the command's own.
-   Values are quoted, with everything that isn't a visible character escaped, so none can hide or imitate a line.
+3. **Show.** Each account in full, with what changes marked, and when the old side was signed. Old and new have a line each, so that text that runs from right to left can't swap them. For an `unblock`, how many blocks and
+   when each was made. The words are the command's own. Values are quoted, with everything that isn't a visible character escaped, so none can hide or imitate a line. In IDs, usernames, emails, groups and
+   the names of apps, attributes and servers, so is everything outside ASCII, since a letter of another script can look like one of ours. People's names, passkeys' names and the values of attributes stay readable.
 4. **Ask,** for each change by itself.
 5. **Sign** what was shown, with a time and a random ID.
 6. **Send it to every server,** and say which took it. One that has the pending change drops it. One that didn't answer gets it from the others.

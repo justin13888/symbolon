@@ -64,7 +64,7 @@ func (w *World) Baseline(portal string, without []string) (*Baseline, error) {
 	for _, h := range w.Held {
 		for _, p := range h.Peers {
 			if !slices.Contains(answered, p) {
-				return nil, fmt.Errorf("%s has another server in its list, %s. Give its portal too. If it has none or is gone, use --without %s: an account or passkey that only it has is then lost", h.label(), show(p), show(p))
+				return nil, fmt.Errorf("%s has another server in its list, %s. Give its portal too. If it has none or is gone, use --without %s: an account or passkey that only it has is then lost", h.label(), ascii(p), ascii(p))
 			}
 		}
 		if h.Wait != "" {
@@ -111,26 +111,32 @@ func (b *Baseline) compareWith(who string, people []accounts.Account, passkeys [
 	for _, a := range b.list.Accounts {
 		i := slices.IndexFunc(people, func(other accounts.Account) bool { return other.ID == a.ID })
 		if i < 0 {
-			add(a.ID, "", "%s no account %s. Keep it?\n%s", who, show(a.ID), strings.Join(compare(nil, &a), "\n"))
-		} else if text := compare(&people[i], &a); strings.Contains(strings.Join(text, "\n"), "\n  * ") {
-			add(a.ID, "", "%s account %s in another form, on the left. Keep the one on the right?\n%s", who, show(a.ID), strings.Join(text, "\n"))
+			add(a.ID, "", "%s no account %s. Keep it?\n%s", who, ascii(a.ID), lines(nil, rows(&a)))
+		} else if text, differ := compare(rows(&people[i]), rows(&a), "there", "in the list"); differ {
+			add(a.ID, "", "%s account %s in another form. Keep the one in the list?\n%s", who, ascii(a.ID), strings.Join(text, "\n"))
 		}
 	}
 	for _, a := range people {
 		if !slices.ContainsFunc(b.list.Accounts, func(own accounts.Account) bool { return own.ID == a.ID }) {
-			add("", "", "%s an account %s that the list doesn't. It will be gone. Go on?\n%s", who, show(a.ID), strings.Join(compare(&a, nil), "\n"))
+			add("", "", "%s an account %s that the list doesn't. It will be gone. Go on?\n%s", who, ascii(a.ID), lines(rows(&a), nil))
 		}
 	}
 	for _, p := range b.list.Passkeys {
 		if !slices.ContainsFunc(passkeys, func(other facts.Passkey) bool { return other.Person == p.Person && other.Key() == p.Key() }) {
-			add("", p.Key(), "%s no such passkey for account %s. Keep it?\n  %s", who, show(p.Person), describe(p))
+			add("", p.Key(), "%s no such passkey for account %s. Keep it?\n  %s", who, ascii(p.Person), describe(p))
 		}
 	}
 	for _, p := range passkeys {
 		if !slices.ContainsFunc(b.list.Passkeys, func(own facts.Passkey) bool { return own.Person == p.Person && own.Key() == p.Key() }) {
-			add("", "", "%s a passkey for account %s that the list doesn't. It will be gone. Go on?\n  %s", who, show(p.Person), describe(p))
+			add("", "", "%s a passkey for account %s that the list doesn't. It will be gone. Go on?\n  %s", who, ascii(p.Person), describe(p))
 		}
 	}
+}
+
+// lines shows one side alone.
+func lines(there, listed []row) string {
+	text, _ := compare(there, listed, "there", "in the list")
+	return strings.Join(text, "\n")
 }
 
 // Leave takes what a difference is about out of the list. It reports whether the rest can still be signed.
@@ -155,9 +161,9 @@ func (b *Baseline) Gone(d Difference) bool {
 func (b *Baseline) Change() (*Change, error) {
 	c := &Change{Title: fmt.Sprintf("A list of everything: %s and %s, in place of all that was signed before",
 		plural(len(b.list.Accounts), "account"), plural(len(b.list.Passkeys), "passkey"))}
-	text := []string{"For the deployment " + show(b.world.RPID) + "."}
+	text := []string{"For the deployment " + ascii(b.world.RPID) + "."}
 	for _, a := range b.list.Accounts {
-		text = append(text, "Account "+show(a.ID))
+		text = append(text, "Account "+ascii(a.ID))
 		for _, r := range rows(&a) {
 			text = append(text, "    "+r.name+": "+r.value)
 		}
@@ -169,9 +175,9 @@ func (b *Baseline) Change() (*Change, error) {
 	}
 	for _, name := range b.without {
 		if slices.Contains(b.Unheard, name) {
-			text = append(text, show(name)+" was never heard. If it waits, this doesn't end that.")
+			text = append(text, ascii(name)+" was never heard. If it waits, this doesn't end that.")
 		} else { // it may start or stop between looking and signing
-			text = append(text, show(name)+" wasn't asked. If the chosen server has heard that it waits, this ends it.")
+			text = append(text, ascii(name)+" wasn't asked. If the chosen server has heard that it waits, this ends it.")
 		}
 	}
 	list := b.list
