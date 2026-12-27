@@ -40,26 +40,35 @@ func set(ctx context.Context, tx *sql.Tx, key, value string) error {
 	return err
 }
 
-// loadFacts returns every fact.
-func loadFacts(ctx context.Context, db queryer) (facts.Set, error) {
-	lines, err := query(ctx, db, func(rows *sql.Rows, l *facts.Line) error {
-		var text string
-		if err := rows.Scan(&text); err != nil {
-			return err
-		}
-		read, err := facts.Read(text)
-		if err == nil {
-			*l = *read
-		}
-		return err
-	}, "SELECT text FROM signed")
-	if err != nil {
-		return facts.Set{}, err
+// scanText reads a row that's one text.
+func scanText(rows *sql.Rows, text *string) error { return rows.Scan(text) }
+
+// loadFacts returns every fact. A line of a later version may be in either table: that version puts it in signed, before a rollback.
+func loadFacts(ctx context.Context, db queryer) (known facts.Set, err error) {
+	if known.Later, err = query(ctx, db, scanText, "SELECT text FROM later"); err != nil {
+		return known, err
 	}
-	refusals, err := query(ctx, db, func(rows *sql.Rows, r *facts.Refusal) error {
+	signed, err := query(ctx, db, scanText, "SELECT text FROM signed")
+	if err != nil {
+		return known, err
+	}
+	for _, text := range signed {
+		l, err := facts.Read(text)
+		switch {
+		case errors.Is(err, facts.ErrLater):
+			known.Later = append(known.Later, text)
+		case err != nil:
+			return known, err
+		default:
+			known.Lines = append(known.Lines, *l)
+		}
+	}
+	slices.Sort(known.Later)
+	known.Later = slices.Compact(known.Later)
+	known.Refusals, err = query(ctx, db, func(rows *sql.Rows, r *facts.Refusal) error {
 		return rows.Scan(&r.Kind, &r.Account, &r.ID, &r.Rest)
 	}, "SELECT kind, account, id, rest FROM refusals")
-	return facts.Set{Lines: lines, Refusals: refusals}, err
+	return known, err
 }
 
 // table is what the tables hold: the accounts and passkeys that count now, and who is blocked.
@@ -109,7 +118,7 @@ func (t table) hash() string {
 }
 
 // Trust has the store take lines by key only, from now on. Those of an earlier key are forgotten, and the server then waits
-// for a baseline. It must be called before anything changes.
+// for a baseline. It goes by the signature, so it needs to understand none of them. It must be called before anything changes.
 func (s *Store) Trust(ctx context.Context, key *hybrid.PublicKey, audience string) error {
 	sum := sha256.Sum256([]byte(key.String()))
 	s.key = hex.EncodeToString(sum[:])
@@ -118,13 +127,17 @@ func (s *Store) Trust(ctx context.Context, key *hybrid.PublicKey, audience strin
 		if err != nil || before == s.key {
 			return err
 		}
-		known, err := loadFacts(ctx, tx)
-		if err != nil {
-			return err
-		}
-		for _, l := range known.Lines {
-			if _, err := facts.Verify(key, audience, l.Text); err != nil {
-				if _, err := tx.ExecContext(ctx, "DELETE FROM signed WHERE id = ?", l.ID); err != nil {
+		for _, table := range []string{"signed", "later"} {
+			texts, err := query(ctx, tx, scanText, "SELECT text FROM "+table)
+			if err != nil {
+				return err
+			}
+			for _, text := range texts {
+				_, err := facts.Verify(key, audience, text)
+				if err == nil || errors.Is(err, facts.ErrLater) && !errors.Is(err, facts.ErrLaterUnsigned) {
+					continue
+				}
+				if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE text = ?", text); err != nil { //nolint:gosec // fixed names
 					return err
 				}
 			}
@@ -147,6 +160,38 @@ func (s *Store) Learn(ctx context.Context, lines []facts.Line, refusals []facts.
 	return s.change(ctx, func(_ *sql.Tx, set *facts.Set, held facts.State) ([]facts.Refusal, error) {
 		return set.Learn(lines, refusals, held), nil
 	})
+}
+
+// Keep stores lines of later versions that another server knows, as far as there's room. The caller has checked their signatures.
+func (s *Store) Keep(ctx context.Context, later []string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if err := s.sameKey(ctx, tx); err != nil {
+			return err
+		}
+		known, err := loadFacts(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, text := range later {
+			if len(known.Later) >= facts.MaxLater || len(text) > facts.MaxLaterSize || slices.Contains(known.Later, text) {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO later (text) VALUES (?)", text); err != nil {
+				return err
+			}
+			known.Later = append(known.Later, text)
+		}
+		return nil
+	})
+}
+
+// sameKey fails if a process with another line key runs beside this one.
+func (s *Store) sameKey(ctx context.Context, tx *sql.Tx) error {
+	key, err := get(ctx, tx, metaKey)
+	if err == nil && key != s.key {
+		err = ErrOtherKey
+	}
+	return err
 }
 
 // Enter adds a line that a person brought, and returns whether this server still waits, so that it has no effect here yet.
@@ -247,8 +292,8 @@ type Learned struct {
 // the facts come to, or while the server waits, what they held before, without what's refused.
 func (s *Store) change(ctx context.Context, do func(tx *sql.Tx, set *facts.Set, held facts.State) ([]facts.Refusal, error)) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		if key, err := get(ctx, tx, metaKey); err != nil || key != s.key {
-			return errors.Join(err, ErrOtherKey) // a process with another key runs beside this one
+		if err := s.sameKey(ctx, tx); err != nil {
+			return err
 		}
 		known, err := loadFacts(ctx, tx)
 		if err != nil {

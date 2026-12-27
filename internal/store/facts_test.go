@@ -501,3 +501,71 @@ func TestHashIsThatOf06(t *testing.T) {
 		t.Error("an upgrade from 0.6 would wait for a baseline")
 	}
 }
+
+// A line of a later version is there after a rollback, or because another server sent it.
+func TestLaterLinesAreKept(t *testing.T) {
+	path, ctx := filepath.Join(t.TempDir(), "test.db"), t.Context()
+	s := openAt(t, path)
+	seed(t, s)
+	before := tables(t, s)
+	rolled, sent := testkit.Later(t, testkit.LineKey(), "rolled back"), testkit.Later(t, testkit.LineKey(), "sent")
+	older(t, s, "INSERT INTO signed (id, text) VALUES ('later', '"+rolled+"')")
+	check(t, s.Keep(ctx, []string{sent, rolled, sent}), nil)
+
+	s = openAt(t, path)
+	enter(t, s, addPasskey("1", "a"))
+	known, _, wait, err := s.Facts(ctx)
+	check(t, err, nil)
+	if len(known.Later) != 2 || !slices.Contains(known.Later, rolled) || !slices.Contains(known.Later, sent) || wait != "" {
+		t.Errorf("it has %d later lines, and waits: %q", len(known.Later), wait)
+	}
+	if len(known.Lines) != 4 || tables(t, s) == before {
+		t.Error("the other lines don't count")
+	}
+	// But one of our version that isn't a line is no later one.
+	older(t, s, "INSERT INTO signed (id, text) VALUES ('broken', 'symbolon-line-v2.e30.AAAA')")
+	check(t, s.Learn(ctx, nil, nil), facts.ErrMalformed)
+}
+
+// Nothing here can tell which later lines are still needed, so there's a limit.
+func TestLaterLinesAreBounded(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	check(t, s.Keep(ctx, []string{testkit.Later(t, testkit.LineKey(), strings.Repeat("x", facts.MaxLaterSize))}), nil)
+	for round := range 2 {
+		var many []string
+		for i := range facts.MaxLater {
+			many = append(many, testkit.Later(t, testkit.LineKey(), fmt.Sprint(round, "/", i)))
+		}
+		check(t, s.Keep(ctx, many), nil)
+	}
+	known, _, _, err := s.Facts(ctx)
+	check(t, err, nil)
+	if len(known.Later) != facts.MaxLater {
+		t.Errorf("it keeps %d", len(known.Later))
+	}
+	for _, text := range known.Later {
+		if len(text) > facts.MaxLaterSize {
+			t.Errorf("one has %d bytes", len(text))
+		}
+	}
+}
+
+// Another line key forgets what it didn't sign, also of a version that can't be read here, and keeps what it did.
+func TestAnotherLineKeyForgetsLaterLines(t *testing.T) {
+	path, ctx := filepath.Join(t.TempDir(), "test.db"), t.Context()
+	s := openAt(t, path)
+	key, _ := hybrid.GenerateKey()
+	old, kept := testkit.Later(t, testkit.LineKey(), "old"), testkit.Later(t, key, "new")
+	keptToo, strange := testkit.Later(t, key, "new too"), "symbolon-line-v3.strange"
+	check(t, s.Keep(ctx, []string{old, kept}), nil)
+	older(t, s, "INSERT INTO signed (id, text) VALUES ('1', '"+testkit.Later(t, testkit.LineKey(), "old too")+"'), ('2', '"+keptToo+"'), ('3', '"+strange+"')")
+	other := must[*Store](t)(Open(ctx, path))
+	defer other.Close() //nolint:errcheck // a test
+	check(t, other.Trust(ctx, key.Public(), testkit.RPID), nil)
+	known, _, wait, err := other.Facts(ctx)
+	check(t, err, nil)
+	if len(known.Later) != 2 || !slices.Contains(known.Later, kept) || !slices.Contains(known.Later, keptToo) || wait == "" {
+		t.Errorf("kept %q, wait %q", known.Later, wait)
+	}
+	check(t, s.Keep(ctx, []string{old}), ErrOtherKey)
+}

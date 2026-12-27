@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -20,8 +21,11 @@ import (
 )
 
 const (
-	// version starts every line. A new format gets a new one.
+	// version starts every line. A new format gets the next one, by the rules in docs/peers.md.
 	version = "symbolon-line-v2"
+	// MaxLater and MaxLaterSize bound the lines of later versions that a server takes from others, and the bytes of each. They can be
+	// neither understood nor forgotten.
+	MaxLater, MaxLaterSize = 64, 16 << 10
 	// MaxLifetime is the longest a person may use a line after it's signed. Between servers it has no end.
 	MaxLifetime = 30 * time.Minute
 	// Skew is how far the signing machine's clock may be from a server's.
@@ -31,6 +35,9 @@ const (
 	// maxName bounds a passkey's name, in bytes.
 	maxName = 300
 )
+
+// laterVersion matches the versions after ours, whatever they turn out to be.
+var laterVersion = regexp.MustCompile(`^symbolon-line-v([3-9]|[1-9][0-9]{1,2})$`)
 
 // Purpose is the one thing a line says.
 type Purpose string
@@ -209,6 +216,10 @@ var (
 	ErrMalformed = errors.New("not a signed line")
 	ErrAudience  = errors.New("line is for another deployment")
 	ErrExpired   = errors.New("line has expired")
+	// ErrLater is for a line that a newer server can read. This one passes over it.
+	ErrLater = fmt.Errorf("%w of a version that's known here", ErrMalformed)
+	// ErrLaterUnsigned is an ErrLater whose signature isn't by this key in a way that's known here.
+	ErrLaterUnsigned = fmt.Errorf("%w, nor signed by this line key", ErrLater)
 )
 
 // encoding survives copying and pasting.
@@ -241,44 +252,59 @@ func Sign(key *hybrid.PrivateKey, l Line, now time.Time, after int64, lifetime t
 
 // Read parses a line without checking who signed it, for one that was checked before it was stored.
 func Read(text string) (*Line, error) {
-	l, _, _, err := split(text)
+	format, payload, _, err := split(text)
 	if err != nil {
 		return nil, err
 	}
-	return l()
+	if format != version {
+		return nil, ErrLater
+	}
+	return parse(text, payload)
 }
 
-// split decodes a line's parts, and returns what parses its content.
-func split(text string) (parse func() (*Line, error), payload, signature []byte, err error) {
-	text = strings.Join(strings.Fields(text), "")
-	parts := strings.Split(text, ".")
-	if len(parts) != 3 || parts[0] != version || len(parts[2]) != encoding.EncodedLen(hybrid.SignatureSize) {
-		return nil, nil, nil, ErrMalformed
+// split decodes a line's parts. Every version has these three.
+func split(text string) (format string, payload, signature []byte, err error) {
+	format, rest, _ := strings.Cut(text, ".")
+	first, second, _ := strings.Cut(rest, ".")
+	payload, bad := encoding.DecodeString(first)
+	signature, worse := encoding.DecodeString(second)
+	broken := bad != nil || worse != nil
+	switch later := laterVersion.MatchString(format); {
+	case later && broken:
+		return "", nil, nil, ErrLaterUnsigned
+	case !later && (broken || format != version || len(signature) != hybrid.SignatureSize):
+		return "", nil, nil, ErrMalformed
 	}
-	payload, bad := encoding.DecodeString(parts[1])
-	signature, worse := encoding.DecodeString(parts[2])
-	if bad != nil || worse != nil {
-		return nil, nil, nil, ErrMalformed
-	}
-	return func() (*Line, error) {
-		l := Line{Text: text}
-		if json.Unmarshal(payload, &l) != nil || l.ID == "" || l.Time <= 0 || l.Check() != nil {
-			return nil, ErrMalformed
-		}
-		return &l, nil
-	}, payload, signature, nil
+	return format, payload, signature, nil
 }
 
-// Verify checks the signature over the exact bytes before parsing them, then the audience.
+// parse reads the content of a line of our version.
+func parse(text string, payload []byte) (*Line, error) {
+	l := Line{Text: text}
+	if json.Unmarshal(payload, &l) != nil || l.ID == "" || l.Time <= 0 || l.Check() != nil {
+		return nil, ErrMalformed
+	}
+	return &l, nil
+}
+
+// Verify checks the signature over the exact bytes before parsing them, then the audience. Of a line that only a later version can
+// read, it returns the Text with ErrLater.
 func Verify(key *hybrid.PublicKey, audience, text string) (*Line, error) {
-	parse, payload, signature, err := split(text)
+	text = strings.Join(strings.Fields(text), "")
+	format, payload, signature, err := split(text)
 	if err != nil {
 		return nil, err
 	}
-	if err := key.Verify(version, payload, signature); err != nil {
+	err = key.Verify(format, payload, signature)
+	switch {
+	case format != version && err != nil:
+		return nil, ErrLaterUnsigned
+	case format != version:
+		return &Line{Text: text}, ErrLater
+	case err != nil:
 		return nil, err
 	}
-	l, err := parse()
+	l, err := parse(text, payload)
 	if err == nil && l.Audience != audience {
 		return nil, ErrAudience
 	}

@@ -66,6 +66,8 @@ const maxBlocks = 16
 type Set struct {
 	Lines    []Line
 	Refusals []Refusal
+	// Later are lines of later versions, as text. They count for nothing here, but are passed on.
+	Later []string
 }
 
 // State is what the facts come to.
@@ -337,6 +339,11 @@ func (s *Set) Hash() string {
 	names := []string{}
 	for _, l := range s.Lines {
 		names = append(names, l.ID)
+	}
+	if len(s.Later) < MaxLater {
+		names = append(names, s.Later...)
+	} else { // then each server may have others
+		names = append(names, "many later lines")
 	}
 	known, lifted, open := s.known(State{}), s.Lifted(), map[string]int{}
 	for _, b := range s.Blocks() {

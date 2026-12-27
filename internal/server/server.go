@@ -105,8 +105,9 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("symbolon_state_info{hash=%q}", known.Hash()):     1,
 			fmt.Sprintf("symbolon_build_info{version=%q}", Version):       1,
 			fmt.Sprintf("symbolon_config_info{sha256=%q}", s.config.Hash): 1,
-			"symbolon_waiting": flag(wait != ""),
-			"symbolon_clashes": float64(len(known.State().Clashes)),
+			"symbolon_waiting":     flag(wait != ""),
+			"symbolon_clashes":     float64(len(known.State().Clashes)),
+			"symbolon_later_lines": float64(len(known.Later)),
 		}
 		for _, a := range held.Accounts {
 			var last time.Time // a machine works until its last secret ends

@@ -28,6 +28,10 @@ func TestVerify(t *testing.T) {
 		signature, _ := key.Sign(version, []byte(content))
 		return version + "." + encoding.EncodeToString([]byte(content)) + "." + encoding.EncodeToString(signature)
 	}
+	later := func(key *hybrid.PrivateKey, version string) string {
+		signature, _ := key.Sign(version, []byte("{}"))
+		return version + "." + encoding.EncodeToString([]byte("{}")) + "." + encoding.EncodeToString(signature)
+	}
 	for _, tt := range []struct {
 		name, audience, text string
 		want                 error
@@ -40,6 +44,16 @@ func TestVerify(t *testing.T) {
 		{"unsigned", domain, parts[0] + "." + parts[1] + ".", ErrMalformed},
 		{"an older version", domain, "symbolon-line-v1." + parts[1] + "." + parts[2], ErrMalformed},
 		{"empty", domain, "", ErrMalformed},
+		{"a later version", domain, later(key, "symbolon-line-v3"), ErrLater},
+		{"one much later", domain, later(key, "symbolon-line-v120"), ErrLater},
+		{"a later version by another key", domain, later(other, "symbolon-line-v3"), ErrLaterUnsigned},
+		{"our signature with a later version", domain, "symbolon-line-v3." + parts[1] + "." + parts[2], ErrLaterUnsigned},
+		{"a later version in another scheme", domain, "symbolon-line-v3.AAAA.AAAA", ErrLaterUnsigned},
+		{"a later version in another form", domain, "symbolon-line-v3.?", ErrLaterUnsigned},
+		{"a later version in no form", domain, "symbolon-line-v3", ErrLaterUnsigned},
+		{"no version", domain, later(key, "symbolon-line-v"), ErrMalformed},
+		{"a version with a sign", domain, later(key, "symbolon-line-v+3"), ErrMalformed},
+		{"a version with a zero", domain, later(key, "symbolon-line-v03"), ErrMalformed},
 		{"no ID", domain, raw(`{"audience":"example.com","purpose":"remove-account","who":"ada","time":5}`), ErrMalformed},
 		{"no time", domain, raw(`{"audience":"example.com","purpose":"remove-account","who":"ada","id":"x"}`), ErrMalformed},
 		{"two things", domain, raw(`{"audience":"example.com","purpose":"unblock","who":"ada","id":"x","time":5,"lifts":["b"],"replace":true}`), ErrMalformed},
@@ -48,6 +62,9 @@ func TestVerify(t *testing.T) {
 			got, err := Verify(key.Public(), tt.audience, tt.text)
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("got %v, want %v", err, tt.want)
+			}
+			if errors.Is(err, ErrLater) != errors.Is(tt.want, ErrLater) || errors.Is(err, ErrLaterUnsigned) != errors.Is(tt.want, ErrLaterUnsigned) {
+				t.Errorf("got %v, want no more than %v", err, tt.want)
 			}
 			if err == nil && (got.Who != "ada" || got.ID != l.ID || got.Text != l.Text) {
 				t.Errorf("wrong content: %+v", got)

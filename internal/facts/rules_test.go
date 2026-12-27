@@ -138,7 +138,7 @@ func TestRules(t *testing.T) {
 			for range 20 {
 				rand.Shuffle(len(tt.lines), func(i, j int) { tt.lines[i], tt.lines[j] = tt.lines[j], tt.lines[i] })
 				// At once, and one by one.
-				if got := says((&Set{tt.lines, tt.refusals}).State()); got != tt.want {
+				if got := says((&Set{Lines: tt.lines, Refusals: tt.refusals}).State()); got != tt.want {
 					t.Fatalf("got %q, want %q", got, tt.want)
 				}
 				var s Set
@@ -350,7 +350,7 @@ func TestAnyOrder(t *testing.T) {
 			// Sometimes two of them talk. The hostile one tells only part, and makes up refusals.
 			from, to := r.IntN(3), r.IntN(3)
 			if r.IntN(2) == 0 {
-				tell := Set{slices.Clone(servers[from].Lines), slices.Clone(servers[from].Refusals)}
+				tell := Set{Lines: slices.Clone(servers[from].Lines), Refusals: slices.Clone(servers[from].Refusals)}
 				if from == 2 {
 					tell.Lines = slices.DeleteFunc(tell.Lines, func(Line) bool { return r.IntN(2) == 0 })
 					tell.Refusals = append(tell.Refusals, block(people[r.IntN(3)], fmt.Sprint("invented", r.IntN(3))))
@@ -393,5 +393,21 @@ func TestAnyOrder(t *testing.T) {
 				t.Fatalf("seed %d: %s got in, but not with every fact: %q", seed, p.ID, says(honest))
 			}
 		}
+	}
+}
+
+// Two servers that keep a line which neither understands are in step, and one that lacks it isn't. Once there are too many to keep,
+// which ones doesn't matter.
+func TestHashNamesLaterLines(t *testing.T) {
+	var none, first, second, full Set
+	first.Later, second.Later = []string{"a", "b"}, []string{"b", "a"}
+	if first.Hash() != second.Hash() || first.Hash() == none.Hash() {
+		t.Error("the hash doesn't tell who has which")
+	}
+	for i := range MaxLater + 1 {
+		full.Later = append(full.Later, fmt.Sprint(i))
+	}
+	if (&Set{Later: full.Later[1:]}).Hash() != full.Hash() || (&Set{Later: full.Later[:MaxLater]}).Hash() != full.Hash() {
+		t.Error("two full servers never agree")
 	}
 }

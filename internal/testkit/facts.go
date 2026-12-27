@@ -3,6 +3,7 @@ package testkit
 import (
 	"crypto/sha256"
 	"encoding/base32"
+	"encoding/base64"
 	"encoding/json"
 	"sync"
 	"testing"
@@ -45,6 +46,17 @@ func SignWith(t testing.TB, key *hybrid.PrivateKey, l facts.Line) facts.Line {
 	}
 	clock.last = signed.Time
 	return *signed
+}
+
+// Later returns a line of a made-up later version, which nothing here can read.
+func Later(t testing.TB, key *hybrid.PrivateKey, content string) string {
+	t.Helper()
+	const version = "symbolon-line-v3"
+	signature, err := key.Sign(version, []byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return version + "." + base64.RawURLEncoding.EncodeToString([]byte(content)) + "." + base64.RawURLEncoding.EncodeToString(signature)
 }
 
 // Seed returns the lines that make Accounts.
