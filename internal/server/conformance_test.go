@@ -56,7 +56,7 @@ func TestConformance(t *testing.T) {
 	r.write(t)
 }
 
-// awaitSuite returns once the suite answers, which takes it about half a minute.
+// awaitSuite returns once the suite answers, which takes it a few seconds.
 func awaitSuite(t *testing.T) {
 	t.Helper()
 	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(time.Second) {
@@ -79,6 +79,9 @@ var outcomes = []string{"PASSED", "WARNING", "SKIPPED", "REVIEW", "FAILED"}
 // write saves the report in the directory RESULTS.
 func (r *report) write(t *testing.T) {
 	t.Helper()
+	if r.version == "" {
+		t.Fatal("no module has that name")
+	}
 	table := fmt.Sprintf("Suite v%s on %s, %s.\n\n", r.version, os.Getenv("COMMIT"), time.Now().UTC().Format(time.DateOnly)) +
 		"| Plan | Modules | Passed | Warnings | Skipped | For review | Failed |\n| --- | --- | --- | --- | --- | --- | --- |\n" + r.table
 	for name, text := range map[string]string{"results.txt": r.modules, "table.md": table} {
