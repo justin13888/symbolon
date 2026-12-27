@@ -31,4 +31,5 @@ What each release changes for whoever runs symbolon. `release.yml` publishes a v
 
 ### May need a change
 
-Apps that stray from the standards in three small ways are now refused: [the table](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#from-06-to-07) has them.
+An app that strays from the standards in one of two small ways is now refused, and a `dpop_jkt` in another case, once ignored, now binds the code to that key.
+[The table](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#from-06-to-07) has all three.
