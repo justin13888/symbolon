@@ -1021,6 +1021,7 @@
             "type": "string"
           },
           "apps": {
+            "description": "Names in one's own sessions, or an ID if this server doesn't have the app. In other people's, always IDs.",
             "items": {
               "type": "string"
             },

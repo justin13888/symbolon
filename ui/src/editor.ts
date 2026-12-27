@@ -9,8 +9,17 @@ const field = (label: string, properties: Partial<HTMLInputElement>, hint?: stri
   return { input, row: h("label", {}, label, input, hint !== undefined && h("small", {}, hint)) };
 };
 
+const foreign = "not an app of this server";
+
+/** Names an app for an admin: by its ID, which is what's signed, then by what this server's configuration calls it. */
+export function appLabel(id: string, apps: Schemas["AppName"][]) {
+  const app = apps.find((one) => one.id === id);
+  const name = app ? app.name : foreign;
+  return h("span", { className: "app" }, h("code", {}, id), name.toLowerCase() !== id && h("small", {}, ` ${name}`));
+}
+
 /** Makes a box to tick, with its label beside it. */
-const tick = (label: string, checked: boolean, hint?: string) => {
+const tick = (label: string | Node, checked: boolean, hint?: string) => {
   const input = h("input", { type: "checkbox", checked });
   return { input, row: h("label", { className: "tick" }, input, h("span", {}, label, hint !== undefined && h("small", {}, hint))) };
 };
@@ -58,12 +67,11 @@ export function accountForm(account: Record, isNew: boolean, apps: Schemas["AppN
   const admin = tick("Admin", account.admin ?? false, "Can change accounts, block people and end their sessions");
 
   // Apps that this server doesn't have are listed too: they may be another's, or no more than a name that other apps read.
-  const known = new Map(apps.map((app) => [app.id, app.name]));
-  for (const app of Object.keys(account.apps ?? {})) if (!known.has(app)) known.set(app, app);
-  const allowed = [...known].map(([app, label]) => {
+  const listed = [...new Set([...apps.map(({ id }) => id), ...Object.keys(account.apps ?? {})])].sort();
+  const allowed = listed.map((app) => {
     const groups = account.apps?.[app];
-    const use = tick(label, groups !== undefined);
-    const list = h("input", { value: groups?.join(", ") ?? "", placeholder: "Groups, with commas", ariaLabel: `Groups in ${label}`,
+    const use = tick(appLabel(app, apps), groups !== undefined);
+    const list = h("input", { value: groups?.join(", ") ?? "", placeholder: "Groups, with commas", ariaLabel: `Groups in ${app}`,
       autocomplete: "off", autocapitalize: "off", spellcheck: false, hidden: groups === undefined });
     use.input.onchange = () => (list.hidden = !use.input.checked);
     return { row: h("div", { className: "cells" }, use.row, list), app, use: use.input, list };
@@ -71,7 +79,13 @@ export function accountForm(account: Record, isNew: boolean, apps: Schemas["AppN
   const others = rows<[string, string[]]>("", "Another app", [], () => {
     const app = h("input", { required: true, placeholder: "App ID", ariaLabel: "App ID", autocapitalize: "off", spellcheck: false });
     const groups = h("input", { placeholder: "Groups, with commas", ariaLabel: "Groups", autocapitalize: "off", spellcheck: false });
-    return { cells: [app, groups], read: () => [app.value.trim(), words(groups.value)] };
+    const note = h("small", { role: "status" });
+    app.oninput = () => {
+      const id = app.value.trim();
+      note.textContent = !id ? "Its ID, not its name" : apps.some((one) => one.id === id) ? "An app of this server" : `This is ${foreign}`;
+    };
+    app.dispatchEvent(new Event("input"));
+    return { cells: [h("span", { className: "typed" }, app, note), groups], read: () => [app.value.trim(), words(groups.value)] };
   });
 
   const attributes = rows<[string, string]>("Attributes", "Add an attribute", Object.entries(account.attributes ?? {}), (value) => {

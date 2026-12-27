@@ -12,6 +12,7 @@ const shots = process.env["SHOTS"]; // a directory for pictures of what changes 
 const binary = join(import.meta.dirname, "../bin/symbolon");
 const dir = mkdtempSync(join(tmpdir(), "symbolon-"));
 const auth = "http://auth.demo.localhost:28080";
+const auth2 = "http://auth2.demo.localhost:28081";
 const account = "http://account.demo.localhost:28080";
 const account2 = "http://account2.demo.localhost:28081";
 const app = "http://notes.demo.localhost:28080/callback"; // the server answers 421, which is enough to see a code arrive
@@ -24,7 +25,7 @@ const file = (name: string, text: string) => {
 const lineKey = file("line.key", symbolon("keygen", "hybrid"));
 const accounts = [
   { file: "ada.toml", text: `id = "1"\nusername = "ada"\nname = "Ada Lovelace"\nemail = "ada@example.com"\nadmin = true\napps = { notes = [] }\n` },
-  { file: "grace.toml", text: `id = "2"\nusername = "grace"\nname = "Grace Hopper"\nemail = "grace@example.com"\napps = { notes = [] }\n` },
+  { file: "grace.toml", text: `id = "2"\nusername = "grace"\nname = "Grace Hopper"\nemail = "grace@example.com"\napps = { wiki = [], notes = [], lab = [] }\n` },
 ];
 const line = (...args: string[]) => symbolon("line", "--key", lineKey, "--rp-id", "demo.localhost", ...args);
 const publicKey = (path: string) => symbolon("public", "--key", path).trim();
@@ -47,7 +48,7 @@ signing_keys = ["${file("signing.pem", symbolon("keygen", "signing"))}"]
 name = "Example"
 `;
 const second = file("second.toml", `
-issuer = "http://auth2.demo.localhost:28081"
+issuer = "${auth2}"
 database = "${join(dir, "second.db")}"
 listen = "127.0.0.1:28081"
 internal_listen = "127.0.0.1:28091"
@@ -62,6 +63,15 @@ issuer = "${auth}"
 address = "127.0.0.1:28443"
 key = "${publicKey(link)}"
 portal = "${account}"
+[[app]]
+id = "lab"
+name = "Test bench"
+secret_sha256 = "${"a1".repeat(32)}"
+legacy_without_par = true
+legacy_without_dpop = true
+id_token_algorithm = "EdDSA"
+redirect_uris = ["${app}"]
+legacy_without_pkce = true
 `);
 const config = file("config.toml", `
 issuer = "${auth}"
@@ -75,13 +85,22 @@ url = "${account}"
 listen = "127.0.0.1:28443"
 key = "${link}"
 [[peer]]
-issuer = "http://auth2.demo.localhost:28081"
+issuer = "${auth2}"
 address = "127.0.0.1:28444"
 key = "${publicKey(link2)}"
 portal = "${account2}"
 [[app]]
 id = "notes"
 name = "Notes"
+secret_sha256 = "${"a1".repeat(32)}"
+legacy_without_par = true
+legacy_without_dpop = true
+id_token_algorithm = "EdDSA"
+redirect_uris = ["${app}"]
+legacy_without_pkce = true
+[[app]]
+id = "wiki"
+name = "Team handbook"
 secret_sha256 = "${"a1".repeat(32)}"
 legacy_without_par = true
 legacy_without_dpop = true
@@ -118,13 +137,11 @@ try {
   page.on("console", (message) => message.type() === "error" && !message.location().url.startsWith(app) && problems.push(message.text()));
   const devices = await context.newCDPSession(page);
   await devices.send("WebAuthn.enable");
+  const internal = {
+    protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
+  } as const;
   /** Plugs in a device that can hold passkeys. */
-  const plugIn = async () => (await devices.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2", transport: "internal", hasResidentKey: true,
-      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
-    },
-  })).authenticatorId;
+  const plugIn = async () => (await devices.send("WebAuthn.addVirtualAuthenticator", { options: internal })).authenticatorId;
   let device = await plugIn();
   /** Adds a passkey on another device. Chromium asks every device, so the first is unplugged once it has confirmed. */
   const addPasskey = async (name: string) => {
@@ -142,8 +159,11 @@ try {
   };
   /** Fails if the page is wider than its window. */
   const fits = async (what: string) => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${what} is too wide`);
-  const request = `${auth}/authorize?${new URLSearchParams({ client_id: "notes", redirect_uri: app, response_type: "code", scope: "openid", state: "s" })}`;
-  const arrived = () => page.waitForURL((url) => url.href.startsWith(app) && url.searchParams.has("code"));
+  /** Makes the address at which an app asks a server for a sign-in. */
+  const asks = (issuer: string, id: string) =>
+    `${issuer}/authorize?${new URLSearchParams({ client_id: id, redirect_uri: app, response_type: "code", scope: "openid", state: "s" })}`;
+  const request = asks(auth, "notes");
+  const arrived = (at = page) => at.waitForURL((url) => url.href.startsWith(app) && url.searchParams.has("code"));
 
   // The first accounts and passkey, from signed lines.
   await page.goto(`${account}/line`);
@@ -199,12 +219,23 @@ try {
   await page.click("li:has-text('Grace') >> text=Edit");
   await page.fill("dialog >> label:has-text('Username') >> input", "ada");
   await page.fill("dialog >> label:has-text('Name') >> nth=0 >> input", "Rear Admiral Grace Hopper");
-  await page.fill("dialog >> [aria-label='Groups in Notes']", "readers, on call");
+  await page.fill("dialog >> [aria-label='Groups in notes']", "readers, on call");
   await page.click("text=Add an attribute");
   await page.fill("dialog >> [aria-label='Name']", "team");
   await page.fill("dialog >> [aria-label='Value']", "compilers");
+  // Apps go by their ID, then by their name here if it says more. A typed one that isn't here says so at once.
+  assert.deepEqual(await page.locator("dialog .app").allTextContents(), ["lab not an app of this server", "notes", "wiki Team handbook"]);
+  await page.click("text=Another app");
+  const typed = page.locator("dialog .typed");
+  assert.equal(await typed.textContent(), "Its ID, not its name");
+  await page.fill("dialog >> [aria-label='App ID']", "wiki");
+  assert.equal(await typed.textContent(), "An app of this server");
+  await page.fill("dialog >> [aria-label='App ID']", "wikki");
+  assert.equal(await typed.textContent(), "This is not an app of this server");
+  if (shots) await typed.scrollIntoViewIfNeeded();
   if (shots) await page.screenshot({ path: join(shots, "form-phone.png") });
   await fits("the form");
+  await page.click("dialog .rows button:text-is('Remove') >> nth=0");
   await page.click("text=Save for approval");
   await page.waitForSelector("text=Another account has that username");
   assert(problems.pop()?.includes("409"));
@@ -255,10 +286,51 @@ try {
   await page.click("text=Make the link");
   const invitation = await page.textContent("dialog code");
   await page.click("dialog >> text=Close");
-  const guest = await browser.newPage();
+  const guests = await browser.newContext();
+  const guest = await guests.newPage();
+  guest.setDefaultTimeout(10_000);
+  const theirs = await guests.newCDPSession(guest);
+  await theirs.send("WebAuthn.enable");
+  await theirs.send("WebAuthn.addVirtualAuthenticator", { options: internal });
   await guest.goto(invitation ?? "");
   await guest.waitForSelector("text=Hello, Grace Hopper");
-  await guest.close();
+  await guest.click("text=Create your passkey");
+  await guest.fill("dialog input", "Desk");
+  await guest.press("dialog input", "Enter");
+  await guest.waitForSelector("text=Tell your admin now");
+  assert.deepEqual(approve(), [`New passkey for "Grace Hopper", account "2"`]);
+  await guest.waitForSelector("text=Go to your account");
+
+  // They use an app of each server. They see its name, and the admin sees its ID first.
+  for (const [issuer, id, name] of [[auth, "wiki", "Team handbook"], [auth2, "lab", "Test bench"]] as const) {
+    await guest.goto(asks(issuer, id));
+    await guest.click("text=Use your passkey");
+    await guest.waitForSelector("text=Continue as Grace Hopper");
+    await guest.click(`text=Continue to ${name}`);
+    await arrived(guest);
+  }
+  await guest.goto(account);
+  await guest.click("text=Use your passkey");
+  await guest.waitForSelector("small:text-is('Team handbook')");
+  await guests.close();
+  const used = page.locator("li:has-text('Grace') details li .app");
+  for (let tries = 0; (await used.count()) < 2; tries++) {
+    assert(tries < 60, "the other server's session didn't arrive");
+    await page.waitForTimeout(1000);
+    await page.reload();
+    await page.waitForSelector("text=Add an account");
+  }
+  assert.deepEqual((await used.allTextContents()).sort(), ["lab not an app of this server", "wiki Team handbook"]);
+  if (shots) {
+    await page.setViewportSize({ width: 360, height: 720 });
+    await page.click("summary:has-text('session')");
+    await used.last().scrollIntoViewIfNeeded();
+    await page.waitForTimeout(800);
+    await fits("the list of sessions");
+    await page.screenshot({ path: join(shots, "sessions-phone.png") });
+    await page.setViewportSize({ width: 760, height: 720 });
+    await page.screenshot({ path: join(shots, "sessions.png") });
+  }
 
   // Keeping someone out, and letting them in again.
   await page.click("li:has-text('Grace') >> text=Block");
