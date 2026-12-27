@@ -146,6 +146,9 @@ func (l *link) exchange(ctx context.Context, method string, header http.Header, 
 	}
 	defer response.Body.Close() //nolint:errcheck // nothing is written
 	l.left.N = 2 * maxSize      // with what chunks add
+	if response.StatusCode >= http.StatusInternalServerError {
+		return nil, fmt.Errorf("%w: %w: status %d", errRefused, errTrouble, response.StatusCode)
+	}
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: status %d", errRefused, response.StatusCode)
 	}

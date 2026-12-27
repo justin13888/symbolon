@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -82,6 +84,7 @@ func (s *Server) prepare() error {
 			http.Error(w, "database doesn't answer", http.StatusServiceUnavailable)
 		}
 	})
+	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("GET /metrics", s.metrics)
 	if s.config.Link != nil {
 		if s.Link, err = s.peers.Server(); err != nil {
@@ -91,6 +94,34 @@ func (s *Server) prepare() error {
 	}
 	s.Internal = mux
 	return nil
+}
+
+// ready says whether traffic may be switched here, or every reason against it. It's for whoever swaps versions: another server can cause
+// a reason, so nothing may take a server out of use for one.
+func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
+	var why []string
+	wait, err := s.store.Wait(r.Context())
+	var links []peers.Status
+	if err == nil {
+		links, err = s.peers.Status(r.Context())
+	}
+	if err != nil {
+		slog.ErrorContext(r.Context(), "readiness", "error", err)
+		why = append(why, "the database doesn't answer. The log says why")
+	}
+	if wait != "" {
+		why = append(why, "this server waits for symbolon approve --baseline")
+	}
+	for _, p := range links {
+		if p.Barred {
+			why = append(why, p.Name+" refuses this server. The log there says why")
+		}
+	}
+	if len(why) > 0 {
+		http.Error(w, "no: "+strings.Join(why, "\nno: "), http.StatusServiceUnavailable)
+		return
+	}
+	_, _ = io.WriteString(w, "ready\n") // who asked is gone if it fails
 }
 
 // metrics serves the event counts, what runs here, and how every other server is.

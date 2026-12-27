@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justin13888/symbolon/internal/hybrid"
+	"github.com/justin13888/symbolon/internal/peers"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
@@ -288,6 +290,58 @@ func TestHealthSaysWhatFails(t *testing.T) {
 	if got := health(); got != http.StatusServiceUnavailable || !strings.Contains(out.String(), "database is closed") {
 		t.Errorf("got %d and %s", got, out)
 	}
+}
+
+// Traffic must not go to a server that others refuse or that waits, but one that's down or in trouble holds up no swap.
+func TestReadyToSwitchTraffic(t *testing.T) {
+	first, second := pair(t)
+	answers := func(s *Server, code int, body string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.Internal.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
+		if w.Code != code || w.Body.String() != body {
+			t.Errorf("got %d and %q, not %q", w.Code, w.Body, body)
+		}
+	}
+	talks := func(want peers.Result) {
+		t.Helper()
+		_ = first.peers.Talk(t.Context(), "auth2.example.com")
+		if all, err := first.peers.Status(t.Context()); err != nil || all[0].Result != want {
+			t.Fatalf("got %+v, %v", all, err)
+		}
+	}
+	const ready, refused = "ready\n", "no: auth2.example.com refuses this server. The log there says why\n"
+	talks(peers.Reached)
+	answers(first.Server, http.StatusOK, ready)
+	key := second.config.Peers[0].Key
+	second.config.Peers[0].Key = first.config.Peers[0].Key // not the first one's
+	talks(peers.Refused)
+	answers(first.Server, http.StatusServiceUnavailable, refused)
+	second.config.Peers[0].Key = key
+	talks(peers.Reached)
+	answers(first.Server, http.StatusOK, ready)
+	_ = second.store.Close()
+	talks(peers.Refused)
+	answers(first.Server, http.StatusOK, ready)
+	address := first.config.Peers[0].Address
+	first.config.Peers[0].Address = free(t)
+	talks(peers.Unreachable)
+	answers(first.Server, http.StatusOK, ready)
+
+	// Every reason is said at once.
+	first.config.Peers[0].Address, second.config.Peers[0].Key = address, first.config.Peers[0].Key
+	talks(peers.Refused)
+	other, err := hybrid.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.store.Trust(t.Context(), other.Public(), testkit.RPID); err != nil {
+		t.Fatal(err)
+	}
+	const waits = "no: this server waits for symbolon approve --baseline\n"
+	answers(first.Server, http.StatusServiceUnavailable, waits+refused)
+	_ = first.store.Close()
+	answers(first.Server, http.StatusServiceUnavailable, "no: the database doesn't answer. The log says why\n")
 }
 
 func TestMetrics(t *testing.T) {
