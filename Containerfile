@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM docker.io/library/node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS ui
+FROM --platform=$BUILDPLATFORM docker.io/library/node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS ui
 ARG BUILDARCH
 # The hashes are those in mise.lock.
 ADD --checksum=sha256:c59267a416546864ad3a7b9497c3d5b012114a7e944570524b15f71a407bd6ff https://github.com/pnpm/pnpm/releases/download/v12.30.1/pnpm-linux-x64-musl.tar.gz /pnpm/amd64.tar.gz
