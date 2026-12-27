@@ -12,6 +12,7 @@ import (
 	"github.com/alecthomas/kong"
 
 	"github.com/justin13888/symbolon/internal/facts"
+	"github.com/justin13888/symbolon/internal/server"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
@@ -64,6 +65,83 @@ func TestEndSessions(t *testing.T) {
 	if got := symbolon(t, "end-sessions", "--config", command.Config); got != "ended 0 sessions\n" {
 		t.Errorf("got %q", got)
 	}
+}
+
+// The last line says yes or no, and nothing is changed either way.
+func TestCheckSaysYesOrNo(t *testing.T) {
+	c := testkit.Servers(t, 2)[0]
+	file := filepath.Join(filepath.Dir(c.Database), "0.toml")
+	said := func(want ...string) {
+		t.Helper()
+		got := symbolon(t, "check", "--config", file)
+		for _, one := range want {
+			if !strings.Contains(got, one) {
+				t.Errorf("no %q in %s", one, got)
+			}
+		}
+		if !strings.HasSuffix(got, "\nyes: this version can start here\n") {
+			t.Errorf("no yes at the end of %s", got)
+		}
+	}
+	refused := func(want string) {
+		t.Helper()
+		if got, err := try(t, "check", "--config", file); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(got, "yes:") {
+			t.Errorf("got %v, not %q, after %s", err, want, got)
+		}
+	}
+	said("0.db is new")
+	if got := symbolon(t, "check", "--without-keys", "--config", file); !strings.HasSuffix(got, "not checked: there's no database at "+c.Database+"\n") {
+		t.Errorf("without keys: %s", got)
+	}
+
+	db, err := store.Open(t.Context(), c.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close() //nolint:errcheck // a test
+	if err := db.Trust(t.Context(), c.LineKey, c.RPID); err != nil {
+		t.Fatal(err)
+	}
+	said("is from 0.7, and stays as it is", "going back: 0.6 can use", "server auth2.example.com: not heard from yet")
+	hears := func(version string) {
+		t.Helper()
+		if err := db.Heard(t.Context(), store.Peer{Name: "auth2.example.com", Holds: "x", Says: facts.Says{Version: version}}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hears("")
+	said("server auth2.example.com: a version that doesn't say, such as 0.6")
+	defer func(before string) { server.Version = before }(server.Version)
+	server.Version = "v0.7.0"
+	hears("v0.7.1")
+	said("server auth2.example.com: v0.7.1")
+	server.Version = "v0.8.0"
+	hears("")
+	refused("no: upgrade auth2.example.com first")
+	server.Version = "dev"
+
+	text, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := symbolon(t, "keygen", "hybrid")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(file), "other.key"), []byte(key), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	public := strings.TrimSpace(symbolon(t, "public", "--key", filepath.Join(filepath.Dir(file), "other.key")))
+	if err := os.WriteFile(file, []byte(strings.Replace(string(text), c.LineKeyText, public, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused("no: this server would wait for symbolon approve --baseline")
+
+	if err := os.WriteFile(file, []byte(strings.Replace(string(text), c.Database, file, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused("isn't a database of symbolon's")
+	if err := os.WriteFile(file, []byte(strings.Replace(string(text), c.Database, "/nowhere/0.db", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused("/nowhere")
 }
 
 func TestCommands(t *testing.T) {

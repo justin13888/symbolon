@@ -4,12 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
+
+	"github.com/justin13888/symbolon/internal/facts"
 )
 
 // Errors for a database that's left as it is.
@@ -26,6 +30,12 @@ const oldest = 2
 // metaOldest is how many steps a version must know to use the database. A step that an older version can't live with sets it. 0.6 doesn't
 // look at it.
 const metaOldest = "oldest"
+
+// releases has how many steps the last database of each release had, in order. The last one is for this version.
+var releases = []struct {
+	steps int
+	name  string
+}{{2, "0.3"}, {5, "0.4"}, {6, "0.5"}, {7, "0.6"}, {9, "0.7"}}
 
 // look returns how many steps the database at path has had, or 0 for a new one. It writes nothing, and fails for a database that this
 // version must leave alone.
@@ -92,4 +102,111 @@ func made(ctx context.Context, steps int) ([]string, error) {
 // without returns what's in all but not in some.
 func without(all, some []string) []string {
 	return slices.DeleteFunc(slices.Clone(all), func(one string) bool { return slices.Contains(some, one) })
+}
+
+// Trial is what starting this version on a database would do.
+type Trial struct {
+	// From is the release that the database is from, or empty for a new one.
+	From string
+	// Gains are the tables and columns that it would get.
+	Gains []string
+	// Back is the release that could use it again afterwards, or empty if none could.
+	Back string
+	// Waits means that the server would wait for a baseline.
+	Waits bool
+	// Peers are what the other servers said last.
+	Peers []Peer
+}
+
+// Try does to a copy of the database at path what a server does when it starts. The copy is beside it for that long, since the server needs
+// as much room there, and may write there only.
+func Try(ctx context.Context, path string, key facts.Key, audience string, peers []string) (t *Trial, err error) {
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("database %s: %w", path, err)
+		}
+	}()
+	steps, err := look(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(path), ".symbolon-check-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
+	t = &Trial{}
+	copied := filepath.Join(dir, "copy.db")
+	var before []string
+	if steps > 0 {
+		if err := duplicate(ctx, path, copied); err != nil {
+			return nil, err
+		}
+		if before, err = made(ctx, min(steps, len(migrations))); err != nil {
+			return nil, err
+		}
+	}
+	s, err := Open(ctx, copied)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, s.Close()) }()
+	if err := s.Trust(ctx, key, audience); err != nil {
+		return nil, err
+	}
+	if steps > 0 {
+		after, err := made(ctx, len(migrations))
+		if err != nil {
+			return nil, err
+		}
+		t.Gains = without(after, before)
+		if t.From, t.Back, err = s.way(ctx, steps); err != nil {
+			return nil, err
+		}
+	}
+	wait, err := s.Wait(ctx)
+	if err != nil {
+		return nil, err
+	}
+	t.Waits = wait != ""
+	for _, name := range peers {
+		said, err := s.Peer(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		t.Peers = append(t.Peers, said)
+	}
+	return t, nil
+}
+
+// way names the release that a database with so many steps is from, and the one to go back to, if any can use what's there now.
+func (s *Store) way(ctx context.Context, steps int) (from, back string, err error) {
+	from = "a later version"
+	to := releases[max(len(releases)-2, 0)]
+	for _, one := range slices.Backward(releases) {
+		if one.steps >= steps {
+			from = one.name
+			if steps < len(migrations) {
+				to = one
+			}
+		}
+	}
+	mark, err := get(ctx, s.read, metaOldest)
+	if err != nil {
+		return "", "", err
+	}
+	known, _, _, err := s.Facts(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	var needs int
+	if mark != "" {
+		if _, err := fmt.Sscan(mark, &needs); err != nil {
+			return "", "", err
+		}
+	}
+	if needs <= to.steps && !known.Partial() {
+		back = to.name
+	}
+	return from, back, nil
 }

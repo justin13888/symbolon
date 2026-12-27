@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/justin13888/symbolon/internal/facts"
+	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
@@ -596,8 +597,8 @@ func TestStepsAreUnchanged(t *testing.T) {
 		"091143e08a85e6614040d19a5bf25060df91a35e472a107033d852727f04a0ba",
 		"92978e61ff648c98aafc9709451a287668c5b26262a2a9e11f8a3410cb700b96",
 	}
-	if len(pinned) != len(migrations) {
-		t.Fatalf("%d steps, of which %d are pinned", len(migrations), len(pinned))
+	if len(pinned) != len(migrations) || releases[len(releases)-1].steps != len(migrations) {
+		t.Fatalf("%d steps, of which %d are pinned, and %d are in releases", len(migrations), len(pinned), releases[len(releases)-1].steps)
 	}
 	for i, step := range migrations {
 		if sum := sha256.Sum256([]byte(step)); hex.EncodeToString(sum[:]) != pinned[i] {
@@ -664,6 +665,8 @@ func TestWrongDatabaseIsLeftAlone(t *testing.T) {
 				check(t, db.Close(), nil)
 			}
 			before := must[[]byte](t)(os.ReadFile(path))
+			_, err := Try(t.Context(), path, testkit.LineKey().Public(), testkit.RPID, nil)
+			check(t, err, c.want)
 			for _, open := range []func(context.Context, string) (*Store, error){Open, OpenAsIs} {
 				if !bytes.Equal(must[[]byte](t)(os.ReadFile(path)), before) {
 					t.Fatal("it was changed")
@@ -735,7 +738,7 @@ func TestUpgradingProcess(t *testing.T) {
 func upgrading(t *testing.T, path, room string) *exec.Cmd {
 	t.Helper()
 	command := exec.Command(os.Args[0], "-test.run", "^TestUpgradingProcess$")
-	command.Env = append(os.Environ(), "UPGRADE="+path, "ROOM="+room)
+	command.Env = append(os.Environ(), "UPGRADE="+path, "ROOM="+room, "GORACE=atexit_sleep_ms=0") // or the race detector waits for a second
 	return command
 }
 
@@ -826,5 +829,58 @@ func TestTwoUpgradeAtOnce(t *testing.T) {
 		if was, is := stepsOf(t, Snapshot(path)), stepsOf(t, path); was != 7 || is != len(migrations) {
 			t.Fatalf("the snapshot has had %d steps, and the database %d", was, is)
 		}
+	}
+}
+
+func TestTryChangesNothing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "test.db")
+	try := func(key facts.Key) *Trial {
+		t.Helper()
+		trial := must[*Trial](t)(Try(t.Context(), path, key, testkit.RPID, []string{"auth2.example.com"}))
+		for _, one := range must[[]os.DirEntry](t)(os.ReadDir(dir)) {
+			if !strings.HasPrefix(one.Name(), "test.db") {
+				t.Errorf("%s is left", one.Name())
+			}
+		}
+		return trial
+	}
+	key := testkit.LineKey().Public()
+	if got := try(key); got.From != "" || got.Waits || len(got.Gains) > 0 {
+		t.Errorf("a new one: %+v", got)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("it made a database: %v", err)
+	}
+	old := from06(t, path)
+	before := must[[]byte](t)(os.ReadFile(path + "-wal"))
+	got := try(key)
+	if got.From != "0.6" || got.Back != "0.6" || !got.Waits || !slices.Equal(got.Gains, []string{"later.text", "peers.reads", "peers.version"}) {
+		t.Errorf("one from 0.6, with a passkey that nobody signed: %+v", got)
+	}
+	if steps := stepsOf(t, path); steps != 7 || !bytes.Equal(must[[]byte](t)(os.ReadFile(path+"-wal")), before) {
+		t.Errorf("it was changed, and has had %d steps", steps)
+	}
+	run(t, old, "DELETE FROM passkeys")
+	if try(key).Waits {
+		t.Error("it would wait for a baseline without a reason")
+	}
+
+	s := openAt(t, path)
+	check(t, s.Heard(t.Context(), Peer{Name: "auth2.example.com", Holds: "x", Says: facts.Says{Version: "v0.7.0"}}, nil), nil)
+	if got := try(key); got.From != "0.7" || got.Back != "0.6" || got.Waits || len(got.Gains) > 0 || got.Peers[0].Version != "v0.7.0" {
+		t.Errorf("one of its own: %+v", got)
+	}
+	other := must[*hybrid.PrivateKey](t)(hybrid.GenerateKey())
+	if !try(other.Public()).Waits {
+		t.Error("it doesn't say that another line key makes it wait")
+	}
+	run(t, old, "INSERT INTO meta VALUES ('oldest', '8')")
+	if got := try(key); got.Back != "" {
+		t.Errorf("marked, it says that %s can use it", got.Back)
+	}
+	run(t, old, "DELETE FROM meta WHERE key = 'oldest'; INSERT INTO signed VALUES ('x', '"+testkit.Later(t, testkit.LineKey(), "x")+"')")
+	if got := try(key); got.Back != "" {
+		t.Errorf("with a later line, it says that %s can use it", got.Back)
 	}
 }

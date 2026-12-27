@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -13,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -30,7 +32,7 @@ import (
 // cli is every command and its flags.
 type cli struct {
 	Serve       serve       `cmd:"" help:"Run the server."`
-	Check       check       `cmd:"" help:"Check a configuration and every file it names."`
+	Check       check       `cmd:"" help:"Check a configuration and every file it names, and whether this version can start on the database. Changes nothing."`
 	Keygen      keygen      `cmd:"" help:"Print a new private key."`
 	EndSessions endSessions `cmd:"" help:"End every session on this server. Run it on a restored database before serving it."`
 	Public      publicKey   `cmd:"" help:"Print the public half of a hybrid key."`
@@ -75,7 +77,7 @@ type check struct {
 }
 
 // Run loads the configuration and reports every problem, then every setting that's weaker than the default. Those are
-// someone's choice, so they're no failure.
+// someone's choice, so they're no failure. Then it tries the database. Its last line starts with yes, or no if starting would be a mistake.
 func (c *check) Run() error {
 	load := config.Load
 	if c.WithoutKeys {
@@ -93,6 +95,56 @@ func (c *check) Run() error {
 	for _, warning := range loaded.Warnings() {
 		fmt.Println("warning:", warning)
 	}
+	if _, err := os.Stat(loaded.Database); c.WithoutKeys && errors.Is(err, os.ErrNotExist) {
+		fmt.Println("not checked: there's no database at", loaded.Database)
+		return nil
+	}
+	return begin(loaded)
+}
+
+// begin prints what starting this version on the database would do, and fails if it's better not to.
+func begin(c *config.Config) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt) // so that the copy goes
+	defer stop()
+	var names []string
+	for _, p := range c.Peers {
+		names = append(names, p.Name())
+	}
+	trial, err := store.Try(ctx, c.Database, c.LineKey, c.RPID, names)
+	if err != nil {
+		return err
+	}
+	var not []string
+	switch {
+	case trial.From == "":
+		fmt.Println("database:", c.Database, "is new")
+	case len(trial.Gains) == 0:
+		fmt.Printf("database: %s is from %s, and stays as it is\n", c.Database, trial.From)
+	default:
+		fmt.Printf("database: %s is from %s, and gets %s\n", c.Database, trial.From, strings.Join(trial.Gains, ", "))
+		fmt.Println("snapshot:", store.Snapshot(c.Database), "is made first")
+	}
+	if trial.Back != "" {
+		fmt.Printf("going back: %s can use the database afterwards\n", trial.Back)
+	} else if trial.From != "" {
+		fmt.Println("going back: NOT POSSIBLE. No older version can use the database afterwards")
+	}
+	if trial.Waits {
+		not = append(not, "this server would wait for symbolon approve --baseline")
+	}
+	for _, p := range trial.Peers {
+		said := cmp.Or(p.Version, "a version that doesn't say, such as 0.6")
+		if p.Holds == "" {
+			said = "not heard from yet"
+		} else if p.Behind(server.Version) {
+			not = append(not, "upgrade "+p.Name+" first, one minor version at a time")
+		}
+		fmt.Printf("server %s: %s\n", p.Name, said)
+	}
+	if len(not) > 0 {
+		return errors.New("no: " + strings.Join(not, ", and "))
+	}
+	fmt.Println("yes: this version can start here")
 	return nil
 }
 
