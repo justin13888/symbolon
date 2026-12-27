@@ -1,5 +1,5 @@
-// Package approve is what `symbolon approve` does: it fetches the changes that wait at each server, shows what they come to
-// from signed lines that it checked itself, signs what someone says yes to, and sends it to every server.
+// Package approve is what `symbolon approve` does: it fetches the changes that wait at each server, shows them beside what the
+// signed lines say, which it checks itself, signs what someone says yes to, and sends it to every server.
 package approve
 
 import (

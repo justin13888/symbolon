@@ -6,7 +6,8 @@ How servers for the same people share accounts, passkeys and blocks without beli
 
 - **Each server works alone.** It takes changes and signs people in while the others are gone, for any length of time.
 - **No server believes another.** One that's taken over can lock people out everywhere. It can't let anyone in at another server, or change an
-  account there, with [two exceptions](goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere): a machine's secret that was sent to it, and an admin who approves what it shows as someone else's.
+  account there, with [three exceptions](goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere): a machine's secret that was sent to it, an admin who approves what it made up, and a server that starts new, empty or
+  from a backup and has only its word for who was removed.
 - **One command approves.** It shows what would change, asks, signs and sends. The key never leaves the machine it runs on.
 
 **The line key decides who gets in.** Each server checks its signature on every account and passkey.
@@ -170,14 +171,15 @@ field and leaves that account alone.
 
 ### Which servers get a portal
 
-**One portal, on the server you trust most, is right when the others are more exposed.** The approver has to believe a portal in one thing, whose new passkey it shows, and no signature helps there. A server
+**One portal, on the server you trust most, is right when the others are more exposed.** The approver has to believe a portal in who is behind what it shows: whose a new passkey is, and which admin asked for a change. No signature helps there. A server
 without `[portal]` is never asked. All that's ever signed of what it says are IDs: of its wait (below), and of blocks when an admin lifts them. Each has 26 letters and digits, and is shown to nobody. It hears nothing of who is signed in at the others, and can't end a single session there.
 
 The price: while that one portal is down, nobody can change an account, add a passkey or lift a block. Signing in goes on everywhere. Servers that you trust alike can each have one, and then any of them will do.
 
 **Without a portal, a server someone took over can still:**
 
-- block anyone and remove any passkey, on all servers, which ends their sessions there;
+- block anyone and remove any passkey, on all servers, which ends that person's sessions there, or that passkey's;
+- hold back blocks and removals from a server that starts new, empty or from a backup, and so bring people back there (below);
 - use a machine's secret that was sent to it wherever that machine may go, so give a machine one account for each server;
 - read every account, public key and hash of a machine's secret, and what else the facts say;
 - sign in as anyone at the apps that use it as their issuer, and keep or change what passes through it there;
@@ -196,14 +198,16 @@ blocked stays.
 
 | An attacker has, or does | Elsewhere they can | They can't, because |
 | --- | --- | --- |
-| **One server** | Block everyone and remove every passkey, on all servers, which ends their sessions. Read everything that's shared, and with a portal who is signed in where | Add or change an account or passkey elsewhere, or lift a block: it needs the line key, and each server checks. The rows below have the ways in that are left: a machine's secret, and an admin who approves what isn't so |
+| **One server** | Block everyone and remove every passkey, on all servers, which ends their sessions. Read everything that's shared, and with a portal who is signed in where | Add or change an account or passkey elsewhere, or lift a block: it needs the line key, and each server checks. The rows below have the ways in that are left: a machine's secret, an admin who approves what isn't so, and a server that starts with nothing else to go by |
 | It lies about the time | Nothing | Rules 2 and 5 use no server's clock |
 | It sends old facts again | Nothing | Rules 1 to 7 give the same result |
 | It gives a block or passkey the ID of another | Nothing | An ID counts only together with its account, and a passkey's with its public key |
 | It holds back an approved change | Delay it at servers that `approve` couldn't reach, until those hear from an honest one | `approve` sends it to each, and says which took it |
 | It holds back a block or removal that was made on it | Keep that person in everywhere, until an admin does it at another server | Only that admin can notice. Another portal shows it isn't there |
+| **It holds back removals and blocks from a server that starts new, empty or from a backup** | **Bring back whoever was removed there, such as an old admin with their passkey** | Only until a server that has them tells it. [Take the less trusted one out of the list first](#which-servers-get-a-portal) |
 | It shows the approver an old account as the present one | Nothing, if another server answers | The newest signed fact of all is shown. With no other answer, its date tells |
 | **It has a portal, and shows its own passkey there as someone's new one** | **Get in as that person, everywhere, if an admin approves it** | Only by an approval. No server can prove whose passkey it is, so approve one only while that person is asking, and give no portal to a server you trust less |
+| **It has a portal, and shows a change there that nobody asked for** | **Add an account, make someone an admin, lift a block or remove an account, everywhere, if an admin approves it** | Only by an approval. The change is shown in full beside what was signed, but "Asked by" is that server's word. Approve it only if you know that this admin wants it |
 | It offers a `baseline`, sends an old one, or pretends to wait | Nothing | One is signed only when it's asked for, from the server that was chosen, after every difference was shown. An old one ends no wait. By not answering it can stop one from being made, until it's left out |
 | It sends the approver any number of changes, blocks or lines | Have its own answer passed over. A `baseline` then has to leave it out | [What a portal sends is bounded](#how-a-change-is-made) |
 | It lies about its version, or about what it can read | Hold back what's new, until it's taken out of the list | A change that needs nothing new asks for none of that. Saying that it can read everything only means that it ignores a part itself |

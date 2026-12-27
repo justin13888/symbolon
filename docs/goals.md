@@ -22,20 +22,24 @@ It can keep people out everywhere, and do as it likes at its own apps. At the ot
 **Except:**
 
 - It has every machine's secret that's sent to it, and can use it wherever that machine may go. Give a machine one account for each server.
-- An admin can approve what it shows as someone else's: its own passkey in place of a person's new one, or an entry of its own in a `baseline` that's made from it. Approve a passkey only while its owner is asking, and give no
-  portal to a server that you trust less.
+- An admin can approve what its portal made up: its own passkey as a person's new one, a changed account, the end of a block, or an entry of its own in a `baseline` that's made from it. Who asked is only its word. Approve a
+  passkey only while its owner is asking, and a change only if the admin that it names wants it. Give no portal to a server that you trust less.
+- A server that's new, or starts from an empty or old database, knows only what the others tell it. One that was taken over can hold back a removal or a block, and so bring back a removed admin with their passkey.
+  [Take it out of the list first](peers.md#which-servers-get-a-portal).
 
 **Tried by:** `TestThreeServersAgree`, `TestAnyOrder`, `TestPeerIsNotTrusted`, `FuzzMessage`, `TestServerCantHideAChange`, `TestAnswerFromAnotherServersPageIsRefused`, `TestServersShareNoSignIn`
 
 ## 3. Keeping someone out works at once, and wins
 
-A block or the removal of a passkey needs no signature. It ends every sign-in and token of that person, travels to the other servers by itself, and no older or newer line undoes it by accident.
+A block or the removal of a passkey needs no signature. A block ends every sign-in and token of that person, and a removed passkey those that began with it. Both travel to the other servers by themselves, and no older or newer
+line undoes them by accident.
 
 **Except:**
 
 - A server that can't be reached learns of it only once it can.
 - An app with a session of its own keeps it until it next asks symbolon.
 - A hostile server can keep to itself a block that was made on it. Look at another one's portal too.
+- A server that starts from an old database has forgotten what was blocked or removed since, until an honest one tells it. [After restoring a backup](deployment.md#after-restoring-a-backup) has the steps.
 - Once all that the servers share is over 2 MiB, they hear nothing from each other until there's a new `baseline`. The portal and the metrics say so.
 
 **Tried by:** `TestBlock`, `TestWhatEndsAccess`, `TestShortBlockEndsSessionsElsewhere`, `TestBlockArrivesThroughAFlood`, `TestBlockedPersonCantReturn`, `TestRefusalEndsPrompts`, `TestUnsignedFactsAreBounded`, `TestRestHidesNothing`, `TestAsksTheOthersBeforeItServes`

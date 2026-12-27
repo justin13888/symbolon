@@ -50,7 +50,7 @@ A server that starts asks the others first, for up to 10 seconds. Alert on a ser
 | What an attacker gets | What they can do |
 | --- | --- |
 | **The line key** | Become anyone, everywhere. Keep it off every server |
-| **One server's host** | Become anyone at that server's apps. At the others: lock people out, but let nobody in, with [two exceptions](goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere). They see any machine's secret that's sent there, so give a machine one account per server. With a portal, they can show an admin their own passkey as someone's new one, so approve one only while its owner is asking. [`peers.md`](peers.md#who-can-do-what) has the whole list |
+| **One server's host** | Become anyone at that server's apps. At the others: lock people out, but let nobody in, with [three exceptions](goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere). They see any machine's secret that's sent there, so give a machine one account per server. With a portal, they can show an admin a change that nobody asked for, or their own passkey as someone's new one, so approve only what the person behind it is asking for. They can hide who was removed from a server that starts new, empty or from a backup, so take theirs out of its list first. [`peers.md`](peers.md#who-can-do-what) has the whole list |
 | **An admin's passkey, and what unlocks it** | Be that admin everywhere, and keep anyone out. They can only ask for a change of an account, a new passkey or the end of a block: those take the line key. [What to do](peers.md#who-can-do-what) |
 | **An admin's open portal** | Read what's in it: people, groups, sign-ins and servers. Ask for changes and cancel them. Everything that counts at once takes the passkey again, but for ending that admin's own sign-ins |
 | **A signing key** | Make ID tokens for that server's apps, until it's replaced and the apps have fetched the new keys |
@@ -391,7 +391,7 @@ the database from before, and know who your admins are without asking a server.
 | Ed25519 or ML-DSA-65 is broken, but not both | Nothing: a signature counts only if both halves are right | Everything |
 | Both are broken | Trust in every signature since: whoever breaks them can do all that the line key can, and pose as any server. Blocks that were lifted are back | Passkeys, accounts, blocks and removals, once you've looked through them |
 | The line key is stolen | Trust in what was signed since the theft. Blocks that were lifted are back. Everyone signs in again, and whoever was given a passkey by the thief makes a new one | The same |
-| A link key is stolen | What its thief blocked or removed, until you undo it. What servers told the thief: accounts, hashes of machines' secrets, and with a portal who is signed in | All accounts and passkeys. Nobody got in with it |
+| A link key is stolen | What its thief blocked or removed, until you undo it. What servers told the thief: accounts, hashes of machines' secrets, and with a portal who is signed in | All accounts and passkeys. Nobody got in with it, unless a server started new, empty or from a backup meanwhile: the thief could hide from it who was removed |
 
 **One half is broken.** Change nothing in a hurry. A release with another scheme will come with its own version of lines. Upgrade every server to it, then go on as with a planned
 [new line key](peers.md#from-05-and-back). If it's ML-DSA-65, only quantum computers are no longer kept out.
@@ -417,7 +417,7 @@ the database from before, and know who your admins are without asking a server.
 7. Correct what the thief changed, and remove the accounts that are the thief's. Someone with a passkey that isn't theirs starts over with a new one, which ends all their others. Unblock those
    who are blocked again because the old key had lifted it. Then let everyone in.
 
-**A link key is stolen.** Its thief can pose as that server to the others. They can keep people out, and let nobody in:
+**A link key is stolen.** Its thief can pose as that server to the others. They can keep people out, and let nobody in, as long as no server starts new, empty or [from a backup](#after-restoring-a-backup) before step 1 is done:
 
 1. Take that server's `[[peer]]` out of the others' configurations, and restart them. If the thief had the whole host, its signing keys are gone too: [replace those](#replacing-signing-keys).
 2. Make a new key with `symbolon keygen hybrid`, put it in that server's `[link]`, and its public half in the `[[peer]]` that goes back to the others. The other servers' own keys stay.

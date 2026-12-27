@@ -9,9 +9,9 @@
 What stands out:
 
 - **The key that lets people in is on no server.** Every account and passkey needs its signature, and no server can make a valid one.
-- **An admin approves what a change says, on another machine.** They fill in a form in the portal, and `symbolon approve` shows old and new from signatures it checked itself, asks, and signs exactly that.
-- **Servers share people without a shared database, and without trust.** Each works alone. One that's taken over can lock people out everywhere, but lets nobody in elsewhere, [with two exceptions](docs/goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere):
-  a machine's secret that was sent to it, and an admin who approves its passkey as someone's new one.
+- **An admin approves what a change says, on another machine.** They fill in a form in the portal, and `symbolon approve` shows it beside what was signed before, whose signatures it checks itself, asks, and signs exactly that.
+- **Servers share people without a shared database, and without trust.** Each works alone. One that's taken over can lock people out everywhere, but lets nobody in elsewhere, [with three exceptions](docs/goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere):
+  a machine's secret that was sent to it, an admin who approves what it made up, and a new or restored server that has only its word for who was removed.
 - **Two kinds of cryptography at the root.** Each such signature is Ed25519 and ML-DSA-65 together, so whoever forges one has broken both.
 - **FAPI 2.0 by default.** Apps prove themselves with a key, push their requests and bind their tokens to a key. One that can't needs a named exception. [Each standard is listed rule by rule](docs/standards.md): what it does, with a test that shows it, and what it doesn't.
 
@@ -48,9 +48,9 @@ machine that has the line key:
 symbolon approve --key line.key --server https://account.example.com
 ```
 
-It fetches what waits at the portal, or at each one if you give more, shows old and new from signatures it checked itself, asks about each change, and sends what
-it signed back. Servers without a portal get it from the others. The portal's page then goes on by itself. **A new passkey needs this too.** Approve one only while that person is asking
-you: whoever holds it can be them.
+It fetches what waits at the portal, or at each one if you give more, shows each change beside what was signed before, whose signatures it checks itself, asks about it, and sends what
+it signed back. Servers without a portal get it from the others. The portal's page then goes on by itself. **What's new in a change, and who asked for it, is the portal's word:** approve only what that admin wants. **A new passkey needs
+this too.** Approve one only while that person is asking you: whoever holds it can be them.
 
 | Option | For |
 | --- | --- |
