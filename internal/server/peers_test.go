@@ -351,6 +351,19 @@ func TestFeatureWaitsForEveryServer(t *testing.T) {
 	if why := ada.suggested(fields{"account": ben}); why != "" {
 		t.Errorf("once it can: %q", why)
 	}
+	var written web.Written
+	ada.post(testkit.Portal+"/api/changes/request", fields{"change": ada.portal().Changes[0].ID}, &written)
+	held, err := approve.ReadRequest(written.Text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world, err := approve.Merge(testkit.LineKey().Public(), []*approve.Held{held}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changes, problems := world.Changes(); len(changes) != 1 || len(problems) > 0 || held.Version != "" {
+		t.Errorf("carried by hand: %+v, %q", changes, problems)
+	}
 	if first.approve(t) != 1 {
 		t.Error("it can't be approved")
 	}

@@ -118,6 +118,7 @@ new `baseline`** then, which drops every earlier line but an `unblock`.
 
 **Each message says the sender's version and what it can read:** the version of lines, and each feature of them that came after 0.6. Only servers that proved themselves are told, and the approver. Of the answer, a
 server keeps the version if it has the form of one, and the names that it knows itself. So none of it is in the other one's words.
+A request that's carried by hand, which whoever has a link can get too, names no version, and only the features that the change itself takes.
 
 - **"In step" means the same facts, and that both can read all of them.** One that can't is `outdated`, which is neither `refused` nor `unproven`. Facts still go both ways.
 - **A new feature waits for every server in the list.** An admin can't ask for a change that needs one before each has said that it can read it, and a signed line with it is refused. 0.6.1 says nothing, so it can't. One that lies, or

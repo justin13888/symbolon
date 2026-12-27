@@ -131,6 +131,8 @@ func (s *Server) written(ctx context.Context, fits func(store.Pending) bool) (*W
 	}
 	held.Accounts, held.Passkeys, held.Refusals, held.Lines, held.Peers, held.PeerWaits = nil, nil, nil, nil, nil, nil
 	held.Takes = approve.Takes{}
+	// Whoever has a link gets this too, so it tells no version, and of what this server can read only what the change itself has.
+	held.Says = facts.Says{Reads: facts.Needs(held.Pending[0].Line)}
 	held.Blocks = slices.DeleteFunc(held.Blocks, func(b store.Learned) bool { return b.Account != who })
 	for _, b := range held.Blocks {
 		held.Refusals = append(held.Refusals, b.Refusal)

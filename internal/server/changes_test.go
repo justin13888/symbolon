@@ -180,8 +180,12 @@ func TestInvite(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("making the passkey: %d", status)
 	}
-	if got := look(); got.State != "waiting" || !strings.HasPrefix(got.Request, "symbolon-request-v1.") {
+	got := look()
+	if got.State != "waiting" || !strings.HasPrefix(got.Request, "symbolon-request-v1.") {
 		t.Errorf("got %+v", got)
+	}
+	if held, err := approve.ReadRequest(got.Request); err != nil || held.Version != "" || len(held.Reads) > 0 {
+		t.Errorf("whoever has a link is told of this server's version: %+v, %v", held, err)
 	}
 	if status, _ := ben.signIn(testkit.Issuer, benKey); status != http.StatusForbidden {
 		t.Errorf("a passkey nobody approved signs in: %d", status)
