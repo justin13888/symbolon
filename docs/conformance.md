@@ -5,7 +5,7 @@ of its plans against symbolon. This isn't a certification.
 
 ## Last run
 
-Suite v5.3.6 on 1e0f326, 2026-12-27.
+Suite v5.3.6 on 47f9971, 2026-12-27, the first without `zitadel/oidc`. The run before it, on 1e0f326 with that library, gave the same result for every module.
 
 | Plan | Modules | Passed | Warnings | Skipped | For review | Failed |
 | --- | --- | --- | --- | --- | --- | --- |
