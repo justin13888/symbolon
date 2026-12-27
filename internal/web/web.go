@@ -42,6 +42,8 @@ type Server struct {
 	Provider *provider.Provider
 	Peers    *peers.Peers
 	Events   *telemetry.Recorder
+	// Version is what this build tells the approver it's called.
+	Version string
 
 	shell  *template.Template
 	assets http.Handler

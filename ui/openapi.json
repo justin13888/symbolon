@@ -646,10 +646,12 @@
             "type": "boolean"
           },
           "state": {
-            "description": "Waits means for a list of every account.",
+            "description": "Waits means for a list of every account. Outdated means that this server needs an upgrade to read all that's shared, and unclear that the one that answers does.",
             "enum": [
               "checking",
               "unreachable",
+              "outdated",
+              "unclear",
               "behind",
               "waits",
               "in-step"

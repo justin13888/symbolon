@@ -30,6 +30,8 @@ const interval = 5_000;
 const states: Record<Schemas["Peer"]["state"], [state: string, detail: string]> = {
   checking: ["Checking", "Not tried yet"],
   unreachable: ["Unreachable", "It gets every change once it answers"],
+  outdated: ["Outdated", "Upgrade it: it's too old for what the servers share"],
+  unclear: ["Unclear", "Upgrade this server to see how it is"],
   behind: ["Behind", "A change is on its way"],
   waits: ["Waiting", "It needs the list of all accounts approved"],
   "in-step": ["In step", "It has every change"],
@@ -39,7 +41,7 @@ const states: Record<Schemas["Peer"]["state"], [state: string, detail: string]> 
 function server({ name, self, portal, state, checked }: Schemas["Peer"]) {
   const [label, detail] = self && state === "in-step" ? ["This one", "You're here"] : states[state];
   return h("li", { className: "row" },
-    h("span", { className: "who" }, h("strong", {}, name, h("em", { className: state === "unreachable" || state === "waits" ? "tag danger" : "tag" }, label)),
+    h("span", { className: "who" }, h("strong", {}, name, h("em", { className: ["unreachable", "outdated", "waits"].includes(state) ? "tag danger" : "tag" }, label)),
       h("small", {}, detail, ...(checked ? [" · checked ", time(checked)] : []))),
     portal !== undefined && !self && h("a", { className: "quiet", href: portal }, "Open"));
 }

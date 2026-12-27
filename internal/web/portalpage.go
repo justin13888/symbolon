@@ -96,7 +96,7 @@ type Peer struct {
 	Name    string `json:"name"`
 	Self    bool   `json:"self" doc:"It's this one."`
 	Portal  string `json:"portal,omitempty" doc:"The URL of its portal, if it has one."`
-	State   string `json:"state" enum:"checking,unreachable,behind,waits,in-step" doc:"Waits means for a list of every account."`
+	State   string `json:"state" enum:"checking,unreachable,outdated,unclear,behind,waits,in-step" doc:"Waits means for a list of every account. Outdated means that this server needs an upgrade to read all that's shared, and unclear that the one that answers does."`
 	Checked int64  `json:"checked,omitempty" doc:"When this server last tried, in Unix milliseconds, or 0 if it hasn't yet."`
 }
 
@@ -118,7 +118,10 @@ func (s *Server) status(ctx context.Context, _ *struct{}) (*Status, error) {
 		return out, nil
 	}
 	own := Peer{Name: host(s.Config.Issuer), Self: true, Portal: s.Config.Portal.URL, State: "in-step"}
-	if out.Waits {
+	switch {
+	case all[0].Partial:
+		own.State = "outdated"
+	case out.Waits:
 		own.State = "waits"
 	}
 	out.Servers = append(out.Servers, own)
@@ -127,10 +130,14 @@ func (s *Server) status(ctx context.Context, _ *struct{}) (*Status, error) {
 		switch {
 		case p.Checked == 0:
 			state = "checking"
+		case p.Result == peers.Outdated:
+			state = "outdated"
 		case p.Result != peers.Reached:
 			state = "unreachable"
 		case p.Waits:
 			state = "waits"
+		case p.Partial:
+			state = "unclear"
 		case p.InStep:
 			state = "in-step"
 		}

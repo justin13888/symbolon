@@ -403,7 +403,8 @@ func TestLaterLinesDontFillUp(t *testing.T) {
 	}
 	check(t, home.store.Block(ctx, "2"))
 	check(t, home.Talk(ctx, "auth2.example.com"))
-	if says(t, servers[1]) != says(t, home) || !status(t, home).InStep {
+	theirs, ours := known(t, servers[1]), known(t, home)
+	if says(t, servers[1]) != says(t, home) || theirs.Hash() != ours.Hash() {
 		t.Error("a block doesn't arrive")
 	}
 	// What just fits in a message still goes, without them.
@@ -527,5 +528,105 @@ func TestThreeServersAgree(t *testing.T) {
 		if i := slices.IndexFunc(held.Accounts, func(a accounts.Account) bool { return a.ID == "2" }); i < 0 || held.Accounts[i].Admin {
 			t.Fatalf("seed %d: the hostile server changed an account", seed)
 		}
+	}
+}
+
+// A server that says that it can't read something, or says nothing, is outdated and no more: all else goes on.
+func TestOutdatedPeer(t *testing.T) {
+	servers, ctx := mesh(t, 2), t.Context()
+	a, b := servers[0], servers[1]
+	a.Version, b.Version = "v0.7.0", "v0.7.1"
+	check(t, a.store.Learn(ctx, testkit.Seed(t), nil))
+	check(t, a.Talk(ctx, "auth2.example.com"))
+	if got := status(t, a); got.Version != "v0.7.1" || got.Result != Reached || !got.InStep {
+		t.Errorf("got %+v", got)
+	}
+	said, err := a.store.Peer(ctx, "auth2.example.com")
+	if err != nil || !slices.Equal(said.Reads, []string{"symbolon-line-v2"}) {
+		t.Errorf("got %+v, %v", said, err)
+	}
+
+	name := testkit.AsFeature(t)
+	if status(t, a).InStep {
+		t.Error("in step though it hasn't said that it can read all")
+	}
+	hear := func(says ...string) { // as if the other one had said this
+		said.Reads = says
+		check(t, a.store.Heard(ctx, said, nil))
+	}
+	hear("symbolon-line-v2")
+	if status(t, a).InStep {
+		t.Error("in step with one that says it can't read all")
+	}
+	hear("symbolon-line-v2", name)
+	if !status(t, a).InStep {
+		t.Error("not in step with one that can")
+	}
+
+	// More than a minor version behind.
+	a.Version = "v0.9.0"
+	check(t, a.store.Block(ctx, "2"))
+	if err := a.Talk(ctx, "auth2.example.com"); resultOf(err) != Outdated {
+		t.Errorf("got %v", err)
+	}
+	if got := status(t, a); got.Result != Outdated {
+		t.Errorf("got %+v", got)
+	}
+	if says(t, a) != says(t, b) {
+		t.Error("a block doesn't reach an outdated server")
+	}
+	check(t, b.Talk(ctx, "auth.example.com"))
+}
+
+// What a server can't read itself, it can't vouch for, whatever the other one says.
+func TestPartialServerIsNotInStep(t *testing.T) {
+	servers, ctx := mesh(t, 2), t.Context()
+	check(t, servers[0].store.Learn(ctx, testkit.Seed(t), nil))
+	ben := testkit.Accounts()[1]
+	l, err := facts.Verify(testkit.LineKey().Public(), testkit.RPID, testkit.Newer(t, facts.Line{Purpose: facts.SetAccount, Account: &ben}, `"account":{`))
+	check(t, err)
+	check(t, servers[0].store.Learn(ctx, []facts.Line{*l}, nil))
+	for i, p := range servers {
+		check(t, p.Talk(ctx, []string{"auth2.example.com", "auth.example.com"}[i]))
+		if got := status(t, p); got.InStep || !got.Partial || got.Result != Reached {
+			t.Errorf("got %+v", got)
+		}
+	}
+	if a, b := known(t, servers[0]), known(t, servers[1]); a.Hash() != b.Hash() || !b.Partial() || refused(t, servers[1]) {
+		t.Error("the line doesn't pass on whole")
+	}
+}
+
+// Only a proven server hears the version, and what a hostile one says of its own is never in its words.
+func TestVersionsAreForProvenServers(t *testing.T) {
+	first, second := testkit.Configs(t)
+	home, hostile := serve(t, first), prepare(t, second)
+	home.Version = "v0.7.0"
+	link, err := dial(t.Context(), first.Link.Listen, second.Peers[0].Key)
+	check(t, err)
+	defer link.conn.Close() //nolint:errcheck // a test
+	stranger, _ := hybrid.GenerateKey()
+	if answer, err := link.exchange(t.Context(), http.MethodPost, callerProof(t, second.Issuer, stranger, link.bound), []byte("{}")); resultOf(err) != Refused || len(answer) > 0 {
+		t.Errorf("a stranger gets %q, %v", answer, err)
+	}
+
+	told := make(chan message, 1)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /facts", hostile.prove)
+	mux.HandleFunc("POST /facts", func(w http.ResponseWriter, r *http.Request) {
+		var m message
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		told <- m
+		_ = json.NewEncoder(w).Encode(message{Hash: "x", Says: facts.Says{Version: "Call this number", Reads: []string{"Call this number", "symbolon-line-v2"}}})
+	})
+	secure, err := listenConfig()
+	check(t, err)
+	first.Peers[0].Address = listen(t, secure, mux)
+	check(t, home.Talk(t.Context(), "auth2.example.com"))
+	if m := <-told; m.Version != "v0.7.0" || len(m.Reads) == 0 {
+		t.Errorf("it's told %+v", m.Says)
+	}
+	if got, err := home.store.Peer(t.Context(), "auth2.example.com"); err != nil || got.Version != "" || !slices.Equal(got.Reads, []string{"symbolon-line-v2"}) {
+		t.Errorf("kept %+v, %v", got.Says, err)
 	}
 }

@@ -69,6 +69,7 @@ type message struct {
 	Sessions []store.Session `json:"sessions,omitempty"`
 	// Wait is the ID of its wait for a baseline, or empty. The approver needs it for a server without a portal.
 	Wait string `json:"wait,omitempty"`
+	facts.Says
 }
 
 // errMessage is all that's said of a message without sense, since an error of the decoder's quotes it into the log.
@@ -113,18 +114,22 @@ const (
 	Unproven Result = "unproven"
 	// Refused means that the peer proved itself but refused this server. Its log says why.
 	Refused Result = "refused"
+	// Outdated means that all went well, but that it can't read all that's shared, or is too old. That server needs an upgrade.
+	Outdated Result = "outdated"
 	// Failed is anything else, such as this server's database or an answer without sense.
 	Failed Result = "failed"
 )
 
 // Results lists every result.
-var Results = []Result{Reached, Unreachable, Unproven, Refused, Failed}
+var Results = []Result{Reached, Unreachable, Unproven, Refused, Outdated, Failed}
 
 // errUnreachable marks the network's errors, errUnproven those of whoever answers, and errRefused the peer's once it's proven.
+// errOutdated comes after everything else went well.
 var (
 	errUnreachable = errors.New("no working link")
 	errUnproven    = errors.New("the peer's proof")
 	errRefused     = errors.New("refused")
+	errOutdated    = errors.New("upgrade that server: it can't read all that's shared, or is more than one minor version behind")
 )
 
 // resultOf sorts an error of talk.
@@ -138,12 +143,17 @@ func resultOf(err error) Result {
 		return Unproven
 	case errors.Is(err, errRefused):
 		return Refused
+	case errors.Is(err, errOutdated):
+		return Outdated
 	}
 	return Failed
 }
 
 // Peers talks to every peer.
 type Peers struct {
+	// Version is what this build tells them it's called.
+	Version string
+
 	config *config.Config
 	store  *store.Store
 	events *telemetry.Recorder
@@ -206,7 +216,11 @@ func (p *Peers) Run(ctx context.Context) {
 			defer ticker.Stop()
 			for {
 				if err := p.Talk(ctx, one.Name()); err != nil && ctx.Err() == nil {
-					p.events.Record(ctx, telemetry.PeerFailed, "peer", one.Name(), "error", err)
+					event := telemetry.PeerFailed
+					if resultOf(err) == Outdated {
+						event = telemetry.PeerOutdated
+					}
+					p.events.Record(ctx, event, "peer", one.Name(), "error", err)
 				}
 				select {
 				case <-ctx.Done():
@@ -220,7 +234,8 @@ func (p *Peers) Run(ctx context.Context) {
 	wait.Wait()
 }
 
-// Talk exchanges facts with one peer, once it has proven itself, and keeps what it says of its sessions.
+// Talk exchanges facts with one peer, once it has proven itself, and keeps what it says of its sessions. It returns an error for one
+// that's outdated too, though all that worked.
 func (p *Peers) Talk(ctx context.Context, name string) error {
 	i := slices.IndexFunc(p.links, func(one *peer) bool { return one.Name() == name })
 	if i < 0 {
@@ -258,6 +273,7 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 	}
 	header := http.Header{callerHeader: {p.config.Issuer}, proofHeader: {base64.StdEncoding.EncodeToString(proof)}}
 	exchange := func() (answer message, err error) {
+		ask.Says = facts.Say(p.Version)
 		raw, err := encode(ask)
 		if err != nil {
 			return answer, err
@@ -289,7 +305,17 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 	if answer.Wait != "" && !facts.RandomID.MatchString(answer.Wait) {
 		return errors.New("the peer's wait has no ID that could be one")
 	}
-	return p.store.Heard(ctx, store.Peer{Name: one.Name(), Holds: answer.Hash, Sessions: plausible(answer.Sessions, held.Accounts), Wait: answer.Wait}, ends)
+	said := answer.Kept()
+	if err := p.store.Heard(ctx, store.Peer{Name: one.Name(), Holds: answer.Hash, Sessions: plausible(answer.Sessions, held.Accounts), Wait: answer.Wait, Says: said}, ends); err != nil {
+		return err
+	}
+	if known.Partial() {
+		slog.WarnContext(ctx, "upgrade this server: it can't read all that's shared")
+	}
+	if said.Lacks(facts.Needs(known.Lines...)) || said.Behind(p.Version) {
+		return errOutdated
+	}
+	return nil
 }
 
 // tell returns everything a server knows.
@@ -377,10 +403,15 @@ type Status struct {
 	Result Result
 	// Checked is when this process last tried, in Unix milliseconds, or 0.
 	Checked int64
-	// InStep means that it had the same facts as this server has now, and has no sessions left to end, as of its last answer.
+	// InStep means that it had the same facts as this server has now, that both can read them all, and that it has no sessions left to
+	// end, as of its last answer.
 	InStep bool
 	// Waits means that it waits for a baseline.
 	Waits bool
+	// Partial means that this server can't read all it has, so that it's the one to upgrade.
+	Partial bool
+	// Version is what it called itself, or empty.
+	Version string
 }
 
 // recent is how old the last try may be before Status asks for another.
@@ -392,7 +423,7 @@ func (p *Peers) Status(ctx context.Context) ([]Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	hash := known.Hash()
+	hash, needs, partial := known.Hash(), facts.Needs(known.Lines...), known.Partial()
 	all := []Status{}
 	for _, one := range p.links {
 		one.mu.Lock()
@@ -409,7 +440,10 @@ func (p *Peers) Status(ctx context.Context) ([]Status, error) {
 		if err != nil {
 			return nil, err
 		}
-		all = append(all, Status{one.Name(), one.Portal, result, tried, said.Holds == hash && len(ends) == 0, said.Wait != ""})
+		all = append(all, Status{
+			Name: one.Name(), Portal: one.Portal, Result: result, Checked: tried, Waits: said.Wait != "", Partial: partial, Version: said.Version,
+			InStep: said.Holds == hash && len(ends) == 0 && !partial && !said.Lacks(needs),
+		})
 	}
 	return all, nil
 }
@@ -507,6 +541,7 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 	var raw []byte
 	answer, err := p.answer(ctx, from, said)
 	if err == nil {
+		answer.Says = facts.Say(p.Version)
 		raw, err = encode(answer)
 	}
 	if err != nil {

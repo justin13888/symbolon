@@ -61,6 +61,7 @@ func New(ctx context.Context, c *config.Config) (*Server, error) {
 // prepare builds the handlers.
 func (s *Server) prepare() error {
 	s.peers = peers.New(s.config, s.store, s.events)
+	s.peers.Version = Version
 	passkeys, err := passkey.New(s.config, s.store, s.events)
 	if err != nil {
 		return err
@@ -69,7 +70,7 @@ func (s *Server) prepare() error {
 	if err != nil {
 		return err
 	}
-	pages := &web.Server{Config: s.config, Store: s.store, Passkeys: passkeys, Provider: apps, Peers: s.peers, Events: s.events}
+	pages := &web.Server{Config: s.config, Store: s.store, Passkeys: passkeys, Provider: apps, Peers: s.peers, Events: s.events, Version: Version}
 	if s.Public, err = pages.Handler(); err != nil {
 		return err
 	}
@@ -108,6 +109,7 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 			"symbolon_waiting":     flag(wait != ""),
 			"symbolon_clashes":     float64(len(known.State().Clashes)),
 			"symbolon_later_lines": float64(len(known.Later)),
+			"symbolon_outdated":    flag(known.Partial()),
 		}
 		for _, a := range held.Accounts {
 			var last time.Time // a machine works until its last secret ends
@@ -126,6 +128,7 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, p := range links {
 			gauges[telemetry.Series("symbolon_peer_attempt_timestamp_seconds", "peer", p.Name)] = float64(p.Checked) / 1000
+			gauges[telemetry.Series("symbolon_peer_info", "peer", p.Name, "version", p.Version)] = 1
 			gauges[telemetry.Series("symbolon_peer_in_step", "peer", p.Name)] = flag(p.InStep)
 			gauges[telemetry.Series("symbolon_peer_waiting", "peer", p.Name)] = flag(p.Waits)
 			for _, result := range peers.Results {

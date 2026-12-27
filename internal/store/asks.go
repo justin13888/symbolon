@@ -51,12 +51,16 @@ func suggest(ctx context.Context, tx *sql.Tx, l facts.Line, by string, allowed [
 	if wait, err := get(ctx, tx, metaWait); err != nil || wait != "" {
 		return errors.Join(err, ErrWaiting)
 	}
-	if a := l.Account; a != nil {
+	if l.Replaces() {
 		known, err := loadFacts(ctx, tx)
 		if err != nil {
 			return err
 		}
 		before := known.State()
+		old := before.Find(l.About())
+		if old != nil && old.Partial {
+			return ErrPartial // and would lose it
+		}
 		// Later than all, to see what it would come to.
 		l.ID, l.Time = "suggested", max(now(), known.Latest())+1
 		known.Learn([]facts.Line{l}, nil, facts.State{})
@@ -65,10 +69,8 @@ func suggest(ctx context.Context, tx *sql.Tx, l facts.Line, by string, allowed [
 			return ErrTaken
 		}
 		// Passkeys, secrets and tokens are of one kind.
-		for _, old := range slices.Concat(before.Accounts, before.Clashes) {
-			if old.ID == a.ID && old.Machine != a.Machine {
-				return ErrTaken
-			}
+		if old != nil && l.Account != nil && old.Machine != l.Account.Machine {
+			return ErrTaken
 		}
 	}
 	raw, err := json.Marshal(l)

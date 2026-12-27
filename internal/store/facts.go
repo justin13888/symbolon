@@ -371,7 +371,7 @@ func saveFacts(ctx context.Context, tx *sql.Tx, before, after facts.Set) error {
 			return err
 		}
 		for _, one := range waiting {
-			if one.Line.Content() == l.Content() { // it's approved
+			if !one.Line.Partial && !l.Partial && one.Line.Content() == l.Content() { // it's approved
 				if _, err := tx.ExecContext(ctx, "DELETE FROM pending WHERE id = ?", one.ID); err != nil {
 					return err
 				}

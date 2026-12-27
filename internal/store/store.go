@@ -27,6 +27,7 @@ var (
 	ErrOlder    = errors.New("older than what's stored")
 	ErrPending  = errors.New("another change of this account waits for approval")
 	ErrWaiting  = errors.New("this server waits for a list of every account")
+	ErrPartial  = errors.New("the account has something that only a newer version can read")
 	ErrOtherKey = errors.New("another process trusts another line key")
 	ErrKnown    = errors.New("this passkey is already stored")
 )
@@ -43,7 +44,7 @@ const (
 )
 
 // migrations are applied in order. Only ever append, and only ever add to the schema.
-var migrations = []string{schema, accountsSchema, refreshesSchema, usedSchema, boundSchema, proofsSchema, factsSchema, laterSchema}
+var migrations = []string{schema, accountsSchema, refreshesSchema, usedSchema, boundSchema, proofsSchema, factsSchema, laterSchema, saysSchema}
 
 // schema is the first migration.
 //
@@ -84,6 +85,11 @@ var factsSchema string
 //
 //go:embed later.sql
 var laterSchema string
+
+// saysSchema is the ninth.
+//
+//go:embed says.sql
+var saysSchema string
 
 // Store is the database. Its methods are safe for concurrent use, also by another process.
 type Store struct {
