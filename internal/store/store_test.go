@@ -654,6 +654,10 @@ func TestWrongDatabaseIsLeftAlone(t *testing.T) {
 		"one with a column missing":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 9", ErrForeign},
 		"one from 0.2":               {migrations[0] + "; PRAGMA user_version = 1", ErrTooOld},
 		"one marked by a later one":  {all + "; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '10')", ErrTooNew},
+		"one marked, a column gone":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '10')", ErrTooNew},
+		"one marked, a table gone":   {all + "; DROP TABLE later; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '10')", ErrTooNew},
+		"another's with a meta":      {"CREATE TABLE meta (key, value); PRAGMA user_version = 99", ErrForeign},
+		"another's with another":     {"CREATE TABLE meta (id); PRAGMA user_version = 99", ErrForeign},
 		"a later one's":              {all + "; CREATE TABLE more (id); PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '9')", nil},
 		"no database":                {"", ErrForeign},
 	} {

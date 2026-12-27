@@ -58,6 +58,16 @@ func look(ctx context.Context, path string) (steps int, err error) {
 		if err != nil || steps == 0 && len(has) == 0 {
 			return err
 		}
+		// The mark comes first, since a later version may also have taken away what's looked for below.
+		if steps > 0 && len(without([]string{"meta.key", "meta.value"}, has)) == 0 {
+			var known bool
+			if err := tx.QueryRowContext(ctx, "SELECT coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?), 0) <= ?", metaOldest, len(migrations)).Scan(&known); err != nil {
+				return err
+			}
+			if !known {
+				return ErrTooNew
+			}
+		}
 		needs, err := made(ctx, min(max(steps, 1), len(migrations)))
 		if err != nil {
 			return err
@@ -68,11 +78,7 @@ func look(ctx context.Context, path string) (steps int, err error) {
 		if steps < oldest {
 			return ErrTooOld
 		}
-		var known bool
-		if err := tx.QueryRowContext(ctx, "SELECT coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?), 0) <= ?", metaOldest, len(migrations)).Scan(&known); err == nil && !known {
-			return ErrTooNew
-		}
-		return err
+		return nil
 	})
 	if fault, ok := errors.AsType[*sqlite.Error](err); ok && fault.Code() == sqlite3.SQLITE_NOTADB {
 		err = ErrForeign
