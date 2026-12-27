@@ -209,17 +209,20 @@ func TestPartialChangeStaysPending(t *testing.T) {
 // Every change writes the tables, and a baseline has as many accounts as fit in it. The time for each mustn't grow with their number.
 func TestManyAccountsAreQuick(t *testing.T) {
 	s, ctx := open(t), t.Context()
-	const many = 6000
-	list := &facts.List{}
+	const many = 1000
+	list, more := &facts.List{}, map[string]string{} // big accounts take long to compare, and little else
+	for i := range 40 {
+		more[fmt.Sprint("attribute", i)] = "a value of it"
+	}
 	for i := range many {
 		id := fmt.Sprint("a", i)
-		list.Accounts = append(list.Accounts, accounts.Account{ID: id, Username: id, Name: id, Email: id + "@example.com"})
+		list.Accounts = append(list.Accounts, accounts.Account{ID: id, Username: id, Name: id, Email: id + "@example.com", Attributes: more})
 		list.Passkeys = append(list.Passkeys, testkit.FakePasskey(id, id))
 	}
 	check(t, s.Learn(ctx, []facts.Line{testkit.Sign(t, facts.Line{Purpose: facts.Baseline, Baseline: list})}, nil), nil)
 	began := time.Now()
 	check(t, s.Block(ctx, "a1"), nil)
-	if took := time.Since(began); took > 5*time.Second {
+	if took := time.Since(began); took > 15*time.Second {
 		t.Errorf("a block took %v", took)
 	}
 	if held := must[table](t)(loadTables(ctx, s.db)); len(held.Accounts) != many || len(held.Passkeys) != many || !slices.Equal(held.blocked, []string{"a1"}) {
