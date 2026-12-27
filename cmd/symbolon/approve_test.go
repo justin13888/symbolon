@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -125,6 +126,79 @@ func TestApprove(t *testing.T) {
 	other, _ := hybrid.GenerateKey()
 	if _, err := try(t, "approve", "--show", "--key", keyFile(t, other), "--server", first.at); err == nil {
 		t.Error("another key sees what waits")
+	}
+}
+
+// A dialog shows only what --show prints. One written before there were warnings still finds what it knows, and its answer counts.
+func TestShowHasTheWarnings(t *testing.T) {
+	p := started(t, testkit.Servers(t, 1)[0])
+	if err := p.Learn(t.Context(), testkit.Seed(t), nil); err != nil {
+		t.Fatal(err)
+	}
+	ben := testkit.Accounts()[1]
+	ben.Name = "Benjamin"
+	if err := p.Suggest(t.Context(), facts.Line{Purpose: facts.SetAccount, Account: &ben}, "1"); err != nil {
+		t.Fatal(err)
+	}
+	// hostile answers as a portal that someone took over.
+	hostile := func(name string, h approve.Held) string {
+		public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			h.Name, h.RPID, h.Now = name, testkit.RPID, time.Now().UnixMilli()
+			_ = json.NewEncoder(w).Encode(h)
+		}))
+		t.Cleanup(public.Close)
+		return "https://" + name + ".example.com=" + public.URL
+	}
+	other, _ := hybrid.GenerateKey()
+	forged := testkit.SignWith(t, other, facts.Line{Purpose: facts.RemoveAccount, Who: "1"})
+	liar := hostile("liar", approve.Held{Lines: []string{forged.Text}, Pending: []approve.Pending{{Line: facts.Line{Purpose: facts.RemoveAccount, Who: "\u202e"}}}})
+	flood := hostile("flood", approve.Held{Pending: make([]approve.Pending, store.MaxSuggested+1)})
+	to := []string{"--key", keyFile(t, testkit.LineKey()), "--server", p.at, "--server", liar, "--server", flood, "--server", "https://gone.example.com=http://127.0.0.1:1"}
+
+	changes := shown(t, to...)
+	if len(changes) != 1 {
+		t.Fatalf("got %+v", changes)
+	}
+	for _, want := range []string{
+		"https://flood.example.com didn't answer, and gets what you approve from the others: https://flood.example.com sent 101 pending changes",
+		"https://gone.example.com didn't answer", "Ignored: https://liar.example.com holds 1 line that this key didn't sign",
+		`Can't be approved: https://liar.example.com: a change of account "\u202e"`,
+	} {
+		if !slices.ContainsFunc(changes[0].Warnings, func(text string) bool { return strings.HasPrefix(text, want) }) {
+			t.Errorf("no warning that %s in %q", want, changes[0].Warnings)
+		}
+	}
+	if len(changes[0].Warnings) != 4 {
+		t.Errorf("got %q", changes[0].Warnings)
+	}
+
+	var before []map[string]any
+	if err := json.Unmarshal([]byte(symbolon(t, append([]string{"approve", "--show"}, to[:4]...)...)), &before); err != nil || len(before) != 1 || len(before[0]) != 3 {
+		t.Fatalf("with nothing to warn of: %v, %v", before, err)
+	}
+	if before[0]["title"] != changes[0].Title || before[0]["text"] != changes[0].Text || before[0]["hash"] != changes[0].Hash {
+		t.Errorf("warnings change what's shown and signed: %v, %+v", before, changes)
+	}
+	symbolon(t, append([]string{"approve", "--approve", changes[0].Hash}, to...)...)
+	if got := p.name(t, "2"); got != "Benjamin" {
+		t.Errorf("got %s", got)
+	}
+
+	// A request says as much, and so does a baseline.
+	text, err := approve.WriteRequest(approve.Held{RPID: testkit.RPID, Now: time.Now().UnixMilli(), Lines: []string{forged.Text}, Pending: []approve.Pending{{Line: facts.Line{Purpose: facts.RemoveAccount, Who: "2"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "request")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string][]approve.Change{
+		"a request": shown(t, to[0], to[1], "--request", path), "a baseline": shown(t, append(to[:6:6], "--baseline", testkit.Portal)...),
+	} {
+		if len(got) != 1 || len(got[0].Warnings) != 1 || !strings.Contains(got[0].Warnings[0], "holds 1 line that this key didn't sign") {
+			t.Errorf("%s: %+v", name, got)
+		}
 	}
 }
 

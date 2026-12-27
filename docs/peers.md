@@ -96,7 +96,8 @@ line key signed and the command can't read in full, it signs nothing until it's 
 So a change that's swapped after it was shown isn't what gets signed, and one approval can't land on another change: the signature covers the content, not a number. And one server can't keep an approved
 change from the others.
 
-**For a dialog,** another program can ask the question: `--show` prints the changes, each with the SHA-256 of its kind, old side and new side. `--approve HASH` fetches again, and signs only what has
+**For a dialog,** another program can ask the question: `--show` prints the changes, each with the SHA-256 of its kind, old side and new side. If there's something to warn of, such as a
+server that didn't answer, lines that don't count or a change that can't be approved, each change has it in `warnings`. With no change left, the list is empty, and standard error has the warnings as always. `--approve HASH` fetches again, and signs only what has
 that hash.
 
 **Without a way to a server,** the portal gives the pending change as text, `symbolon approve --request FILE` prints the signed line, and it's pasted at `/line`, on any server. A request has what was signed about its account. If that's

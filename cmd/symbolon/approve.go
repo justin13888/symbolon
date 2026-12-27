@@ -22,7 +22,7 @@ type approval struct {
 	Key    []byte   `required:"" type:"filecontent" placeholder:"FILE" help:"Line key file, or - for standard input."`
 	Server []string `sep:"none" placeholder:"URL[=URL]" help:"A portal, and where to reach it if that's elsewhere, such as http://localhost:8080. Give every server's."`
 
-	Show    bool     `xor:"how" help:"Print the changes as JSON, each with its hash, and sign nothing."`
+	Show    bool     `xor:"how" help:"Print the changes as JSON, each with its hash and all warnings, and sign nothing."`
 	Approve []string `xor:"how" placeholder:"HASH" help:"Sign the change that --show gave this hash, without asking."`
 
 	Baseline string   `placeholder:"URL" help:"Sign a list of every account and passkey, as the server with this portal has them: after an upgrade from 0.5 or with a new line key."`
@@ -54,6 +54,7 @@ func (c *approval) Run() error {
 			return err
 		}
 		a.world.Alone = true
+		a.ignored(a.world)
 		return a.changes()
 	}
 	for _, text := range c.Server {
@@ -83,10 +84,26 @@ type approver struct {
 	key     *hybrid.PrivateKey
 	servers []approve.Server
 	world   *approve.World
+	// warnings are what warn said so far.
+	warnings []string
 }
 
 // note tells the person something that isn't the command's result.
 func note(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) }
+
+// warn notes something to know before saying yes, which --show then has too.
+func (a *approver) warn(format string, args ...any) {
+	text := fmt.Sprintf(format, args...)
+	note("%s", text)
+	a.warnings = append(a.warnings, text)
+}
+
+// ignored warns of what doesn't count.
+func (a *approver) ignored(world *approve.World) {
+	for _, problem := range world.Problems {
+		a.warn("Ignored: %s", problem)
+	}
+}
 
 // fetch asks every server what it holds. Unless all must answer, it goes on with those that do.
 func (a *approver) fetch(all bool) (*approve.World, error) {
@@ -97,7 +114,7 @@ func (a *approver) fetch(all bool) (*approve.World, error) {
 			if all {
 				return nil, fmt.Errorf("every server must answer: %w", err)
 			}
-			note("%s didn't answer, and gets what you approve from the others: %v", s.Portal, err)
+			a.warn("%s didn't answer, and gets what you approve from the others: %v", s.Portal, err)
 			continue
 		}
 		held = append(held, one)
@@ -111,9 +128,7 @@ func (a *approver) fetch(all bool) (*approve.World, error) {
 			return nil, err
 		}
 	}
-	for _, problem := range world.Problems {
-		note("Ignored: %s", problem)
-	}
+	a.ignored(world)
 	return world, nil
 }
 
@@ -121,7 +136,7 @@ func (a *approver) fetch(all bool) (*approve.World, error) {
 func (a *approver) changes() error {
 	changes, problems := a.world.Changes()
 	for _, problem := range problems {
-		note("Can't be approved: %s", problem)
+		a.warn("Can't be approved: %s", problem)
 	}
 	if a.Show {
 		return a.show(changes)
@@ -172,10 +187,14 @@ func (a *approver) changes() error {
 	return a.send(lines)
 }
 
-// show prints changes for a program that asks.
+// show prints changes for a program that asks, each with all the warnings. Without a change there's nothing to say yes to, and only
+// standard error has them.
 func (a *approver) show(changes []approve.Change) error {
 	if changes == nil {
 		changes = []approve.Change{}
+	}
+	for i := range changes {
+		changes[i].Warnings = a.warnings
 	}
 	out := json.NewEncoder(os.Stdout)
 	out.SetEscapeHTML(false)

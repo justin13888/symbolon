@@ -137,6 +137,8 @@ type Change struct {
 	Text string `json:"text"`
 	// Hash names all of it: what would be signed, and what it changes.
 	Hash string `json:"hash"`
+	// Warnings are what else to know before saying yes to anything, the same with each change. Hash doesn't name them.
+	Warnings []string `json:"warnings,omitempty"`
 
 	line facts.Line
 }
