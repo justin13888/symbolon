@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"log/slog"
 	"math/big"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
@@ -162,38 +164,100 @@ func TestHandshakesStayOutOfTheLog(t *testing.T) {
 	}
 }
 
-// TestTooManyLinks has strangers hold as many connections as they like. More are closed at once, and those that end make room.
-func TestTooManyLinks(t *testing.T) {
-	first, second := testkit.Configs(t)
-	home := prepare(t, first)
-	server, err := home.Server()
+// open serves a server's link as Run does, and returns the address.
+func open(t *testing.T, p *Peers) string {
+	t.Helper()
+	server, err := p.Server()
 	check(t, err)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	check(t, err)
 	go func() { _ = server.ServeTLS(listener, "", "") }()
-	defer server.Close() //nolint:errcheck // a test
+	t.Cleanup(func() { _ = server.Close() })
+	return listener.Addr().String()
+}
+
+// stranger connects without proving anything.
+func stranger(t *testing.T, address string) net.Conn {
+	t.Helper()
+	conn, err := tls.Dial("tcp", address, &tls.Config{InsecureSkipVerify: true})
+	check(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+// ended reports whether the other end closes a connection within a time.
+func ended(conn net.Conn, within time.Duration) bool {
+	_ = conn.SetReadDeadline(time.Now().Add(within))
+	_, err := conn.Read(make([]byte, 1))
+	late, ok := errors.AsType[net.Error](err)
+	return err != nil && (!ok || !late.Timeout())
+}
+
+// TestStrangersMakeRoom has strangers hold as many connections as they can. The oldest makes room for a peer, and only that one.
+func TestStrangersMakeRoom(t *testing.T) {
+	first, second := testkit.Configs(t)
+	address := open(t, prepare(t, first))
 	var held []net.Conn
-	for range maxLinks {
-		conn, err := tls.Dial("tcp", listener.Addr().String(), &tls.Config{InsecureSkipVerify: true})
+	for range maxStrangers {
+		held = append(held, stranger(t, address))
+	}
+	link, err := dial(t.Context(), address, second.Peers[0].Key)
+	if err != nil {
+		t.Fatalf("a peer isn't let in: %v", err)
+	}
+	defer link.conn.Close() //nolint:errcheck // a test
+	if !ended(held[0], 5*time.Second) {
+		t.Error("the oldest is still there, so there's no limit")
+	}
+	if ended(held[1], 100*time.Millisecond) {
+		t.Error("more than one had to go")
+	}
+	// Once it has proven itself, no number of strangers takes its place.
+	proof := callerProof(t, second.Issuer, second.Link.Key, link.bound)
+	for range 2 {
+		_, err = link.exchange(t.Context(), http.MethodPost, proof, []byte("{}"))
 		check(t, err)
-		held = append(held, conn)
-	}
-	reach := func() error {
-		link, err := dial(t.Context(), listener.Addr().String(), second.Peers[0].Key)
-		if err == nil {
-			_ = link.conn.Close()
+		for range maxStrangers + 1 {
+			stranger(t, address)
 		}
-		return err
 	}
-	if reach() == nil {
-		t.Error("one more is let in")
+}
+
+// TestEachPeerHasItsOwnRoom has a hostile peer prove itself on as many connections as it can. Another one still gets in.
+func TestEachPeerHasItsOwnRoom(t *testing.T) {
+	all := testkit.Servers(t, 3)
+	home, hostile, honest := prepare(t, all[0]), all[1], all[2]
+	address, key := open(t, home), all[0].Link.Key.Public()
+	call := func(from *config.Config) (*link, error) {
+		link, err := dial(t.Context(), address, key)
+		check(t, err)
+		t.Cleanup(func() { _ = link.conn.Close() })
+		_, err = link.exchange(t.Context(), http.MethodPost, callerProof(t, from.Issuer, from.Link.Key, link.bound), []byte("{}"))
+		return link, err
 	}
-	for _, conn := range held {
-		_ = conn.Close()
+	var held []*link
+	for range maxEach {
+		link, err := call(hostile)
+		check(t, err)
+		held = append(held, link)
 	}
-	for began := time.Now(); reach() != nil; time.Sleep(10 * time.Millisecond) {
-		if time.Since(began) > 5*time.Second {
-			t.Fatal("those that ended make no room")
+	extra, err := call(hostile)
+	if resultOf(err) != Refused {
+		t.Errorf("it got one more: %v", err)
+	}
+	if !ended(extra.conn, 5*time.Second) {
+		t.Error("the one that was refused stays open")
+	}
+	_, err = call(honest)
+	check(t, err)
+	// Those that end make room.
+	_ = held[0].conn.Close()
+	for began := time.Now(); ; time.Sleep(100 * time.Millisecond) {
+		if _, err = call(hostile); err == nil {
+			break
+		}
+		if time.Since(began) > 10*time.Second {
+			t.Fatal("one that ended makes no room")
 		}
 	}
 }

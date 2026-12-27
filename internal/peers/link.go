@@ -16,6 +16,8 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/justin13888/symbolon/internal/hybrid"
@@ -71,6 +73,85 @@ func (quiet) Write(line []byte) (int, error) {
 		slog.Error("the link's server", "error", string(line))
 	}
 	return len(line), nil
+}
+
+// room is who holds the connections to this server. Whoever hasn't proven a peer's key is a stranger, and a new one takes the place
+// of the oldest. A peer that has proven itself can lose its place to nobody, and take no other peer's.
+type room struct {
+	mu   sync.Mutex
+	held []*guest // the oldest first
+}
+
+// guest is one connection.
+type guest struct {
+	conn net.Conn
+	from *peer // nil for a stranger
+}
+
+// connKey is where a request's context has its connection.
+type connKey struct{}
+
+// track is told by the http.Server of each connection that starts or ends.
+func (r *room) track(conn net.Conn, state http.ConnState) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch state {
+	case http.StateNew:
+		r.held = append(r.held, &guest{conn: conn})
+		if r.count(nil) > maxStrangers {
+			r.drop(slices.IndexFunc(r.held, func(g *guest) bool { return g.from == nil }))
+		}
+	case http.StateClosed: // which comes once its request is done, so a peer can't have more of those by hanging up
+		if i := r.find(conn); i >= 0 {
+			r.drop(i)
+		}
+	}
+}
+
+// admit gives a stranger that proved itself one of the peer's places, or returns false if there's none left.
+func (r *room) admit(conn net.Conn, from *peer) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := r.find(conn)
+	if i < 0 { // it lost its place meanwhile
+		return false
+	}
+	if r.held[i].from != from {
+		if r.count(from) >= maxEach {
+			return false
+		}
+		r.held[i].from = from
+	}
+	return true
+}
+
+// count returns how many connections a peer has, or strangers if it's nil. The caller holds mu, as for find and drop.
+func (r *room) count(from *peer) (n int) {
+	for _, g := range r.held {
+		if g.from == from {
+			n++
+		}
+	}
+	return n
+}
+
+// find returns the place of a connection, or -1.
+func (r *room) find(conn net.Conn) int {
+	return slices.IndexFunc(r.held, func(g *guest) bool { return g.conn == conn })
+}
+
+// drop ends the connection at a place, and forgets it.
+func (r *room) drop(i int) {
+	cut(r.held[i].conn)
+	r.held = slices.Delete(r.held, i, i+1)
+}
+
+// cut ends a connection without TLS's goodbye, which could wait for the other end to read it.
+func cut(conn net.Conn) {
+	if secure, ok := conn.(*tls.Conn); ok {
+		conn = secure.NetConn()
+	}
+	_ = conn.Close()
 }
 
 // binding returns the value that only the two ends of a connection share.
