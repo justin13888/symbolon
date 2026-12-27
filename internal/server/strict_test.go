@@ -465,8 +465,10 @@ func TestPushRefuses(t *testing.T) {
 		}
 	}
 	mine := key()
-	if _, got := s.call(t, "/oauth/par", []string{prove(t, mine, "POST", "/oauth/par")}, append(request("dpop_jkt", thumbprint(key())), asLedger(t)...)...); got["error"] != "invalid_dpop_proof" {
-		t.Errorf("a proof of another key than it names: %v", got)
+	for _, name := range []string{"dpop_jkt", "DPOP_JKT"} {
+		if _, got := s.call(t, "/oauth/par", []string{prove(t, mine, "POST", "/oauth/par")}, append(request(name, thumbprint(key())), asLedger(t)...)...); got["error"] != "invalid_dpop_proof" {
+			t.Errorf("a proof of another key than %s names: %v", name, got)
+		}
 	}
 	if status, _ := s.call(t, "/oauth/par", nil, append(request("state", strings.Repeat("x", 9<<10)), asLedger(t)...)...); status != http.StatusRequestEntityTooLarge {
 		t.Errorf("a huge one: %d", status)
@@ -524,8 +526,9 @@ func TestCodeIsBoundToItsKey(t *testing.T) {
 	s, b, session := signedIn(t)
 	mine := key()
 	for name, address := range map[string]func() string{
-		"by name":  func() string { return s.push(t, nil, "dpop_jkt", thumbprint(mine)) },
-		"by proof": func() string { return s.push(t, []string{prove(t, mine, "POST", "/oauth/par")}) },
+		"by name":     func() string { return s.push(t, nil, "dpop_jkt", thumbprint(mine)) },
+		"in capitals": func() string { return s.push(t, nil, "DPOP_JKT", thumbprint(mine)) },
+		"by proof":    func() string { return s.push(t, []string{prove(t, mine, "POST", "/oauth/par")}) },
 	} {
 		if status, got := s.redeem(t, []string{prove(t, key(), "POST", "/oauth/token")}, b.open(b.enter(address()), session)); got["error"] != "invalid_grant" {
 			t.Errorf("%s: another key: %d %v", name, status, got)
@@ -535,9 +538,11 @@ func TestCodeIsBoundToItsKey(t *testing.T) {
 		}
 	}
 	// A request that wasn't pushed can name a key too, and then a missing proof won't do either.
-	code := b.open(b.begin("dpop_jkt", thumbprint(mine)), session)
-	if got := s.token(t, testkit.Secret, "code", code); got.Error != "invalid_grant" {
-		t.Errorf("without a proof: %+v", got)
+	for _, name := range []string{"dpop_jkt", "DPOP_JKT", "Dpop_Jkt"} {
+		code := b.open(b.begin(name, thumbprint(mine)), session)
+		if got := s.token(t, testkit.Secret, "code", code); got.Error != "invalid_grant" {
+			t.Errorf("%s, without a proof: %+v", name, got)
+		}
 	}
 }
 

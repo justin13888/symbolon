@@ -57,7 +57,7 @@ func (p *Provider) pushed(r *http.Request) (string, error) {
 	if err := readForm(r); err != nil {
 		return "", err
 	}
-	ctx, form := r.Context(), r.PostForm
+	ctx, form := r.Context(), known(r.PostForm) // so that opening it finds what this checks
 	app, err := p.authenticate(r)
 	if err != nil {
 		return "", err
@@ -80,8 +80,7 @@ func (p *Provider) pushed(r *http.Request) (string, error) {
 	}
 	form.Set("client_id", app.ID)
 	for name := range form {
-		// The library reads names in any case, and must find the same thing now as when it's opened.
-		if name == "client_secret" || strings.HasPrefix(name, "client_assertion") || name != strings.ToLower(name) {
+		if name == "client_secret" || strings.HasPrefix(name, "client_assertion") {
 			form.Del(name)
 		}
 	}
@@ -114,11 +113,12 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a parameter is there more than once", http.StatusBadRequest)
 		return
 	}
+	query = known(query)
 	app := query.Get("client_id")
 	about := &asked{Key: query.Get("dpop_jkt")}
 	if query.Get("request_uri") != "" {
 		name, ours := strings.CutPrefix(query.Get("request_uri"), requestURI)
-		id, data, err := p.storage.store.Pushed(ctx, name, query.Get("client_id"))
+		id, data, err := p.storage.store.Pushed(ctx, name, app)
 		if err = p.storage.fault(ctx, err); err != nil || !ours {
 			p.count(app, because(pushedEnded, nil))
 			http.Error(w, "This sign-in has expired or was already used. Open the app and try again.", http.StatusBadRequest)
@@ -126,10 +126,10 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		}
 		r = r.Clone(ctx)
 		r.URL.RawQuery, r.Form = data, nil
-		about = &asked{Pushed: id, Key: r.URL.Query().Get("dpop_jkt")}
+		query = r.URL.Query()
+		about = &asked{Pushed: id, Key: query.Get("dpop_jkt")}
 	}
-	sent := known(r.URL.Query())
-	if to := p.storage.config.App(sent.Get("client_id")); to != nil && !onlyPort(to.RedirectURIs, sent.Get("redirect_uri")) {
+	if to := p.storage.config.App(app); to != nil && !onlyPort(to.RedirectURIs, query.Get("redirect_uri")) {
 		p.count(app, because(badRequest, nil)) // before the library, which sends its own errors there
 		http.Error(w, "the redirect_uri isn't one of the app's", http.StatusBadRequest)
 		return
