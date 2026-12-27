@@ -341,6 +341,79 @@ func TestOneBadLineIsEnough(t *testing.T) {
 	}
 }
 
+// refused reports whether the server took something for an attack.
+func refused(t *testing.T, p *Peers) bool {
+	t.Helper()
+	var out strings.Builder
+	check(t, p.events.Write(&out, nil))
+	return !strings.Contains(out.String(), `symbolon_events_total{event="peer_refused"} 0`)
+}
+
+// A newer server's lines don't stop the ones behind them, and go on to others that may read them.
+func TestLaterLinesPassOn(t *testing.T) {
+	servers, ctx := mesh(t, 3), t.Context()
+	seed := testkit.Seed(t)
+	first, second := testkit.Later(t, testkit.LineKey(), "first"), testkit.Later(t, testkit.LineKey(), "second")
+	stranger, _ := hybrid.GenerateKey()
+	wrapped := first[:20] + " " + first[20:] // the same one again
+	said := message{Lines: []string{first, seed[0].Text, testkit.Later(t, stranger, "x"), "symbolon-line-v3.strange", wrapped, seed[1].Text}, Later: []string{second, seed[2].Text}}
+	check(t, servers[0].learn(ctx, servers[0].links[0], said))
+	if got := known(t, servers[0]); len(got.Lines) != 3 || len(got.Later) != 2 || refused(t, servers[0]) {
+		t.Errorf("it has %d lines and %d later ones, and refused some: %v", len(got.Lines), len(got.Later), refused(t, servers[0]))
+	}
+	if told := tell(known(t, servers[0])); len(told.Lines) != 3 || len(told.Later) != 2 {
+		t.Error("0.6 is told lines at which it stops")
+	}
+	check(t, servers[0].Talk(ctx, "auth2.example.com"))
+	check(t, servers[2].Talk(ctx, "auth2.example.com"))
+	want := known(t, servers[0])
+	for _, p := range servers[1:] {
+		if got := known(t, p); len(got.Later) != 2 || len(got.Lines) != 3 || got.Hash() != want.Hash() || refused(t, p) {
+			t.Errorf("another has %d lines and %d later ones", len(got.Lines), len(got.Later))
+		}
+	}
+	// One of our own version with a wrong signature is still an attack, and nothing after it counts.
+	check(t, servers[0].learn(ctx, servers[0].links[0], message{Lines: []string{testkit.SignWith(t, stranger, addPasskey("1", "x")).Text}, Later: []string{testkit.Later(t, testkit.LineKey(), "third")}}))
+	if got := known(t, servers[0]); len(got.Lines) != 3 || len(got.Later) != 2 || !refused(t, servers[0]) {
+		t.Error("a forged line isn't refused")
+	}
+}
+
+// A hostile server has as many later lines as it likes, by its own key or signed long ago. They take little room, and none from
+// what counts.
+func TestLaterLinesDontFillUp(t *testing.T) {
+	servers, ctx := mesh(t, 2), t.Context()
+	home := servers[0]
+	check(t, home.store.Learn(ctx, testkit.Seed(t), nil))
+	stranger, _ := hybrid.GenerateKey()
+	for range 2 {
+		var forged, signed []string
+		for i := range 3 * facts.MaxLater {
+			forged = append(forged, testkit.Later(t, stranger, fmt.Sprint(i)))
+			signed = append(signed, testkit.Later(t, testkit.LineKey(), fmt.Sprint(i)))
+		}
+		check(t, home.learn(ctx, home.links[0], message{Later: forged}))
+		if got := known(t, home); len(got.Later) != 0 && len(got.Later) != facts.MaxLater {
+			t.Errorf("kept %d that the line key didn't sign", len(got.Later))
+		}
+		check(t, home.learn(ctx, home.links[0], message{Lines: signed}))
+		if got := known(t, home); len(got.Later) != facts.MaxLater {
+			t.Errorf("kept %d", len(got.Later))
+		}
+	}
+	check(t, home.store.Block(ctx, "2"))
+	check(t, home.Talk(ctx, "auth2.example.com"))
+	if says(t, servers[1]) != says(t, home) || !status(t, home).InStep {
+		t.Error("a block doesn't arrive")
+	}
+	// What just fits in a message still goes, without them.
+	full := message{Hash: strings.Repeat("x", maxSize-1000)}
+	full.Later = known(t, home).Later
+	if raw, err := encode(full); err != nil || len(raw) > maxSize || bytes.Contains(raw, []byte("symbolon-line")) {
+		t.Errorf("%d bytes, %v", len(raw), err)
+	}
+}
+
 // TestPeerRestsAfterEachMessage has a peer send one message after another.
 func TestPeerRestsAfterEachMessage(t *testing.T) {
 	first, second := testkit.Configs(t)

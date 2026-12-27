@@ -45,6 +45,17 @@ func one(t *testing.T, w *World) Change {
 	return changes[0]
 }
 
+// A server may hold what only a newer command can read. That's no forgery, and it's said once.
+func TestLaterLinesAskForAnUpdate(t *testing.T) {
+	h := held(t, "a", testkit.Seed(t), promoted())
+	h.Lines = append(h.Lines, testkit.Later(t, testkit.LineKey(), "x"), testkit.Later(t, testkit.LineKey(), "y"))
+	w := merge(t, h)
+	if len(w.Problems) != 1 || !strings.Contains(w.Problems[0], "2 lines of a later version") {
+		t.Errorf("got %q", w.Problems)
+	}
+	one(t, w)
+}
+
 // promoted is Ben as an admin.
 func promoted() facts.Line {
 	ben := testkit.Accounts()[1]

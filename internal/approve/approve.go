@@ -25,7 +25,7 @@ type World struct {
 	RPID string
 	// Held is what each server said, in the order they were asked.
 	Held []*Held
-	// Problems are what a server said that can't be true. It's ignored.
+	// Problems are what a server said that can't be true, or that only a newer command can read. It's ignored.
 	Problems []string
 	// Alone means that there's only a request from a file, which may leave out what was signed before.
 	Alone bool
@@ -58,13 +58,21 @@ func Merge(key *hybrid.PublicKey, all []*Held, now time.Time) (*World, error) {
 		age := now.Sub(time.UnixMilli(h.Now))
 		near = near || age.Abs() <= facts.Skew || h.Portal == "" && age > 0 && age <= facts.MaxLifetime // a request may be as old as the change
 		var lines []facts.Line
+		later := 0
 		for _, text := range h.Lines {
 			l, err := facts.Verify(key, w.RPID, text)
+			if errors.Is(err, facts.ErrLater) {
+				later++
+				continue
+			}
 			if err != nil {
 				w.Problems = append(w.Problems, fmt.Sprintf("%s holds a line that this key didn't sign: %v", h.label(), err))
 				continue
 			}
 			lines = append(lines, *l)
+		}
+		if later > 0 {
+			w.Problems = append(w.Problems, fmt.Sprintf("%s holds %s of a later version. Update this command: what it shows may be out of date", h.label(), plural(later, "line")))
 		}
 		w.set.Learn(lines, nil, facts.State{})
 		w.refuse(h.Refusals)

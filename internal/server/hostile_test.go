@@ -134,6 +134,7 @@ func messages(size, commas int) map[string][]byte {
 		lines = append(lines, `"symbolon-line-v2.`+base64.RawURLEncoding.EncodeToString([]byte(rand.Text()))+"."+signature+`"`)
 	}
 	third := commas/3 - 1
+	later := strings.ReplaceAll(strings.Join(lines, ","), "line-v2", "line-v3")
 	return map[string][]byte{
 		"empty things":    []byte(`{"told":true,"lines":[` + many(`""`, third) + `],"refusals":[` + many(`{}`, third) + `],"sessions":[` + many(`{}`, third) + `]}`),
 		"empty sessions":  []byte(`{"sessions":[` + many(`{}`, commas) + `]}`),
@@ -141,6 +142,7 @@ func messages(size, commas int) map[string][]byte {
 		"a long hash":     []byte(`{"hash":"` + strings.Repeat("x", size-20) + `"}`),
 		"sessions to end": []byte(`{"end":[` + many(`"`+strings.Repeat("x", size/commas-4)+`"`, commas-1) + `]}`),
 		"lines":           []byte(`{"told":true,"lines":[` + strings.Join(lines, ",") + `]}`),
+		"later lines":     []byte(`{"told":true,"later":[` + later + `]}`),
 		"blocks":          []byte(`{"told":true,"refusals":[` + many(`{"kind":"block","account":"2","id":"`+rand.Text()+`"}`, commas/3-1) + `]}`),
 		"facts, please":   []byte(`{}`),
 	}

@@ -59,6 +59,8 @@ type message struct {
 	Hash     string          `json:"hash"`
 	Lines    []string        `json:"lines,omitempty"`
 	Refusals []facts.Refusal `json:"refusals,omitempty"`
+	// Later are lines of a later version than this server's. They're apart, since 0.6 stops at the first that it can't read.
+	Later []string `json:"later,omitempty"`
 	// Told reports whether Lines and Refusals are all there is.
 	Told bool `json:"told,omitempty"`
 	// End are the other server's sessions to end. Only the caller asks, and only if it has a portal, where someone would.
@@ -72,9 +74,13 @@ type message struct {
 // errMessage is all that's said of a message without sense, since an error of the decoder's quotes it into the log.
 var errMessage = errors.New("the peer's message can't be read, or has too much in it")
 
-// encode returns a message as it's sent, if a peer would take it.
+// encode returns a message as it's sent, if a peer would take it. What nobody here can read must not hold up the rest.
 func encode(m message) ([]byte, error) {
 	raw, err := json.Marshal(m)
+	if len(raw) > maxSize && len(m.Later) > 0 {
+		m.Later = nil
+		return encode(m)
+	}
 	if commas := bytes.Count(raw, []byte(",")); err == nil && (len(raw) > maxSize || commas > maxCommas) {
 		return nil, fmt.Errorf("%w: %d bytes and %d commas, and a peer takes %d and %d", errOutgrown, len(raw), commas, maxSize, maxCommas)
 	}
@@ -286,7 +292,7 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 
 // tell returns everything a server knows.
 func tell(known facts.Set) message {
-	m := message{Hash: known.Hash(), Refusals: known.Refusals, Told: true}
+	m := message{Hash: known.Hash(), Refusals: known.Refusals, Later: known.Later, Told: true}
 	for _, l := range known.Lines {
 		m.Lines = append(m.Lines, l.Text)
 	}
@@ -294,7 +300,8 @@ func tell(known facts.Set) message {
 }
 
 // learn checks every line that's new here, and stores what holds. It stops at one that doesn't, since an honest server has none, or
-// has another line key and so no other kind. Refusals count anyway, so that such a one can still say whom to keep out.
+// has another line key and so no other kind. Refusals count anyway, so that such a one can still say whom to keep out. An honest
+// newer server may have lines that this one can't read, so it passes over those, and keeps what the line key signed.
 func (p *Peers) learn(ctx context.Context, from *peer, m message) error {
 	known, _, _, err := p.store.Facts(ctx)
 	if err != nil {
@@ -304,13 +311,25 @@ func (p *Peers) learn(ctx context.Context, from *peer, m message) error {
 	for _, l := range known.Lines {
 		have[l.Text] = true
 	}
+	for _, text := range known.Later {
+		have[text] = true
+	}
 	var fresh []facts.Line
+	var later []string
 	var refused error
-	for _, text := range m.Lines {
+	passed := 0
+	for _, text := range slices.Concat(m.Lines, m.Later) {
 		if have[text] {
 			continue // checking a signature takes time
 		}
+		have[text] = true
 		l, err := facts.Verify(p.config.LineKey, p.config.RPID, text)
+		if errors.Is(err, facts.ErrLater) {
+			if passed++; !errors.Is(err, facts.ErrLaterUnsigned) {
+				later = append(later, l.Text)
+			}
+			continue
+		}
 		if err == nil && l.Purpose == facts.Invite {
 			err = facts.ErrMalformed // which isn't for servers
 		}
@@ -318,11 +337,13 @@ func (p *Peers) learn(ctx context.Context, from *peer, m message) error {
 			refused = err
 			break
 		}
-		have[text] = true
 		fresh = append(fresh, *l)
 	}
 	if refused != nil {
 		p.events.Record(ctx, telemetry.PeerRefused, "peer", from.Name(), "error", refused)
+	}
+	if passed > 0 {
+		slog.WarnContext(ctx, "passed over lines of a later version, which an upgrade may read", "peer", from.Name(), "lines", passed, "signed", len(later))
 	}
 	for i := range m.Refusals {
 		m.Refusals[i].Rest = false // it stands for what that server didn't keep, and this one makes its own
@@ -330,6 +351,11 @@ func (p *Peers) learn(ctx context.Context, from *peer, m message) error {
 	before := known.Hash()
 	if err := p.store.Learn(ctx, fresh, m.Refusals); err != nil {
 		return err
+	}
+	if len(later) > 0 {
+		if err := p.store.Keep(ctx, later); err != nil {
+			return err
+		}
 	}
 	if known, _, _, err = p.store.Facts(ctx); err == nil && known.Hash() != before {
 		for _, other := range p.links { // they may not know each other
