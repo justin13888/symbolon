@@ -9,11 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -688,5 +691,140 @@ func TestOnlyTheServerUpgrades(t *testing.T) {
 	check(t, err, ErrUnmigrated)
 	if steps := stepsOf(t, path); steps != 7 {
 		t.Errorf("it has had %d steps", steps)
+	}
+}
+
+func TestSnapshotBeforeAnUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	old := from06(t, path)
+	for _, stale := range []string{Snapshot(path), Snapshot(path) + ".new"} { // of an earlier upgrade, and one that was killed
+		check(t, os.WriteFile(stale, []byte("stale"), 0o644), nil)
+	}
+	openAt(t, path)
+	run(t, old, "INSERT INTO blocks (person, created) VALUES ('eve', 1)") // by the old server, which still runs
+	openAt(t, path)
+	if info := must[os.FileInfo](t)(os.Stat(Snapshot(path))); info.Mode() != 0o600 {
+		t.Errorf("the snapshot is %s", info.Mode())
+	}
+	if was, is := stepsOf(t, Snapshot(path)), stepsOf(t, path); was != 7 || is != len(migrations) {
+		t.Errorf("the snapshot has had %d steps, and the database %d", was, is)
+	}
+	if _, err := os.Stat(Snapshot(path) + ".new"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("an unfinished snapshot is left: %v", err)
+	}
+}
+
+// TestUpgradingProcess is no test, but what the next ones start: a server that upgrades, on a disk that takes files of so many bytes.
+func TestUpgradingProcess(t *testing.T) {
+	path := os.Getenv("UPGRADE")
+	if path == "" {
+		t.Skip("it's for other tests")
+	}
+	if size, err := strconv.ParseUint(os.Getenv("ROOM"), 10, 64); err == nil {
+		check(t, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: size, Max: size}), nil)
+	}
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println("UPGRADED")
+	_ = s.Close()
+}
+
+// upgrading returns that process, which isn't started yet.
+func upgrading(t *testing.T, path, room string) *exec.Cmd {
+	t.Helper()
+	command := exec.Command(os.Args[0], "-test.run", "^TestUpgradingProcess$")
+	command.Env = append(os.Environ(), "UPGRADE="+path, "ROOM="+room)
+	return command
+}
+
+// A disk may be full for the snapshot, or for the change itself: the old server goes on either way.
+func TestFullDiskChangesNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	old := from06(t, path)
+	for i := range 20 { // makes the log longer than a snapshot, so that some disks have room for only that
+		run(t, old, fmt.Sprintf("INSERT OR REPLACE INTO meta VALUES ('filler', zeroblob(%d))", 40_000+i))
+	}
+	without, with := 0, 0
+	for room := 4 << 10; ; room += 48 << 10 {
+		out, err := upgrading(t, path, strconv.Itoa(room)).CombinedOutput()
+		if err == nil {
+			break
+		}
+		if room > 4<<20 {
+			t.Fatalf("it never finds room: %s", out)
+		}
+		if _, err := os.Stat(Snapshot(path)); err == nil {
+			with++
+		} else {
+			without++
+		}
+		if _, err := os.Stat(Snapshot(path) + ".new"); err == nil {
+			t.Error("half a snapshot is left")
+		}
+		if steps := stepsOf(t, path); steps != 7 {
+			t.Fatalf("with room for %d bytes, it has had %d steps", room, steps)
+		}
+		run(t, old, fmt.Sprintf("INSERT INTO blocks (person, created) VALUES ('%d', 1)", room))
+	}
+	if without == 0 || with == 0 {
+		t.Errorf("it failed %d times before the snapshot, and %d times after", without, with)
+	}
+	if was, is := stepsOf(t, Snapshot(path)), stepsOf(t, path); was != 7 || is != len(migrations) {
+		t.Errorf("the snapshot has had %d steps, and the database %d", was, is)
+	}
+}
+
+func TestKilledUpgradeChangesAllOrNothing(t *testing.T) {
+	const rounds = 40
+	seen := map[int]int{}
+	var whole time.Duration
+	for i := range rounds + 1 {
+		path := filepath.Join(t.TempDir(), "test.db")
+		old := from06(t, path)
+		process := upgrading(t, path, "")
+		began := time.Now()
+		check(t, process.Start(), nil)
+		if i == 0 {
+			check(t, process.Wait(), nil)
+			whole = time.Since(began)
+			continue
+		}
+		time.Sleep(whole * time.Duration(i) / rounds)
+		_ = process.Process.Kill()
+		_ = process.Wait()
+		steps := stepsOf(t, path)
+		if seen[steps]++; steps != 7 && steps != len(migrations) {
+			t.Fatalf("it has had %d steps", steps)
+		}
+		if _, err := os.Stat(Snapshot(path)); err == nil && stepsOf(t, Snapshot(path)) != 7 || err != nil && steps != 7 {
+			t.Fatalf("after %d steps, the snapshot is no good: %v", steps, err)
+		}
+		run(t, old, "INSERT INTO blocks (person, created) VALUES ('eve', 1)")
+		openAt(t, path)
+	}
+	t.Logf("killed in %s, by steps: %v", whole, seen)
+}
+
+func TestTwoUpgradeAtOnce(t *testing.T) {
+	for range 10 {
+		path := filepath.Join(t.TempDir(), "test.db")
+		old := from06(t, path)
+		var both sync.WaitGroup
+		for range 2 {
+			both.Go(func() {
+				if out, err := upgrading(t, path, "").CombinedOutput(); err != nil {
+					t.Errorf("%v: %s", err, out)
+				}
+			})
+		}
+		for i := range 50 {
+			run(t, old, fmt.Sprintf("INSERT INTO blocks (person, created) VALUES ('%d', 1)", i))
+		}
+		both.Wait()
+		if was, is := stepsOf(t, Snapshot(path)), stepsOf(t, path); was != 7 || is != len(migrations) {
+			t.Fatalf("the snapshot has had %d steps, and the database %d", was, is)
+		}
 	}
 }

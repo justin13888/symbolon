@@ -93,8 +93,19 @@ passkeys and accounts that were removed. Before anyone can reach it:
    own passkeys, so use `start-over` if one was stolen.
 4. Wait until the lines signed since the backup have expired, at most 30 minutes: the server has forgotten which links were made with one, and which of the apps' proofs were used.
 
+**A backup from before an upgrade** has to be upgraded first: `end-sessions` says so, and changes nothing. Run it with the version that made the backup, or start this one where only you can reach it,
+stop it again, and go on with step 1.
+
 With several servers, an empty database is better than an old one: it fills itself from the others. **Do neither while a less trusted one is in the list:** it can hold back what was removed.
 [Peers](peers.md#which-servers-get-a-portal) has the way.
+
+### The snapshot before an upgrade
+
+Before `symbolon serve` changes the schema, it puts a copy of the database beside it, as `symbolon.db.snapshot`. Only the server's own user can read it, and it takes the place of the last one. If there's no room
+for it, the server stops, and nothing was changed. It's for a disk or an upgrade that goes wrong, since every other version that's supported can use the upgraded database too.
+
+**Never use it to roll back.** It's a backup like any other: it brings back people who were blocked or removed since, and their sessions. If you need it, go through [After restoring a backup](#after-restoring-a-backup).
+Delete it once the upgrade has proven itself, since it has everything that the database had.
 
 ## Swapping versions
 

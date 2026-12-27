@@ -166,7 +166,7 @@ func opened(ctx context.Context, path string, migrate bool) (*Store, error) {
 	read.SetMaxOpenConns(4)
 	s := &Store{db: db, read: read, requests: make(turns, maxWaiting), prompts: make(turns, maxWaiting), machines: make(turns, maxWaiting)}
 	if steps < len(migrations) {
-		if err := s.migrate(ctx); err != nil {
+		if err := s.migrate(ctx, path); err != nil {
 			return nil, errors.Join(err, s.Close())
 		}
 	}
@@ -183,12 +183,17 @@ func connect(path, mode string, pragmas ...string) (*sql.DB, error) {
 	return sql.Open("sqlite", dsn.String())
 }
 
-// migrate brings the schema up to date, in one transaction.
-func (s *Store) migrate(ctx context.Context) error {
+// migrate brings the schema up to date, in one transaction, after a snapshot of what was there.
+func (s *Store) migrate(ctx context.Context, path string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		var version int // another process may have migrated it just now
 		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 			return err
+		}
+		if version > 0 && version < len(migrations) {
+			if err := snapshot(ctx, path); err != nil {
+				return err
+			}
 		}
 		for ; version < len(migrations); version++ {
 			if _, err := tx.ExecContext(ctx, migrations[version]); err != nil {
