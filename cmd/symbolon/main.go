@@ -101,17 +101,14 @@ type endSessions struct {
 	Config string `required:"" type:"existingfile" placeholder:"FILE" help:"Configuration file."`
 }
 
-// Run ends every session in the configured database. It refuses to make a new one, which would mean a wrong path.
+// Run ends every session in the configured database. It makes no new one, which would mean a wrong path, and upgrades none.
 func (c *endSessions) Run() error {
 	loaded, err := config.Load(c.Config)
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(loaded.Database); err != nil {
-		return err
-	}
 	ctx := context.Background()
-	db, err := store.Open(ctx, loaded.Database)
+	db, err := store.OpenAsIs(ctx, loaded.Database)
 	if err != nil {
 		return err
 	}

@@ -1,10 +1,14 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -573,5 +577,116 @@ func TestTokensExpire(t *testing.T) {
 			t.Fatalf("got %q", token)
 		}
 		seen[token] = true
+	}
+}
+
+// Two databases with the same number must be the same. Add a line for a new step, and never change one.
+func TestStepsAreUnchanged(t *testing.T) {
+	pinned := []string{
+		"bcd63fa8949dd39806203fbfb2edb23f6615bc3339750f2e6e3cb399e3c0ac2a",
+		"96cc1447ef201884757d85a7ee135332b349ec215395138fa99340a2bb80db58",
+		"4d8c81b556bb17118937f432d045f591c580027f714e29b84ae57155e4352087",
+		"12cdb41875e39ec5358119bb5262712b75bd60592372e3fdc8175a1b9fd9ae60",
+		"2ebcaa087ad0bed2752c907eb4cde081cc0c9626819919361e9824455146da15",
+		"768fdc471601489165ba658625b89f8a6bbedb79e13691d545021d7142f16c25",
+		"766ccc6321b9071b0cf6e87f757aa7c04a8475a382cf64e597c9fb5da4cc5854",
+		"091143e08a85e6614040d19a5bf25060df91a35e472a107033d852727f04a0ba",
+		"92978e61ff648c98aafc9709451a287668c5b26262a2a9e11f8a3410cb700b96",
+	}
+	if len(pinned) != len(migrations) {
+		t.Fatalf("%d steps, of which %d are pinned", len(migrations), len(pinned))
+	}
+	for i, step := range migrations {
+		if sum := sha256.Sum256([]byte(step)); hex.EncodeToString(sum[:]) != pinned[i] {
+			t.Errorf("step %d has changed", i+1)
+		}
+	}
+}
+
+// from06 makes a database as 0.6 leaves it, with ben in it, and returns the connection of a server that still runs.
+func from06(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	db := must[*sql.DB](t)(connect(path, "rwc", "journal_mode(WAL)", "wal_autocheckpoint(0)"))
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	run(t, db, strings.Join(migrations[:7], ";")+"; PRAGMA user_version = 7; INSERT INTO passkeys (id, person, name, credential, created) VALUES (x'01', 'ben', '', '{}', 1)")
+	return db
+}
+
+// run changes a database by hand.
+func run(t *testing.T, db *sql.DB, change string) {
+	t.Helper()
+	if _, err := db.ExecContext(t.Context(), change); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// stepsOf returns how many steps a database has had. It fails unless that's sound, and ben is in it.
+func stepsOf(t *testing.T, path string) (steps int) {
+	t.Helper()
+	db := must[*sql.DB](t)(connect(path, "ro"))
+	defer db.Close() //nolint:errcheck // a test
+	var state string
+	var bens int
+	check(t, db.QueryRowContext(t.Context(), "SELECT user_version, (SELECT group_concat(integrity_check) FROM pragma_integrity_check), (SELECT count(*) FROM passkeys WHERE person = 'ben') FROM pragma_user_version").Scan(&steps, &state, &bens), nil)
+	if state != "ok" || bens != 1 {
+		t.Fatalf("the database is %s, with ben %d times", state, bens)
+	}
+	return steps
+}
+
+func TestWrongDatabaseIsLeftAlone(t *testing.T) {
+	all := strings.Join(migrations, ";")
+	for name, c := range map[string]struct {
+		make string
+		want error
+	}{
+		"another program's":          {"CREATE TABLE notes (id); PRAGMA user_version = 99", ErrForeign},
+		"another's without a number": {"CREATE TABLE notes (id)", ErrForeign},
+		"nothing but a number":       {"PRAGMA user_version = 9", ErrForeign},
+		"a negative number":          {all + "; PRAGMA user_version = -1", ErrForeign},
+		"one with a column missing":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 9", ErrForeign},
+		"one from 0.2":               {migrations[0] + "; PRAGMA user_version = 1", ErrTooOld},
+		"one marked by a later one":  {all + "; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '10')", ErrTooNew},
+		"a later one's":              {all + "; CREATE TABLE more (id); PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '9')", nil},
+		"no database":                {"", ErrForeign},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "test.db")
+			if c.make == "" {
+				check(t, os.WriteFile(path, []byte(strings.Repeat("a letter to someone. ", 100)), 0o600), nil)
+			} else {
+				db := must[*sql.DB](t)(connect(path, "rwc"))
+				run(t, db, c.make)
+				check(t, db.Close(), nil)
+			}
+			before := must[[]byte](t)(os.ReadFile(path))
+			for _, open := range []func(context.Context, string) (*Store, error){Open, OpenAsIs} {
+				if !bytes.Equal(must[[]byte](t)(os.ReadFile(path)), before) {
+					t.Fatal("it was changed")
+				}
+				s, err := open(t.Context(), path)
+				check(t, err, c.want)
+				if err == nil {
+					check(t, s.Close(), nil)
+					return
+				}
+			}
+			if left := must[[]os.DirEntry](t)(os.ReadDir(filepath.Dir(path))); len(left) != 1 || !bytes.Equal(must[[]byte](t)(os.ReadFile(path)), before) {
+				t.Errorf("it was changed, or something is beside it: %v", left)
+			}
+		})
+	}
+}
+
+func TestOnlyTheServerUpgrades(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	_, err := OpenAsIs(t.Context(), path)
+	check(t, err, os.ErrNotExist)
+	from06(t, path)
+	_, err = OpenAsIs(t.Context(), path)
+	check(t, err, ErrUnmigrated)
+	if steps := stepsOf(t, path); steps != 7 {
+		t.Errorf("it has had %d steps", steps)
 	}
 }
