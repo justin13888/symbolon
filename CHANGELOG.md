@@ -1,0 +1,34 @@
+# Changes
+
+What each release changes for whoever runs symbolon. `release.yml` publishes a version's section as its release notes, and releases nothing without one that says what may **run beside** it and whether
+**going back** is possible. A release candidate has the section of its version.
+
+## v0.7.0
+
+**Runs beside:** 0.6.1, on one database during a swap and as another server. Older versions go through 0.6.1 first.
+
+**Going back:** possible, to 0.6.1, at any time and with the same database.
+
+[The guide](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#swapping-versions) has the steps for both, in any order of servers. Nobody signs in again, no setting changes, and no new `baseline` is needed.
+
+### Flaws fixed
+
+- **A hostile server, or anyone who reached `:9443`, could keep servers from telling each other of a block,** by holding every connection. Each server now has places of its own.
+- **Any app could use up another app's code,** or end that app's access with a used one. It couldn't get anything with either.
+- **`symbolon approve` hid some changes.** A baseline now asks about every difference in a passkey, old and new have a line each, and letters that pass for others are escaped in emails and IDs. What a hostile portal
+  sends can no longer keep it busy for minutes.
+- **Blocking an admin left the changes they had asked for waiting.** Those now go too.
+- **A new passkey's attestation is never read,** which takes away seven formats that anyone with a link could send. Only EdDSA, ES256 and RS256 are offered. Every existing passkey works.
+
+### New
+
+- **`symbolon check` tries an upgrade on a copy** of the database, and says yes or no. `serve` makes a snapshot before it changes the schema, and refuses a database that isn't its own or is too new.
+- **`/readyz`** says whether to switch traffic to a server, and why not.
+- **Servers and `symbolon approve` know each other's version,** and say which one to upgrade. A mismatch never stops anyone from signing in.
+- **Signed lines of a later version are kept and passed over,** so 0.7 can run beside what comes next.
+- **Admins see each app's ID** first, then its name.
+- **Releases** need an approval, and an image is signed only if a second build gives the same binary.
+
+### May need a change
+
+Apps that stray from the standards in three small ways are now refused: [the table](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#from-06-to-07) has them.

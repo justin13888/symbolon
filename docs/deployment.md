@@ -437,6 +437,10 @@ gh attestation verify oci://ghcr.io/justin13888/symbolon@sha256:DIGEST --repo ju
 This proves that the workflow built the image from a commit on `master`, not that the commit is harmless. The list of what's
 inside comes with the image: `docker buildx imagetools inspect IMAGE --format '{{ json .SBOM }}'`.
 
+**A release waits for the maintainer's approval,** and the workflow stops if the repository doesn't ask for one. So a stolen token that can only start workflows releases nothing. One that can also push to `master` could
+change the workflow first, and whoever has the maintainer's whole account can approve: both leave a public commit or run, so read what you deploy. The
+[release's notes](https://github.com/justin13888/symbolon/releases) say what changed, what it runs beside, whether going back is possible, and the image's digest. They're the same as in [`CHANGELOG.md`](../CHANGELOG.md).
+
 **The same source gives the same binary, byte for byte.** From 0.7 on, the workflow signs an image only once other machines have built its binaries again, without the container, and got the same. To
 repeat that yourself, with [mise](https://mise.jdx.dev) and Docker or Podman:
 

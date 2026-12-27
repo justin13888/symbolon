@@ -23,6 +23,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ inputs.version }}
+    outputs:
+      notes: ${{ steps.notes.outputs.json }}
     steps:
       - name: The version is well-formed
         run: '[[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]'
@@ -34,9 +36,26 @@ jobs:
         run: |
           passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&status=success" --jq .total_count)
           [[ "$passed" -ge 1 ]]
+      # GitHub makes an environment that doesn't exist when a job names it, and that one asks nobody.
+      - name: The environment asks for an approval
+        run: |
+          reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length')
+          [[ "$reviewers" -ge 1 ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The version has notes
+        id: notes
+        run: |
+          notes=$(awk -v heading="## ${VERSION%-rc.*}" '/^## / { on = $0 == heading; next } on' CHANGELOG.md)
+          grep -q '^\*\*Runs beside:\*\* .' <<< "$notes"
+          grep -q '^\*\*Going back:\*\* .' <<< "$notes"
+          echo "json=$(jq -Rs . <<< "$notes")" >> "$GITHUB_OUTPUT"
 
+  # The first job that can publish anything, so the one that waits for the approval.
   image:
     needs: check
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -123,4 +142,22 @@ jobs:
       - run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$VERSION" -f "sha=$GITHUB_SHA"
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+
+  # Apart from the tag, so that it can run again.
+  notes:
+    needs: [check, image, tag]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - run: |
+          candidate=$([[ "$VERSION" == *-rc.* ]] && echo true || echo false)
+          printf '%s\n\n**Image:** `%s`\n' "$NOTES" "$IMAGE" |
+            gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$VERSION" --prerelease="$candidate" --notes-file -
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository }}@${{ needs.image.outputs.digest }}
+          NOTES: ${{ fromJSON(needs.check.outputs.notes) }}
           VERSION: ${{ inputs.version }}
