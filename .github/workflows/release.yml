@@ -161,7 +161,7 @@ jobs:
     steps:
       - run: |
           candidate=$([[ "$VERSION" == *-rc.* ]] && echo true || echo false)
-          printf '%s\n\n**Image:** `%s`\n' "$NOTES" "$IMAGE" |
+          printf "%s\n\n**Image:** \`%s\`\n" "$NOTES" "$IMAGE" |
             gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$VERSION" --prerelease="$candidate" --notes-file -
         env:
           GH_TOKEN: ${{ github.token }}
