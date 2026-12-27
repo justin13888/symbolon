@@ -163,6 +163,34 @@ func (a *Account) CheckNew(old *Account, readable bool) error {
 	return nil
 }
 
+// Warnings names, without the machine's name, what's weaker about it than a new account may be, or than one could choose. A secret that has
+// ended is no weakness.
+func (a *Account) Warnings() (all []string) {
+	if !a.Machine {
+		return nil
+	}
+	warn := func(format string, args ...any) {
+		all = append(all, fmt.Sprintf("account %q: ", a.ID)+fmt.Sprintf(format, args...))
+	}
+	if len(a.From) == 0 {
+		warn("it doesn't say where the machine calls from, so a stolen secret works from anywhere")
+	} else if a.Open() {
+		warn("from = [%q] lets a stolen secret work from anywhere", Anywhere)
+	}
+	for _, s := range a.Secrets {
+		if s.Ended() {
+			continue
+		}
+		if len(s.Servers) == 0 {
+			warn("secret %s names no servers, so each one that it's sent to can use it at the others", s.Name())
+		}
+		if time.Until(s.Expires) > MaxSecret+time.Minute {
+			warn("secret %s works until %s, and a new one for %d days at most", s.Name(), s.Expires.Format(time.DateOnly), MaxSecret/(24*time.Hour))
+		}
+	}
+	return all
+}
+
 // CanUse reports whether the account may use the app.
 func (a *Account) CanUse(app string) bool {
 	_, ok := a.Apps[app]

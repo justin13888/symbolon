@@ -12,6 +12,7 @@ import (
 
 	"github.com/alecthomas/kong"
 
+	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/server"
 	"github.com/justin13888/symbolon/internal/store"
@@ -140,6 +141,21 @@ func TestCheckSaysYesOrNo(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	machine := testkit.Accounts()[2]
+	learn := func(l facts.Line) {
+		t.Helper()
+		if err := db.Learn(t.Context(), []facts.Line{testkit.Sign(t, l)}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	learn(facts.Line{Purpose: facts.SetAccount, Account: &machine})
+	said(`warning: account "3": it doesn't say where the machine calls from`, "names no servers", goOn)
+	machine.From = []string{accounts.Anywhere} // which 0.6 would ignore
+	learn(facts.Line{Purpose: facts.SetAccount, Account: &machine})
+	said(`warning: account "3": from = ["anywhere"]`, "going back: NOT POSSIBLE")
+	machine.From = nil // as only a command could sign it now
+	learn(facts.Line{Purpose: facts.SetAccount, Account: &machine})
+	said(goOn)
 	run("INSERT INTO meta VALUES ('oldest', '8')")
 	said("is from 0.7, and stays as it is", "going back: NOT POSSIBLE")
 	if got := symbolon(t, "check", "--config", file); strings.Contains(got, goOn) {

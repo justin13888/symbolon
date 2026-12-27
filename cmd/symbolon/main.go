@@ -114,6 +114,9 @@ func begin(c *config.Config) error {
 	if err != nil {
 		return err
 	}
+	for _, warning := range trial.Warnings {
+		fmt.Println("warning:", warning)
+	}
 	var not []string
 	switch {
 	case trial.From == "":

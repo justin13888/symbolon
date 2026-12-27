@@ -433,6 +433,16 @@ func TestSecretSaysWhenItWasUsed(t *testing.T) {
 	}
 }
 
+// Whoever starts a server hears of each machine from before that says less than a new one must.
+func TestStartNamesWeakerMachines(t *testing.T) {
+	s := start(t)
+	out := logged(t)
+	run(t, s.config)
+	if got := out.String(); !strings.Contains(got, "weaker than the default") || !strings.Contains(got, "doesn't say where the machine calls from") || !strings.Contains(got, "names no servers") || strings.Contains(got, "backup") {
+		t.Errorf("got %s", got)
+	}
+}
+
 // A machine that asks without end, or whoever has its secret, gets no more tokens at once than the limit, and loses none that it has.
 func TestTokensOfAMachineAreLimited(t *testing.T) {
 	c := testkit.Servers(t, 1)[0]

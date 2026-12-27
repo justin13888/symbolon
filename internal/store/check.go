@@ -127,6 +127,8 @@ type Trial struct {
 	Waits bool
 	// Peers are what the other servers said last.
 	Peers []Peer
+	// Warnings are about the accounts.
+	Warnings []string
 }
 
 // Try does to a copy of the database at path what a server does when it starts. The copy is beside it for that long, since the server needs
@@ -180,6 +182,9 @@ func Try(ctx context.Context, path string, key facts.Key, audience string, peers
 		return nil, err
 	}
 	t.Waits = wait != ""
+	if t.Warnings, err = s.Warnings(ctx); err != nil {
+		return nil, err
+	}
 	for _, name := range peers {
 		said, err := s.Peer(ctx, name)
 		if err != nil {

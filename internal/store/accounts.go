@@ -27,6 +27,15 @@ func (s *Store) Accounts(ctx context.Context) ([]accounts.Account, error) {
 	return query(ctx, s.read, scanAccount, selectAccounts+"ORDER BY username")
 }
 
+// Warnings returns what's weaker about any account than it could be.
+func (s *Store) Warnings(ctx context.Context) (all []string, err error) {
+	people, err := s.Accounts(ctx)
+	for _, a := range people {
+		all = append(all, a.Warnings()...)
+	}
+	return all, err
+}
+
 // Account returns the account with this ID.
 func (s *Store) Account(ctx context.Context, id string) (*accounts.Account, error) {
 	return s.account(ctx, "id = ?", id)

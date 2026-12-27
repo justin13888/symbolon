@@ -136,6 +136,32 @@ func TestNewSecretsHaveAPrefix(t *testing.T) {
 	}
 }
 
+func TestWarnings(t *testing.T) {
+	_, soon := NewSecret(time.Now().Add(time.Hour))
+	_, late := NewSecret(time.Now().AddDate(3, 0, 0))
+	_, ended := NewSecret(time.Now().Add(-time.Hour))
+	named := func(s Secret) Secret { return at(s, "auth.example.com")[0] }
+	for name, tt := range map[string]struct {
+		account Account
+		want    []string
+	}{
+		"a person":        {Account{}, nil},
+		"the best":        {Account{Machine: true, From: []string{"192.0.2.1"}, Secrets: []Secret{named(soon), ended}}, nil},
+		"one from before": {Account{Machine: true, Secrets: []Secret{late}}, []string{"doesn't say where", late.Name() + " names no servers", late.Name() + " works until"}},
+		"anywhere":        {Account{Machine: true, From: []string{Anywhere}, Secrets: []Secret{named(soon)}}, []string{`from = ["anywhere"]`}},
+	} {
+		got := tt.account.Warnings()
+		if len(got) != len(tt.want) {
+			t.Fatalf("%s: %q", name, got)
+		}
+		for i, want := range tt.want {
+			if !strings.Contains(got[i], want) {
+				t.Errorf("%s: %q", name, got[i])
+			}
+		}
+	}
+}
+
 func TestCallsFrom(t *testing.T) {
 	listed := Account{From: []string{"192.0.2.1", "10.0.0.0/8", "2001:db8::/32"}}
 	for client, want := range map[string]bool{

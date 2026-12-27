@@ -57,6 +57,13 @@ func New(ctx context.Context, c *config.Config) (*Server, error) {
 	if err := errors.Join(db.Trust(ctx, c.LineKey, c.RPID), s.prepare()); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
+	warnings, err := db.Warnings(ctx)
+	if err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	for _, warning := range warnings {
+		slog.WarnContext(ctx, "weaker than the default", "setting", warning)
+	}
 	return s, nil
 }
 
