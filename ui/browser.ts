@@ -293,6 +293,31 @@ try {
   await page.click("li:has-text('Backup') >> text=Edit");
   assert.equal(await page.inputValue("dialog >> label:has-text('Calls from') >> input"), "192.0.2.0/24, 2001:db8::1");
   assert.deepEqual(await page.locator("dialog .works label:has(:checked)").allTextContents(), ["auth2.demo.localhost:28081"]);
+
+  // A server that joined since can't read what a machine's account says. So the form can't say it anew, and keeps what's there.
+  const known = "**/api/portal*";
+  await page.route(known, async (route) => {
+    const response = await route.fetch();
+    const { portal, ...rest } = await response.json() as { portal?: object };
+    await route.fulfill({ response, json: { ...rest, portal: { ...portal, lacking: ["auth3.demo.localhost"] } } });
+  });
+  await page.reload();
+  await page.click("li:has-text('Backup') >> text=Edit");
+  await page.waitForSelector("dialog >> text=can be said once these servers are upgraded: auth3.demo.localhost.");
+  assert.equal(await page.locator("dialog >> label:has-text('Calls from')").count(), 0);
+  assert.equal(await page.locator("dialog .works").count(), 0);
+  if (shots) await page.screenshot({ path: join(shots, "machine-lacking.png") });
+  await page.fill("dialog >> label:has-text('Name') >> nth=0 >> input", "Nightly backup");
+  const suggested = page.waitForRequest("**/api/changes/suggest");
+  await page.click("text=Save for approval");
+  const { account: kept } = (await suggested).postDataJSON() as { account: { from: string[]; secrets: { servers: string[] }[] } };
+  assert.deepEqual([kept.from, kept.secrets.map(({ servers }) => servers)], [["192.0.2.0/24", "2001:db8::1"], [["auth2.demo.localhost:28081"]]]);
+  await page.waitForSelector("text=Change Backup");
+  await page.click("li:has-text('Change Backup') >> text=Cancel");
+  await page.waitForSelector("text=Waiting for approval", { state: "detached" });
+  await page.unroute(known);
+  await page.reload();
+  await page.click("li:has-text('Backup') >> text=Edit");
   await page.click("dialog >> button:text-is('Remove') >> nth=-1");
   await page.click("dialog >> button.primary");
   await page.waitForSelector("text=Remove Backup");
