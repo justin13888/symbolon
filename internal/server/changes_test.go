@@ -154,7 +154,7 @@ func TestChangesAreForAdmins(t *testing.T) {
 	}
 }
 
-func TestInvite(t *testing.T) {
+func TestLinkWorksOnce(t *testing.T) {
 	s := start(t)
 	ada, key := s.admin(t)
 	in := ada.prove(testkit.Portal, "invite", "2", key)

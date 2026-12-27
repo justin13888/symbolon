@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -405,6 +406,61 @@ func TestCookiesStayInTheBrowser(t *testing.T) {
 		if !strings.HasPrefix(c.Name, "__Host-") || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" {
 			t.Errorf("a weak cookie: %s", c)
 		}
+	}
+}
+
+// Whoever could make up a request to sign out could end anyone's sign-in from any page.
+func TestSignOutRequests(t *testing.T) {
+	s, b, session := signedIn(t)
+	hint := func(by crypto.Signer) string {
+		return sign(t, jose.EdDSA, by, nil, fields{"iss": testkit.Issuer, "sub": "1", "aud": "notes", "azp": "notes", "exp": 1})
+	}
+	good := hint(s.config.SigningKey(jose.EdDSA).Signer) // expired, as after a night with the app open
+	leave := func(method string, pairs ...string) (int, *url.URL) {
+		q := url.Values{"id_token_hint": {good}, "post_logout_redirect_uri": {"https://notes.example.com/"}, "state": {"mine"}, "ui_locales": {"fr xx"}, "logout_hint": {"ben"}}
+		for i := 0; i < len(pairs); i += 2 {
+			q.Set(pairs[i], pairs[i+1])
+		}
+		r, _ := http.NewRequestWithContext(t.Context(), method, testkit.Issuer+"/end_session?"+q.Encode(), nil)
+		if method == http.MethodPost {
+			r, _ = http.NewRequestWithContext(t.Context(), method, testkit.Issuer+"/end_session", strings.NewReader(q.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		response, err := b.client.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, _ := response.Location()
+		return response.StatusCode, next
+	}
+	for name, pairs := range map[string][]string{
+		"a made-up hint":     {"id_token_hint", hint(key())},
+		"a hint of nonsense": {"id_token_hint", "x"},
+		"another app":        {"client_id", "mail"},
+		"another address":    {"post_logout_redirect_uri", "https://evil.example.com/"},
+	} {
+		if status, next := leave(http.MethodGet, pairs...); status != http.StatusBadRequest || next != nil {
+			t.Errorf("%s: %d to %v", name, status, next)
+		}
+	}
+	b.open(b.begin(), session) // still signed in
+	status, next := leave(http.MethodPost)
+	if status != http.StatusSeeOther || next == nil {
+		t.Fatalf("a form: %d to %v", status, next)
+	}
+	if _, next, _ = b.get(next.String()); next == nil || next.String() != "https://notes.example.com/?state=mine" {
+		t.Errorf("went to %v", next)
+	}
+	if _, next = leave(http.MethodGet, "id_token_hint", ""); next == nil || !strings.HasPrefix(next.String(), testkit.Issuer) {
+		t.Errorf("an address that no app is named for: %v", next)
+	}
+	if out := b.post(testkit.Issuer+"/api/requests/"+b.begin()+"/continue", fields{"session": session}, nil); out == http.StatusOK {
+		t.Error("still signed in")
+	}
+	var metadata fields
+	_, _, body := b.get(testkit.Issuer + "/.well-known/openid-configuration")
+	if err := json.Unmarshal([]byte(body), &metadata); err != nil || metadata["end_session_endpoint"] != testkit.Issuer+"/end_session" {
+		t.Errorf("published %v, %v", metadata["end_session_endpoint"], err)
 	}
 }
 

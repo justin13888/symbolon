@@ -381,6 +381,12 @@ func TestCeremony(t *testing.T) {
 	must[Ceremony](t)(s.TakeCeremony(ctx, browser, id))
 	_, err = s.TakeCeremony(ctx, browser, id)
 	check(t, err, ErrNotFound)
+
+	id = must[string](t)(s.CreateCeremony(ctx, browser, Ceremony{Purpose: "sign-in"}))
+	_, err = s.db.ExecContext(ctx, "UPDATE ceremonies SET expires = expires - ?", ceremonyLifetime.Milliseconds())
+	check(t, err, nil)
+	_, err = s.TakeCeremony(ctx, browser, id)
+	check(t, err, ErrNotFound) // 5 minutes later
 }
 
 func TestPurgeKeepsWhatIsLive(t *testing.T) {

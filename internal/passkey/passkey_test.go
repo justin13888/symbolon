@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,6 +92,12 @@ func TestCheck(t *testing.T) {
 		{"for another purpose", testkit.Issuer, "b", browser, nil, false},
 		{"in another browser", testkit.Issuer, "a", "other", nil, false},
 		{"without verifying the user", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Options.UserNotVerified = true }, false},
+		{"without anyone there", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Options.UserNotPresent = true }, false},
+		{"as an answer about a new passkey", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Page = map[string]any{"type": "webauthn.create"} }, false},
+		{"to another prompt", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Page = map[string]any{"challenge": strings.Repeat("A", 43)} }, false},
+		{"with a wrong signature", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Sign = func([]byte) []byte { return []byte("x") } }, false},
+		{"suddenly synced", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Options.BackupEligible = true }, false},
+		{"synced, though it can't be", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Options.BackupState = true }, false},
 		{"on a page that isn't embedded", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Page = map[string]any{"crossOrigin": false} }, true},
 		{"embedded in another site", testkit.Issuer, "a", browser, func(p *testkit.Passkey) { p.Page = map[string]any{"crossOrigin": true} }, false},
 		{"embedded in a site it names", testkit.Issuer, "a", browser, func(p *testkit.Passkey) {
@@ -133,6 +140,47 @@ func TestCheck(t *testing.T) {
 				t.Errorf("got %v, want %v", err, ErrRefused)
 			}
 		})
+	}
+}
+
+// A device signs which name it answered for, whatever the page around it says.
+func TestAnswersAreForOurName(t *testing.T) {
+	s := setup(t)
+	p, by := register(t, s, "1"), permit(t, s, "1")
+	sign, err := s.Ask(t.Context(), browser, "", "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sign.Options.RelyingPartyID = "example.org"
+	if _, _, err := s.Check(t.Context(), browser, "a", sign.ID, p.Answer(t, testkit.Issuer, sign.Options)); !errors.Is(err, ErrRefused) {
+		t.Errorf("signing in: got %v", err)
+	}
+	add, err := s.Register(t.Context(), browser, "1", by, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add.Options.RelyingParty.ID = "example.org"
+	if _, err := s.Add(t.Context(), browser, by, add.ID, "key", testkit.NewPasskey().Register(t, testkit.Portal, add.Options)); !errors.Is(err, ErrRefused) {
+		t.Errorf("a new passkey: got %v", err)
+	}
+}
+
+// Whoever could guess a challenge could have it signed before it's asked.
+func TestPromptsAreRandom(t *testing.T) {
+	s := setup(t)
+	seen := map[string]bool{}
+	for range 100 {
+		prompt, err := s.Ask(t.Context(), browser, "", "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(prompt.Options.Challenge) < 16 || seen[string(prompt.Options.Challenge)] {
+			t.Fatalf("a weak challenge: %x", prompt.Options.Challenge)
+		}
+		seen[string(prompt.Options.Challenge)] = true
+		if len(prompt.Options.AllowedCredentials) != 0 || len(prompt.Options.Hints) != 0 || prompt.Options.UserVerification != protocol.VerificationRequired {
+			t.Fatalf("it leaves passkeys out, or doesn't ask for the person: %+v", prompt.Options)
+		}
 	}
 }
 
@@ -207,6 +255,11 @@ func add(t *testing.T, p *testkit.Passkey, change func(object map[string]any)) e
 		t.Fatal(err)
 	}
 	change(object)
+	if data, ok := object["authData"].([]byte); ok { // the answer names the passkey too
+		length := int(data[53])<<8 | int(data[54])
+		id := base64.RawURLEncoding.EncodeToString(data[55 : 55+length])
+		answer["id"], answer["rawId"] = id, id
+	}
 	if raw, err = webauthncbor.Marshal(object); err != nil {
 		t.Fatal(err)
 	}
@@ -264,6 +317,19 @@ func TestAddRefuses(t *testing.T) {
 		}
 	}
 	nothing := func(map[string]any) {}
+	// flags sets what the device says of itself: 1 is someone there, 4 is that it checked who, 8 that it may be synced, 16 that it is.
+	flags := func(set byte) func(map[string]any) {
+		return func(object map[string]any) { object["authData"].([]byte)[32] = 64 | set }
+	}
+	// named gives the passkey an ID of a length.
+	named := func(length int) func(map[string]any) {
+		return func(object map[string]any) {
+			data := object["authData"].([]byte)
+			const before = 32 + 1 + 4 + 16
+			id := append([]byte{byte(length >> 8), byte(length)}, bytes.Repeat([]byte("x"), length)...)
+			object["authData"] = slices.Concat(data[:before], id, data[before+2+32:])
+		}
+	}
 	tests := []struct {
 		name   string
 		page   map[string]any
@@ -275,6 +341,15 @@ func TestAddRefuses(t *testing.T) {
 		{"a page embedded in another site", map[string]any{"crossOrigin": true}, nothing, false},
 		{"a page embedded in the portal", map[string]any{"crossOrigin": true, "topOrigin": testkit.Portal}, nothing, false},
 		{"another origin", map[string]any{"origin": "https://evil.example.com"}, nothing, false},
+		{"an answer about signing in", map[string]any{"type": "webauthn.get"}, nothing, false},
+		{"another prompt", map[string]any{"challenge": strings.Repeat("A", 43)}, nothing, false},
+		{"someone there, whom it checked", nil, flags(1 | 4), true},
+		{"nobody there", nil, flags(4), false},
+		{"someone there, whom it didn't check", nil, flags(1), false},
+		{"synced", nil, flags(1 | 4 | 8 | 16), true},
+		{"synced, though it can't be", nil, flags(1 | 4 | 16), false},
+		{"a long ID", nil, named(1023), true},
+		{"an ID that's too long", nil, named(1024), false},
 		{"RS256", nil, public(rs(webauthncose.AlgRS256, key.N.Bytes())), true},
 		{"PS256, which isn't offered", nil, public(rs(webauthncose.AlgPS256, key.N.Bytes())), false},
 		{"a huge key", nil, public(rs(webauthncose.AlgRS256, bytes.Repeat([]byte{255}, maxKey))), false},
