@@ -24,7 +24,7 @@ var ErrRefused = errors.New("passkey refused")
 const (
 	// registering starts the purpose of every prompt for a new passkey.
 	registering = "register "
-	// maxKey fits every algorithm in use, ML-DSA-65 included. A huge RSA key would make each check cost seconds.
+	// maxKey fits every key that devices make: RSA with 4096 bits takes about 520 bytes. A huge RSA key would make each check cost seconds.
 	maxKey = 2500
 )
 
@@ -111,7 +111,7 @@ func (s *Service) Register(ctx context.Context, browser, person string, by store
 	}
 	// No exclusions: macOS hides Apple Passwords when the list holds another manager's passkey. The store refuses a
 	// passkey it already has instead, after the device has made it.
-	options, session, err := s.webauthn.BeginRegistration(u)
+	options, session, err := s.webauthn.BeginRegistration(u, webauthn.WithCredentialParameters(offered()))
 	if err != nil {
 		return nil, err
 	}

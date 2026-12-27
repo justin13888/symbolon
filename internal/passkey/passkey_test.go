@@ -1,14 +1,24 @@
 package passkey
 
 import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
+	"github.com/go-webauthn/webauthn/protocol/webauthncose"
+	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
 	"github.com/justin13888/symbolon/internal/testkit"
@@ -154,4 +164,135 @@ func TestAddNeedsItsPermit(t *testing.T) {
 	if _, err := s.Add(t.Context(), browser, permit(t, s, "1"), prompt.ID, "key", answer); !errors.Is(err, ErrRefused) {
 		t.Errorf("got %v, want %v", err, ErrRefused)
 	}
+}
+
+// Each further kind is one more way in, so an update of the library mustn't add one.
+func TestOnlyOurAlgorithmsAreOffered(t *testing.T) {
+	s := setup(t)
+	prompt, err := s.Register(t.Context(), browser, "1", permit(t, s, "1"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []protocol.CredentialParameter{{Type: "public-key", Algorithm: -8}, {Type: "public-key", Algorithm: -7}, {Type: "public-key", Algorithm: -257}}
+	if !slices.Equal(prompt.Options.Parameters, want) {
+		t.Errorf("got %v, want %v", prompt.Options.Parameters, want)
+	}
+	if prompt.Options.Attestation != protocol.PreferNoAttestation {
+		t.Errorf("asks for attestation %q", prompt.Options.Attestation)
+	}
+}
+
+// Servers before 0.7 offered all of these, and whoever has one must still get in.
+func TestEveryKindFromBeforeSignsIn(t *testing.T) {
+	_, ed, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ec := func(curve elliptic.Curve) *ecdsa.PrivateKey {
+		key, err := ecdsa.GenerateKey(curve, rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	pss := func(hash crypto.Hash) crypto.SignerOpts {
+		return &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash, Hash: hash}
+	}
+	tests := []struct {
+		name string
+		id   webauthncose.COSEAlgorithmIdentifier
+		key  crypto.Signer
+		how  crypto.SignerOpts
+	}{
+		{"EdDSA", webauthncose.AlgEdDSA, ed, crypto.Hash(0)},
+		{"ES256", webauthncose.AlgES256, ec(elliptic.P256()), crypto.SHA256},
+		{"ES384", webauthncose.AlgES384, ec(elliptic.P384()), crypto.SHA384},
+		{"ES512", webauthncose.AlgES512, ec(elliptic.P521()), crypto.SHA512},
+		{"RS256", webauthncose.AlgRS256, rs, crypto.SHA256},
+		{"RS384", webauthncose.AlgRS384, rs, crypto.SHA384},
+		{"RS512", webauthncose.AlgRS512, rs, crypto.SHA512},
+		{"PS256", webauthncose.AlgPS256, rs, pss(crypto.SHA256)},
+		{"PS384", webauthncose.AlgPS384, rs, pss(crypto.SHA384)},
+		{"PS512", webauthncose.AlgPS512, rs, pss(crypto.SHA512)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, p := setup(t), testkit.NewPasskey()
+			p.Options.UserHandle = []byte("1")
+			p.Sign = func(message []byte) []byte {
+				if hash := tt.how.HashFunc(); hash != 0 {
+					h := hash.New()
+					h.Write(message)
+					message = h.Sum(nil)
+				}
+				signature, err := tt.key.Sign(rand.Reader, message, tt.how)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return signature
+			}
+			raw, err := json.Marshal(webauthn.Credential{ID: p.ID(), PublicKey: public(t, tt.id, tt.key.Public())})
+			if err != nil {
+				t.Fatal(err)
+			}
+			held := facts.Passkey{ID: p.ID(), Person: "1", Name: "key", Credential: string(raw)}
+			if err := s.store.SuggestPasskey(t.Context(), held, permit(t, s, "1")); err != nil {
+				t.Fatal(err)
+			}
+			pending, err := s.store.Pending(t.Context())
+			if err != nil || len(pending) != 1 {
+				t.Fatalf("%d wait, %v", len(pending), err)
+			}
+			if _, err := s.store.Enter(t.Context(), testkit.Sign(t, pending[0].Line)); err != nil {
+				t.Fatal(err)
+			}
+			prompt, err := s.Ask(t.Context(), browser, "", "a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if person, _, err := s.Check(t.Context(), browser, "a", prompt.ID, p.Answer(t, testkit.Issuer, prompt.Options)); err != nil || person.ID != "1" {
+				t.Errorf("got %+v, %v", person, err)
+			}
+			want := tt.name
+			if !slices.Contains(Algorithms, want) {
+				want = "other"
+			}
+			if got := Count([]facts.Passkey{held}); got[want] != 1 {
+				t.Errorf("counted as %v, want %s", got, want)
+			}
+		})
+	}
+}
+
+// public returns a public key as a passkey sends it.
+func public(t *testing.T, algorithm webauthncose.COSEAlgorithmIdentifier, key crypto.PublicKey) []byte {
+	t.Helper()
+	data := webauthncose.PublicKeyData{Algorithm: int64(algorithm)}
+	var all any
+	switch key := key.(type) {
+	case ed25519.PublicKey:
+		data.KeyType = 1
+		all = webauthncose.OKPPublicKeyData{PublicKeyData: data, Curve: 6, XCoord: key}
+	case *ecdsa.PublicKey:
+		point, err := key.Bytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data.KeyType = 2
+		half := len(point) / 2
+		curve := map[elliptic.Curve]int64{elliptic.P256(): 1, elliptic.P384(): 2, elliptic.P521(): 3}[key.Curve]
+		all = webauthncose.EC2PublicKeyData{PublicKeyData: data, Curve: curve, XCoord: point[1 : 1+half], YCoord: point[1+half:]}
+	case *rsa.PublicKey:
+		data.KeyType = 3
+		all = webauthncose.RSAPublicKeyData{PublicKeyData: data, Modulus: key.N.Bytes(), Exponent: []byte{1, 0, 1}}
+	}
+	raw, err := webauthncbor.Marshal(all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
