@@ -520,11 +520,17 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "refused", http.StatusForbidden)
 		return
 	}
-	if conn, tracked := ctx.Value(connKey{}).(net.Conn); tracked && !p.room.admit(conn, from) {
-		p.events.Record(ctx, telemetry.PeerRefused, "peer", from.Name(), "error", "it holds too many links")
-		w.Header().Set("Connection", "close")
-		http.Error(w, "busy", http.StatusServiceUnavailable)
-		return
+	if conn, tracked := ctx.Value(connKey{}).(net.Conn); tracked {
+		if err := p.room.admit(conn, from); err != nil {
+			if errors.Is(err, errEvicted) {
+				slog.WarnContext(ctx, "a peer's connection was lost", "peer", from.Name(), "error", err)
+			} else {
+				p.events.Record(ctx, telemetry.PeerRefused, "peer", from.Name(), "error", err)
+			}
+			w.Header().Set("Connection", "close")
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
 	}
 	// One at a time from each, so that many can't fill the memory together.
 	select {
