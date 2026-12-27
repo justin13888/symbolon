@@ -74,6 +74,9 @@ type Secret struct {
 // Anywhere is what From says in place of addresses. It has to be said, so that nobody leaves a machine open by forgetting.
 const Anywhere = "anywhere"
 
+// MaxSecret is how long a new secret may work.
+const MaxSecret = 400 * 24 * time.Hour
+
 // serverName is how a server's name must look. It bounds what's shown, and says nothing of whether there's such a server.
 var serverName = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$`)
 
@@ -137,6 +140,27 @@ func (a *Account) Check() error {
 		fail(fmt.Sprintf("the account must fit in %d bytes", maxSize))
 	}
 	return errors.Join(errs...)
+}
+
+// CheckNew returns why the account can't take the place of old, which is nil if there's none. A secret keeps the end it was signed with.
+// Where a machine calls from and where its secrets work has to be said, once every server can read that.
+func (a *Account) CheckNew(old *Account, readable bool) error {
+	if !a.Machine {
+		return nil
+	}
+	for _, s := range a.Secrets {
+		kept := old != nil && slices.ContainsFunc(old.Secrets, func(o Secret) bool { return o.Hash == s.Hash && !s.Expires.After(o.Expires) })
+		if !kept && time.Until(s.Expires) > MaxSecret+time.Minute { // which clocks may differ by
+			return fmt.Errorf("secret %s must end within %d days", s.Name(), MaxSecret/(24*time.Hour))
+		}
+		if readable && len(s.Servers) == 0 {
+			return fmt.Errorf("secret %s must name the servers it works at", s.Name())
+		}
+	}
+	if readable && len(a.From) == 0 {
+		return fmt.Errorf("a machine must list the addresses or networks it calls from, or say %q", Anywhere)
+	}
+	return nil
 }
 
 // CanUse reports whether the account may use the app.

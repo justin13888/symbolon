@@ -3,6 +3,9 @@ import { button, h } from "./page";
 
 export type Record = Schemas["Record"];
 
+/** What of the portal the form needs. */
+export type Around = Pick<Schemas["Portal"], "apps" | "servers" | "lacking">;
+
 /** Makes a labelled field. */
 const field = (label: string, properties: Partial<HTMLInputElement>, hint?: string) => {
   const input = h("input", { autocomplete: "off", spellcheck: false, ...properties });
@@ -25,15 +28,15 @@ const tick = (label: string | Node, checked: boolean, hint?: string) => {
 };
 
 /** Makes a list of rows that can be added and taken away. read gives what the rows left in it say. */
-function rows<T>(title: string, add: string, present: T[], make: (value?: T) => { cells: Node[]; read: () => T }) {
+function rows<T>(title: string, add: string, present: T[], make: (value?: T) => { cells: Node[]; below?: Node; read: () => T }) {
   const live = new Map<HTMLElement, () => T>();
   const list = h("div", { className: "rows" });
   const append = (value?: T) => {
-    const { cells, read } = make(value);
-    const row = h("div", { className: "cells" }, ...cells, button("Remove", "quiet danger small", async () => {
+    const { cells, below, read } = make(value);
+    const row = h("div", {}, h("div", { className: "cells" }, ...cells, button("Remove", "quiet danger small", async () => {
       live.delete(row);
       row.remove();
-    }));
+    })), below);
     live.set(row, read);
     list.append(row);
     return row;
@@ -58,7 +61,7 @@ function pairs<T>(what: string, list: [string, T][]): { [name: string]: T } {
  * Makes the form for an account, or for a new person or machine. read gives the account as it's filled in. The server
  * checks it again, and says what's wrong with it.
  */
-export function accountForm(account: Record, isNew: boolean, apps: Schemas["AppName"][]) {
+export function accountForm(account: Record, isNew: boolean, { apps = [], servers = [], lacking }: Around) {
   const id = field("ID", { value: account.id, required: true, maxLength: 64, readOnly: !isNew },
     isNew ? "What apps know the account by. It can never change, or be given to someone else." : "It can't change.");
   const name = field("Name", { value: account.name, required: true, autofocus: isNew });
@@ -93,26 +96,38 @@ export function accountForm(account: Record, isNew: boolean, apps: Schemas["AppN
     const text = h("input", { value: value?.[1] ?? "", placeholder: "Value", ariaLabel: "Value", autocapitalize: "off", spellcheck: false });
     return { cells: [key, text], read: () => [key.value.trim(), text.value] };
   });
+  const from = field("Calls from", { value: account.from?.join(", ") ?? "", required: true, autocapitalize: "off" },
+    "Addresses and networks, with commas. If it can't be said, write anywhere: then a stolen secret works from anywhere too.");
+  // 400 days, as the server has it. A later end that was signed before stays as it is.
+  const latest = new Date(Date.now() + 400 * 86_400_000).toISOString().slice(0, 10);
   const secrets = rows<Schemas["Secret"]>("Secrets", "Add a secret", account.secrets ?? [], (value) => {
     const hash = h("input", { required: true, value: value?.hash ?? "", placeholder: "Hash", ariaLabel: "Hash", pattern: "[0-9a-f]{64}",
       title: "What `symbolon keygen secret` prints", autocapitalize: "off", spellcheck: false });
     const day = value?.expires.slice(0, 10) ?? "";
-    const end = h("input", { type: "date", required: true, value: day, ariaLabel: "Last day" });
+    const end = h("input", { type: "date", required: true, value: day, max: day > latest ? day : latest, ariaLabel: "Last day" });
+    // One from before that names none works at all of them.
+    const works = [...new Set([...servers, ...(value?.servers ?? [])])].sort()
+      .map((server) => ({ server, ...tick(h("code", {}, server), value ? (value.servers?.includes(server) ?? true) : servers.length === 1) }));
     // An end that wasn't touched keeps its time.
-    return { cells: [hash, end], read: () => ({ hash: hash.value, expires: value && end.value === day ? value.expires : `${end.value}T00:00:00Z` }) };
+    return { cells: [hash, end], ...(!lacking && { below: h("fieldset", { className: "works" }, h("legend", {}, "Works at"), ...works.map(({ row }) => row)) }), read: () => ({
+      hash: hash.value, expires: value && end.value === day ? value.expires : `${end.value}T00:00:00Z`,
+      servers: lacking ? (value?.servers ?? []) : works.filter(({ input }) => input.checked).map(({ server }) => server),
+    }) };
   });
 
   const read = (): Record => ({
     id: id.input.value.trim(),
     username: username.input.value.trim(),
     name: name.input.value.trim(),
-    ...(account.machine ? { machine: true, secrets: secrets.read() } : { email: email.input.value.trim(), admin: admin.input.checked }),
+    ...(account.machine ? { machine: true, from: words(from.input.value), secrets: secrets.read() } : { email: email.input.value.trim(), admin: admin.input.checked }),
     apps: pairs("The app", [...allowed.filter(({ use }) => use.checked).map(({ app, list }): [string, string[]] => [app, words(list.value)]), ...others.read()]),
     attributes: pairs("The attribute", attributes.read()),
   });
   return {
     read,
-    fields: [name.row, username.row, ...(account.machine ? [] : [email.row]), id.row, ...(account.machine ? [secrets.set] : [admin.row]),
+    fields: [name.row, username.row, ...(account.machine ? [] : [email.row]), id.row, ...(account.machine ? [lacking
+      ? h("p", { className: "note" }, `Where it calls from, and where its secrets work, can be said once these servers are upgraded: ${lacking.join(", ")}.`)
+      : from.row, secrets.set] : [admin.row]),
       h("fieldset", {}, h("legend", {}, "Apps"), ...allowed.map(({ row }) => row), others.set), attributes.set],
   };
 }

@@ -231,6 +231,29 @@ func TestShowsWhereAMachineMayBe(t *testing.T) {
 	shows("  * calls from, after: ANYWHERE")
 }
 
+// The approver holds a machine to the same rules as the portal, which may have been taken over. A server that lies about what others can read
+// gets no more than what's shown.
+func TestMachineMustSayWhereItMayBe(t *testing.T) {
+	machine := testkit.Accounts()[2]
+	h, other := held(t, "a", testkit.Seed(t), facts.Line{Purpose: facts.SetAccount, Account: &machine}), held(t, "b", testkit.Seed(t))
+	machine.Name = "Changed"
+	h.Says = facts.Say("v0.7.0")
+	refuses(t, "says nothing", "must name the servers it works at", h)
+	tells := func(name string, all ...*Held) {
+		t.Helper()
+		if c := one(t, merge(t, all...)); !strings.Contains(c.Text, "before an upgrade of "+name+".") || !strings.Contains(c.Text, "calls from: ANYWHERE, since it doesn't say") {
+			t.Errorf("got %s", c.Text)
+		}
+	}
+	tells("https://b.example.com", h, other)
+	h.Lacking = []string{"b\n"}
+	tells(`"b\n"`, h)
+	h.Lacking = nil
+	machine.From = []string{accounts.Anywhere}
+	machine.Secrets = []accounts.Secret{{Hash: strings.Repeat("a1", 32), Expires: time.Now().AddDate(2, 0, 0), Servers: []string{"auth.example.com"}}}
+	refuses(t, "a secret for too long", "must end within 400 days", h)
+}
+
 // Whatever a server that was taken over says, the old side comes from signed lines.
 func TestServerCantHideAChange(t *testing.T) {
 	h := held(t, "a", testkit.Seed(t), promoted())

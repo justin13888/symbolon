@@ -783,6 +783,13 @@
             },
             "type": "array"
           },
+          "lacking": {
+            "description": "The servers that can't read yet where a machine calls from and its secrets work, so that no account can say it. For admins only.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "me": {
             "$ref": "#/components/schemas/Account"
           },
@@ -796,6 +803,13 @@
             "description": "For admins only.",
             "items": {
               "$ref": "#/components/schemas/Person"
+            },
+            "type": "array"
+          },
+          "servers": {
+            "description": "The name of each server, where a secret can work. For admins only.",
+            "items": {
+              "type": "string"
             },
             "type": "array"
           },

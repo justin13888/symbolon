@@ -8,13 +8,16 @@ import (
 	"net/netip"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/approve"
 	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/testkit"
+	"github.com/justin13888/symbolon/internal/web"
 )
 
 // machine asks for a token as the machine account, and returns it with any error.
@@ -65,9 +68,7 @@ func TestMachine(t *testing.T) {
 		}
 	}
 
-	both := testkit.Accounts()[2]
-	both.Apps["short"] = nil
-	s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &both})
+	s.use(t, backup(func(a *accounts.Account) { a.Apps["short"] = nil }))
 	if status, _ := s.introspect(t, "notes", "wrong", got.Access); status < http.StatusBadRequest {
 		t.Errorf("asking with a wrong secret: %d", status)
 	}
@@ -84,9 +85,11 @@ func TestMachine(t *testing.T) {
 	}
 }
 
-// backup returns the machine of testkit's, changed.
+// backup returns the machine of testkit's, which says that it may be anywhere, changed.
 func backup(change func(*accounts.Account)) facts.Line {
 	a := testkit.Accounts()[2]
+	a.From = []string{accounts.Anywhere}
+	a.Secrets[0].Servers = []string{"auth.example.com", "auth2.example.com"}
 	change(&a)
 	return facts.Line{Purpose: facts.SetAccount, Account: &a}
 }
@@ -94,12 +97,10 @@ func backup(change func(*accounts.Account)) facts.Line {
 // A server that was taken over has the secret that a machine sent it. It works nowhere else, whatever that server says of the account.
 func TestSecretWorksOnlyWhereItsFor(t *testing.T) {
 	hostile, honest := pair(t)
-	hostile.use(t, backup(func(a *accounts.Account) { a.Name = "Before" })) // which any server may use
 	old, _, _, err := hostile.store.Facts(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	hostile.talk(t)
 	hostile.talk(t)
 	hostile.use(t, backup(func(a *accounts.Account) { a.Secrets[0].Servers = []string{"auth.example.com"} }))
 	hostile.talk(t)
@@ -207,6 +208,96 @@ func TestMachineCallsFromItsAddress(t *testing.T) {
 	s.use(t, backup(func(a *accounts.Account) { a.From = []string{accounts.Anywhere} }))
 	if !gets("203.0.113.9") {
 		t.Error("anywhere isn't everywhere")
+	}
+}
+
+// Once every server can read it, a machine that says neither where it calls from nor where its secrets work can't be saved, in any way.
+// Until then it's as before, and the page and the approver say why.
+func TestNewMachineMustSayWhereItMayBe(t *testing.T) {
+	first, second := pair(t)
+	ada, _ := first.admin(t)
+	plain, full := testkit.Accounts()[2], *backup(func(*accounts.Account) {}).Account
+	plain.Name, full.Name = "Plain", "Full"
+	public := httptest.NewServer(first.Public)
+	defer public.Close()
+	everyWay := func(a accounts.Account) map[string]string {
+		text := testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &a}).Text
+		taken, err := approve.Server{Portal: testkit.Portal, Via: public.URL}.Send(t.Context(), testkit.LineKey(), []string{text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var line struct{ Detail string }
+		newBrowser(t, first.Server).post(testkit.Portal+"/api/lines/use", fields{"line": text}, &line)
+		return map[string]string{"the portal": ada.suggested(fields{"account": a}), "a line": line.Detail, "the approver": taken.Refused[0]}
+	}
+	refused := func(what, want string, a accounts.Account) {
+		t.Helper()
+		for way, why := range everyWay(a) {
+			if !strings.Contains(why, want) {
+				t.Errorf("%s, by %s: %q", what, way, why)
+			}
+		}
+	}
+	// carried is what the approver makes of the change that waits, from a request.
+	carried := func() (*approve.World, []approve.Change) {
+		t.Helper()
+		var written web.Written
+		ada.post(testkit.Portal+"/api/changes/request", fields{"change": ada.portal().Changes[0].ID}, &written)
+		held, err := approve.ReadRequest(written.Text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		world, err := approve.Merge(testkit.LineKey().Public(), []*approve.Held{held}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		changes, problems := world.Changes()
+		if len(changes) != 1 || len(problems) > 0 {
+			t.Fatalf("got %+v, %q", changes, problems)
+		}
+		return world, changes
+	}
+
+	refused("both, before the other server can read it", "Upgrade first: auth2.example.com.", full)
+	if got := ada.portal(); !slices.Equal(got.Lacking, []string{"auth2.example.com"}) || !slices.Equal(got.Servers, []string{"auth.example.com", "auth2.example.com"}) {
+		t.Errorf("the page can't say why: %q of %q", got.Lacking, got.Servers)
+	}
+	if why := ada.suggested(fields{"account": plain}); why != "" {
+		t.Errorf("neither, before the other server can read it: %s", why)
+	}
+	if _, changes := carried(); !strings.Contains(changes[0].Text, `before an upgrade of "auth2.example.com"`) {
+		t.Errorf("the approver doesn't say why: %s", changes[0].Text)
+	}
+	if first.approve(t) != 1 {
+		t.Error("it can't be approved")
+	}
+
+	first.talk(t)
+	if got := ada.portal(); len(got.Lacking) > 0 {
+		t.Errorf("still waits for %q", got.Lacking)
+	}
+	plain.Name = "Plain again"
+	refused("neither", "must name the servers it works at", plain)
+	half := full
+	half.From = nil
+	refused("only the servers", `or say "anywhere"`, half)
+	half = full
+	half.Secrets = []accounts.Secret{{Hash: strings.Repeat("a1", 32), Expires: time.Now().Add(401 * 24 * time.Hour), Servers: full.Secrets[0].Servers}}
+	refused("a secret for too long", "must end within 400 days", half)
+	if first.machine(t, "backup", testkit.Secret, "notes").Access == "" || trade(t, second.at(testkit.Other), testkit.Secret, "grant_type", "client_credentials", "client", "backup", "audience", "notes").Access == "" {
+		t.Error("one that was signed before doesn't work any more")
+	}
+
+	if why := ada.suggested(fields{"account": full}); why != "" {
+		t.Errorf("both: %s", why)
+	}
+	world, changes := carried()
+	text, err := world.Sign(testkit.LineKey(), changes[0])
+	if err != nil || !strings.HasPrefix(text, facts.Restricted+".") || newBrowser(t, first.Server).paste(text) != http.StatusOK {
+		t.Errorf("both, approved by hand: %.40s, %v", text, err)
+	}
+	if a, err := first.store.Account(t.Context(), "3"); err != nil || a.Name != "Full" {
+		t.Errorf("got %+v, %v", a, err)
 	}
 }
 

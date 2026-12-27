@@ -202,6 +202,8 @@ legend { padding: 0; margin-bottom: .4rem; font-weight: 600; font-size: .9rem; }
 .cells > :is(input, .tick, .typed) { flex: 1; min-width: 0; }
 .cells:has(> .typed) { align-items: start; }
 .typed { display: grid; gap: .2rem; }
+.works { gap: 0; margin: .5rem 0 .5rem 1.5rem; }
+.works code { overflow-wrap: anywhere; }
 .app { overflow-wrap: anywhere; }
 .app code { color: var(--text); }
 fieldset > .quiet { justify-self: start; }

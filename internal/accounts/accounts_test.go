@@ -88,6 +88,41 @@ func TestSecret(t *testing.T) {
 	}
 }
 
+// What was signed before goes on, but nothing new may be as weak.
+func TestCheckNew(t *testing.T) {
+	_, soon := NewSecret(time.Now().Add(MaxSecret))
+	_, late := NewSecret(time.Now().Add(MaxSecret + time.Hour))
+	machine := func(from []string, secrets ...Secret) *Account {
+		return &Account{Machine: true, From: from, Secrets: secrets}
+	}
+	named := func(s Secret) Secret { return at(s, "auth.example.com")[0] }
+	anywhere, later := []string{Anywhere}, late
+	later.Expires = late.Expires.Add(time.Second)
+	for name, tt := range map[string]struct {
+		a, old         *Account
+		before, onward bool
+	}{
+		"a person":                       {&Account{}, nil, true, true},
+		"all of it":                      {machine(anywhere, named(soon)), nil, true, true},
+		"no secret":                      {machine(anywhere), nil, true, true},
+		"says nothing":                   {machine(nil, soon), nil, true, false},
+		"says nothing, as before":        {machine(nil, soon), machine(nil, soon), true, false},
+		"not where it calls from":        {machine(nil, named(soon)), nil, true, false},
+		"not where one works":            {machine(anywhere, named(soon), soon), nil, true, false},
+		"too long":                       {machine(anywhere, named(late)), nil, false, false},
+		"too long, beside another":       {machine(anywhere, named(late)), machine(nil, soon), false, false},
+		"too long, as before":            {machine(anywhere, named(late)), machine(nil, late), true, true},
+		"too long, and longer":           {machine(anywhere, named(later)), machine(nil, late), false, false},
+		"too long, but less than before": {machine(anywhere, named(late)), machine(nil, later), true, true},
+	} {
+		for readable, want := range map[bool]bool{false: tt.before, true: tt.onward} {
+			if err := tt.a.CheckNew(tt.old, readable); (err == nil) != want {
+				t.Errorf("%s, readable %v: %v", name, readable, err)
+			}
+		}
+	}
+}
+
 func TestCallsFrom(t *testing.T) {
 	listed := Account{From: []string{"192.0.2.1", "10.0.0.0/8", "2001:db8::/32"}}
 	for client, want := range map[string]bool{

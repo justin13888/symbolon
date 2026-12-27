@@ -37,7 +37,7 @@ func (s *Server) suggest(ctx context.Context, me *account, in Suggestion) (*Empt
 	case in.Account != nil:
 		a := accounts.Account(*in.Account)
 		if err := a.Check(); err != nil {
-			return nil, problem{http.StatusBadRequest, "That account can't be saved: " + err.Error() + "."}
+			return nil, cantSave(err)
 		}
 		l = facts.Line{Purpose: facts.SetAccount, Account: &a}
 	case in.Remove == me.ID:
@@ -67,25 +67,52 @@ func (s *Server) suggest(ctx context.Context, me *account, in Suggestion) (*Empt
 	return &Empty{}, nil
 }
 
-// ready fails if some server can't read the change yet: it would ignore a part, and nobody would notice.
+// ready fails if some server can't read the change yet: it would ignore a part, and nobody would notice. It also fails for an account that
+// could be signed before, but not any more.
 func (s *Server) ready(ctx context.Context, l *facts.Line) error {
-	var lacking []string
-	if l.Partial {
-		lacking = append(lacking, host(s.Config.Issuer))
+	lacking, err := s.lacking(ctx, facts.Needs(*l))
+	if err != nil {
+		return err
 	}
+	if l.Partial {
+		lacking = append(lacking, s.Config.Name())
+	}
+	if len(lacking) > 0 {
+		return problem{http.StatusConflict, "Not every server can read that change yet. Upgrade first: " + strings.Join(lacking, ", ") + "."}
+	}
+	if l.Purpose != facts.SetAccount {
+		return nil
+	}
+	if lacking, err = s.lacking(ctx, []string{facts.Restricted}); err != nil {
+		return err
+	}
+	known, _, _, err := s.Store.Facts(ctx)
+	if err != nil {
+		return err
+	}
+	if err := l.Account.CheckNew(known.State().Find(l.About()), len(lacking) == 0); err != nil {
+		return cantSave(err)
+	}
+	return nil
+}
+
+// cantSave says what's wrong with an account.
+func cantSave(err error) problem {
+	return problem{http.StatusBadRequest, "That account can't be saved: " + err.Error() + "."}
+}
+
+// lacking returns the other servers that haven't said that they can read all of these.
+func (s *Server) lacking(ctx context.Context, needs []string) (names []string, err error) {
 	for _, p := range s.Config.Peers {
 		said, err := s.Store.Peer(ctx, p.Name())
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if said.Lacks(facts.Needs(*l)) {
-			lacking = append(lacking, p.Name())
+		if said.Lacks(needs) {
+			names = append(names, p.Name())
 		}
 	}
-	if len(lacking) == 0 {
-		return nil
-	}
-	return problem{http.StatusConflict, "Not every server can read that change yet. Upgrade first: " + strings.Join(lacking, ", ") + "."}
+	return names, nil
 }
 
 // OfChange names a pending change.
@@ -134,6 +161,11 @@ func (s *Server) written(ctx context.Context, fits func(store.Pending) bool, adm
 	held.Takes = approve.Takes{}
 	// Whoever has a link gets this too, so it tells no version, and of what this server can read only what the change itself has.
 	held.Says = facts.Says{Reads: facts.Needs(held.Pending[0].Line)}
+	if a := held.Pending[0].Line.Account; a != nil && a.Machine { // which only an admin gets, to be told why it may say less
+		held.Reads = facts.Say("").Reads
+	} else {
+		held.Lacking = nil
+	}
 	held.Blocks = slices.DeleteFunc(held.Blocks, func(b store.Learned) bool { return b.Account != who })
 	for _, b := range held.Blocks {
 		held.Refusals = append(held.Refusals, b.Refusal)
@@ -382,7 +414,7 @@ func (s *Server) held(ctx context.Context, fits func(store.Pending) bool, by *fa
 		return nil, err
 	}
 	out := &approve.Held{
-		Name: host(s.Config.Issuer), RPID: s.Config.RPID, Now: time.Now().UnixMilli(), Wait: wait, PeerWaits: map[string]string{},
+		Name: s.Config.Name(), RPID: s.Config.RPID, Now: time.Now().UnixMilli(), Wait: wait, PeerWaits: map[string]string{},
 		Refusals: known.Refusals, Accounts: tables.Accounts, Passkeys: tables.Passkeys, Says: facts.Say(s.Version),
 	}
 	all := facts.Line{Baseline: &facts.List{Accounts: tables.Accounts, Passkeys: tables.Passkeys}}
@@ -396,6 +428,9 @@ func (s *Server) held(ctx context.Context, fits func(store.Pending) bool, by *fa
 		}
 		if out.Peers = append(out.Peers, p.Name()); said.Holds != "" {
 			out.PeerWaits[p.Name()] = said.Wait
+		}
+		if said.Lacks([]string{facts.Restricted}) {
+			out.Lacking = append(out.Lacking, p.Name())
 		}
 	}
 	for _, l := range known.Lines {

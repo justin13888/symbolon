@@ -1,5 +1,5 @@
 import { api, ok, Refused, type Schemas } from "./api";
-import { accountForm, appLabel, type Record as Account } from "./editor";
+import { accountForm, appLabel, type Around, type Record as Account } from "./editor";
 import { ask, button, fill, h, join, leave, run, say, showCard, showSections } from "./page";
 import { ahead, createPasskey, usePasskey, type Answered } from "./passkey";
 import { avatar, signIn, signOut } from "./signin";
@@ -141,8 +141,8 @@ export async function portalPage(alone = false) {
     passkeys(portal.passkeys, changes.some(({ account, passkey }) => passkey !== undefined && (!people || people.some(({ id, self }) => self && id === account)))),
     section("Sessions", portal.sessions.map((one) => session(one, () => endSession(one)))),
     card,
-    ...(people ? [section("Accounts", people.map((one) => person(one, changes, portal.apps ?? [])),
-      button("Add an account", "primary small", () => edit(undefined, portal.apps ?? [])))] : []));
+    ...(people ? [section("Accounts", people.map((one) => person(one, changes, portal)),
+      button("Add an account", "primary small", () => edit(undefined, portal)))] : []));
 }
 
 /** Counts down in minutes and seconds, and stops once it's off the page. */
@@ -163,7 +163,7 @@ const deeds: Record<Schemas["Change"]["purpose"], string> = {
   "set-account": "Change", "remove-account": "Remove", unblock: "Unblock", "add-passkey": "New passkey for", "start-over": "Start over for",
 };
 
-const labels: Record<string, string> = { name: "name", username: "username", email: "email", admin: "admin", apps: "apps", attributes: "attributes", secrets: "secrets" };
+const labels: Record<string, string> = { name: "name", username: "username", email: "email", admin: "admin", apps: "apps", attributes: "attributes", from: "where it calls from", secrets: "secrets" };
 
 /** Names the fields that a change touches. The approver sees what they'd be. */
 function touched({ record }: Schemas["Change"], old?: Account) {
@@ -232,10 +232,10 @@ const session = (one: Session, end: () => Promise<void>, apps?: Schemas["AppName
     button("End", "quiet danger", end));
 
 /** Shows someone an admin looks after. */
-function person(one: Schemas["Person"], changes: Schemas["Change"][], apps: Schemas["AppName"][]) {
+function person(one: Schemas["Person"], changes: Schemas["Change"][], portal: Around) {
   const waits = changes.some(({ account }) => account === one.id); // only one change of an account can wait
   const sessions = one.sessions.length > 0 && h("details", { open: unfolded.has(one.id) }, h("summary", {}, count(one.sessions.length, "session")),
-    h("ul", {}, ...one.sessions.map((theirs) => session(theirs, () => endTheirs(one, theirs), apps))));
+    h("ul", {}, ...one.sessions.map((theirs) => session(theirs, () => endTheirs(one, theirs), portal.apps))));
   if (sessions) sessions.ontoggle = () => unfolded[sessions.open ? "add" : "delete"](one.id);
   return h("li", {},
     h("div", { className: "row" }, avatar(one.name),
@@ -243,7 +243,7 @@ function person(one: Schemas["Person"], changes: Schemas["Change"][], apps: Sche
         h("strong", {}, one.name, one.machine && h("em", { className: "tag" }, "Machine"),
           one.blocked && h("em", { className: "tag danger" }, "Blocked"), one.clash && h("em", { className: "tag danger" }, "Name taken twice")),
         h("small", {}, one.machine ? one.email : `${one.email} · ${count(one.passkeys, "passkey")}`)),
-      !waits && button("Edit", "quiet", () => edit(one, apps)),
+      !waits && button("Edit", "quiet", () => edit(one, portal)),
       !waits && one.blocked && button("Unblock", "quiet", () => suggest({ unblock: one.id })),
       !one.blocked && !one.self && button("Block", "quiet danger", () => block(one))),
     sessions);
@@ -262,19 +262,19 @@ async function showPending() {
 }
 
 /** Edits an account, or a new one. */
-async function edit(one: Schemas["Person"] | undefined, apps: Schemas["AppName"][]) {
-  if (one) return editor(`Edit ${one.name}`, one.record, one, apps);
+async function edit(one: Schemas["Person"] | undefined, portal: Around) {
+  if (one) return editor(`Edit ${one.name}`, one.record, one, portal);
   const machine = h("input", { type: "checkbox" });
   const go = await ask({ title: "Add an account", accept: "Continue", more: [h("label", { className: "tick" }, machine,
     h("span", {}, "It's a machine", h("small", {}, "It signs in with a secret, and has no passkeys")))] }, async () => true);
   // Random, so that nobody gets the ID of someone who left.
   const id = [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  if (go) editor(machine.checked ? "New machine" : "New person", { id, username: "", name: "", ...(machine.checked && { machine: true }) }, undefined, apps);
+  if (go) editor(machine.checked ? "New machine" : "New person", { id, username: "", name: "", ...(machine.checked && { machine: true }) }, undefined, portal);
 }
 
 /** Opens the form for an account. */
-function editor(title: string, account: Account, one: Schemas["Person"] | undefined, apps: Schemas["AppName"][]) {
-  const { read, fields } = accountForm(account, !one, apps);
+function editor(title: string, account: Account, one: Schemas["Person"] | undefined, portal: Around) {
+  const { read, fields } = accountForm(account, !one, portal);
   /** Makes a button that closes the form and does something else. */
   const instead = (label: string, look: string, task: () => Promise<unknown>) =>
     h("button", { type: "button", className: look, onclick: () => {

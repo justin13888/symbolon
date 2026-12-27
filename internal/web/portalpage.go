@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/peers"
 	"github.com/justin13888/symbolon/internal/store"
 )
@@ -76,6 +77,8 @@ type Portal struct {
 	Changes  []Change  `json:"changes" doc:"What waits for approval: for admins everything, and for others what's their own."`
 	People   []Person  `json:"people,omitempty" doc:"For admins only."`
 	Apps     []AppName `json:"apps,omitempty" doc:"For admins only."`
+	Servers  []string  `json:"servers,omitempty" doc:"The name of each server, where a secret can work. For admins only."`
+	Lacking  []string  `json:"lacking,omitempty" doc:"The servers that can't read yet where a machine calls from and its secrets work, so that no account can say it. For admins only."`
 	Version  string    `json:"version" doc:"As in Status, from just before the rest was read."`
 }
 
@@ -170,6 +173,13 @@ func (s *Server) portal(ctx context.Context, me *account) (*Portal, error) {
 	}
 	for _, app := range s.Config.Apps {
 		out.Apps = append(out.Apps, AppName{app.ID, app.Name})
+	}
+	out.Servers = []string{s.Config.Name()}
+	for _, p := range s.Config.Peers {
+		out.Servers = append(out.Servers, p.Name())
+	}
+	if out.Lacking, err = s.lacking(ctx, []string{facts.Restricted}); err != nil {
+		return nil, err
 	}
 	blocked, err := s.Store.Blocked(ctx)
 	if err != nil {

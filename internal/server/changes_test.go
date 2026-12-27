@@ -721,15 +721,14 @@ func TestOldLinesAreRefused(t *testing.T) {
 func TestWhatEndsAMachinesToken(t *testing.T) {
 	save := func(change func(*accounts.Account)) func(*site) error {
 		return func(s *site) error {
-			a := testkit.Accounts()[2]
-			change(&a)
-			s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &a})
+			s.use(t, backup(change))
 			return nil
 		}
 	}
 	for name, end := range map[string]func(*site) error{
 		"a new secret": save(func(a *accounts.Account) {
 			_, kept := accounts.NewSecret(time.Now().Add(time.Hour))
+			kept.Servers = a.Secrets[0].Servers
 			a.Secrets = []accounts.Secret{kept}
 		}),
 		"an ended one":           save(func(a *accounts.Account) { a.Secrets[0].Expires = time.Now() }),

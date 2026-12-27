@@ -123,13 +123,15 @@ type Held struct {
 	// Wait is the ID of its wait for a baseline, or empty.
 	Wait string `json:"wait,omitempty"`
 	// PeerWaits has the same of each other server that it has heard from, by name.
-	PeerWaits map[string]string  `json:"peerWaits,omitempty"`
-	Lines     []string           `json:"lines,omitempty"`
-	Refusals  []facts.Refusal    `json:"refusals,omitempty"`
-	Blocks    []store.Learned    `json:"blocks,omitempty"`
-	Pending   []Pending          `json:"pending,omitempty"`
-	Accounts  []accounts.Account `json:"accounts,omitempty"`
-	Passkeys  []facts.Passkey    `json:"passkeys,omitempty"`
+	PeerWaits map[string]string `json:"peerWaits,omitempty"`
+	// Lacking are the others that can't read a facts.Restricted line, as far as it has heard.
+	Lacking  []string           `json:"lacking,omitempty"`
+	Lines    []string           `json:"lines,omitempty"`
+	Refusals []facts.Refusal    `json:"refusals,omitempty"`
+	Blocks   []store.Learned    `json:"blocks,omitempty"`
+	Pending  []Pending          `json:"pending,omitempty"`
+	Accounts []accounts.Account `json:"accounts,omitempty"`
+	Passkeys []facts.Passkey    `json:"passkeys,omitempty"`
 	// Takes is about Accounts and Passkeys. If it isn't OK, those are a list that nobody can sign.
 	Takes
 	facts.Says

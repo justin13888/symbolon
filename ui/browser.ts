@@ -267,13 +267,30 @@ try {
   await page.fill("dialog >> label:has-text('Name') >> nth=0 >> input", "Backup");
   await page.click("text=Add a secret");
   await page.fill("dialog >> [aria-label='Hash']", "b2".repeat(32));
-  await page.fill("dialog >> [aria-label='Last day']", "2099-01-01");
+  const lastDay = page.locator("dialog >> [aria-label='Last day']");
+  await lastDay.fill("2099-01-01");
+  assert(await lastDay.evaluate((input: HTMLInputElement) => input.validity.rangeOverflow), "a secret may last for ever");
+  await lastDay.fill(new Date(Date.now() + 86_400_000).toISOString().slice(0, 10));
+  await page.fill("dialog >> label:has-text('Calls from') >> input", "192.0.2.0/24, 2001:db8::1");
+  await page.click("text=Save for approval");
+  await page.waitForSelector("text=must name the servers it works at");
+  assert(problems.pop()?.includes("400"));
+  await page.click("dialog >> .works >> text=auth2.demo.localhost:28081");
   if (shots) await page.screenshot({ path: join(shots, "machine.png") });
+  if (shots) {
+    await page.setViewportSize({ width: 360, height: 720 });
+    await page.locator("dialog .works").scrollIntoViewIfNeeded();
+    await fits("the machine's form");
+    await page.screenshot({ path: join(shots, "machine-phone.png") });
+    await page.setViewportSize({ width: 760, height: 720 });
+  }
   await page.click("text=Save for approval");
   await page.waitForSelector("text=Add Backup");
   assert.equal(approve().length, 1);
   await page.waitForSelector("li:has-text('Backup') >> text=Machine");
   await page.click("li:has-text('Backup') >> text=Edit");
+  assert.equal(await page.inputValue("dialog >> label:has-text('Calls from') >> input"), "192.0.2.0/24, 2001:db8::1");
+  assert.deepEqual(await page.locator("dialog .works label:has(:checked)").allTextContents(), ["auth2.demo.localhost:28081"]);
   await page.click("dialog >> button:text-is('Remove') >> nth=-1");
   await page.click("dialog >> button.primary");
   await page.waitForSelector("text=Remove Backup");

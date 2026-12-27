@@ -217,8 +217,15 @@ func (w *World) change(before facts.State, from *Held, p Pending) (*Change, erro
 		if w.with(l).Clashing(before) {
 			return nil, fmt.Errorf("account %s would have the username or email of another", ascii(l.About()))
 		}
+		lacking := w.lacking()
+		if err := l.Account.CheckNew(old, len(lacking) == 0); err != nil {
+			return nil, fmt.Errorf("account %s can't be approved: %w", ascii(l.About()), err)
+		}
 		if text, _ = compare(rows(old), rows(l.Account), "now", "after"); old == nil {
 			text = append([]string{"  now: " + now}, text...)
+		}
+		if l.Account.Machine && len(lacking) > 0 {
+			text = append(text, "", "  It can't say where it calls from, or where its secrets work, before an upgrade of "+strings.Join(lacking, ", ")+".")
 		}
 		switch c.Title = "Change " + who; {
 		case unknown:
@@ -293,6 +300,20 @@ func (w *World) change(before facts.State, from *Held, p Pending) (*Change, erro
 	sum := sha256.Sum256(raw)
 	c.Hash = hex.EncodeToString(sum[:])
 	return c, err
+}
+
+// lacking returns the servers that can't read a facts.Restricted line, among those asked and those that they name.
+func (w *World) lacking() (names []string) {
+	for _, h := range w.Held {
+		if h.Lacks([]string{facts.Restricted}) {
+			names = append(names, h.label())
+		}
+		for _, name := range h.Lacking {
+			names = append(names, ascii(name))
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // tells reports whether something signed says what an account is, or that there's none.
