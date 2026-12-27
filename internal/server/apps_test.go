@@ -170,6 +170,7 @@ func TestAuthorizeRefuses(t *testing.T) {
 	}{
 		"unknown app":                    {[]string{"client_id", "nope"}, ""},
 		"another redirect URI":           {[]string{"redirect_uri", "https://evil.example.com/"}, ""},
+		"redirect URI on another port":   {[]string{"redirect_uri", "https://notes.example.com:8443/callback"}, ""},
 		"redirect URI suffix":            {[]string{"redirect_uri", callback + "/../x"}, ""},
 		"no PKCE":                        {[]string{"code_challenge", "", "code_challenge_method", ""}, "invalid_request"},
 		"plain PKCE":                     {[]string{"code_challenge_method", "plain"}, "invalid_request"},
@@ -642,8 +643,10 @@ func TestSignOutFromAnApp(t *testing.T) {
 	b, key := s.member(t, "ada@example.com")
 	_, session := b.signIn(testkit.Issuer, key)
 	got := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
-	if _, next, _ := b.get(testkit.Issuer + "/end_session?id_token_hint=" + got.ID + "&post_logout_redirect_uri=https://evil.example.com/"); next != nil {
-		t.Errorf("redirected to %v", next)
+	for _, wrong := range []string{"https://evil.example.com/", "https://notes.example.com:8443/"} {
+		if _, next, _ := b.get(testkit.Issuer + "/end_session?id_token_hint=" + got.ID + "&post_logout_redirect_uri=" + wrong); next != nil {
+			t.Errorf("redirected to %v", next)
+		}
 	}
 	_, next, _ := b.get(testkit.Issuer + "/end_session?id_token_hint=" + got.ID + "&post_logout_redirect_uri=https://notes.example.com/")
 	if next == nil || next.Host != "notes.example.com" {

@@ -395,7 +395,7 @@ allows.
 
 | Section | Level | | Requirement | Shown by |
 | --- | --- | --- | --- | --- |
-| 2.1 | MUST | [x] | Compare redirect URIs exactly, but for the port on the device | `TestAuthorizeRefuses`, `TestAppWithoutASecret` |
+| 2.1 | MUST | [x] | Compare redirect URIs exactly, but for the port on the device | `TestAuthorizeRefuses`, `TestOnlyThePortMayDiffer` |
 | 2.1 | MUST | [x] | No open redirectors | `TestAuthorizeRefuses`, `TestSignOutFromAnApp` |
 | 2.1.1 | MUST | [x] | Support PKCE, and check it whenever it's used | `TestTokenEndpointRefuses` |
 | 2.1.1 | MUST | [x] | Refuse a verifier when there was no challenge | `TestTokenEndpointRefuses` |

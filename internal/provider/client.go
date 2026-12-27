@@ -1,6 +1,9 @@
 package provider
 
 import (
+	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/zitadel/oidc/v3/pkg/oidc"
@@ -31,6 +34,20 @@ func (c client) ApplicationType() op.ApplicationType {
 		return op.ApplicationTypeNative
 	}
 	return op.ApplicationTypeWeb
+}
+
+// onlyPort reports whether an address is one of those registered, but for its port. The library knows which addresses are on a
+// device, but then compares only their path and query. So an address must pass both.
+func onlyPort(registered []string, address string) bool {
+	portless := func(address string) string {
+		u, err := url.Parse(address)
+		if err != nil {
+			return address
+		}
+		u.Host = strings.TrimSuffix(u.Host, ":"+u.Port())
+		return u.String()
+	}
+	return slices.ContainsFunc(registered, func(one string) bool { return portless(one) == portless(address) })
 }
 
 // AuthMethod says the app must prove itself with its secret, unless it can't have one. The library then insists on PKCE.

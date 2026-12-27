@@ -154,6 +154,64 @@ func TestCodeStaysWithItsApp(t *testing.T) {
 	}
 }
 
+// An app on a device picks its port when it runs. Anything else about the address could lead to another program.
+func TestOnlyThePortMayDiffer(t *testing.T) {
+	s, b, session := signedIn(t)
+	app := s.config.App("phone")
+	app.PostLogoutRedirectURIs = []string{"http://127.0.0.1/", "http://[::1]:8000/bye?x=1"}
+	app.RedirectURIs = append(app.RedirectURIs, app.PostLogoutRedirectURIs[1])
+	hint := s.token(t, testkit.Secret, "code", b.open(b.begin(), session)).ID
+	leave := func(uri string, pairs ...string) string {
+		q := url.Values{"client_id": {"phone"}, "post_logout_redirect_uri": {uri}}
+		for i := 0; i < len(pairs); i += 2 {
+			q.Set(pairs[i], pairs[i+1])
+		}
+		return testkit.Issuer + "/end_session?" + q.Encode()
+	}
+	for _, uri := range []string{
+		"https://127.0.0.1:49152/", "http://localhost:49152/", "http://127.0.0.2:49152/", "http://[::1]:49152/", "http://[::1]/",
+		"http://someone@127.0.0.1:49152/", "http://127.0.0.1@localhost:49152/", "http://127.0.0.1:49152/#x", "http://127.0.0.1:49152/?x=1",
+		"http://127.0.0.1:49152/bye?x=1", "https://[::1]:8000/bye?x=1", "http://a:b@[::1]:8000/bye?x=1",
+	} {
+		// Not even to say that something else is wrong.
+		for _, more := range [][]string{nil, {"prompt", "none"}, {"scope", ""}, {"response_type", "x"}} {
+			for _, name := range []string{"redirect_uri", "REDIRECT_URI"} {
+				address := authorize(append([]string{"client_id", "phone", "redirect_uri", "", name, uri}, more...)...)
+				if status, next, _ := b.get(address); status != http.StatusBadRequest || next != nil {
+					t.Errorf("%s as %s with %v: got %d to %v", uri, name, more, status, next)
+				}
+			}
+		}
+		if status, next, _ := b.get(leave(uri)); status != http.StatusBadRequest || next != nil {
+			t.Errorf("signing out to %s: got %d to %v", uri, status, next)
+		}
+	}
+	if _, _, body := b.get(testkit.Issuer + "/api/accounts"); !strings.Contains(body, "ada@example.com") {
+		t.Error("a refused address signed someone out")
+	}
+	for _, uri := range []string{"http://127.0.0.1/", "http://127.0.0.1:1/", "http://127.0.0.1:65535/", "http://[::1]/bye?x=1", "http://[::1]:49152/bye?x=1"} {
+		request := b.begin("client_id", "phone", "redirect_uri", uri)
+		path, _, _ := strings.Cut(uri, "?")
+		var out struct{ Next string }
+		if status := b.post(testkit.Issuer+"/api/requests/"+request+"/cancel", fields{}, &out); status != http.StatusOK || !strings.HasPrefix(out.Next, path+"?") {
+			t.Errorf("%s: cancelling: %d to %s", uri, status, out.Next)
+		}
+		b.open(b.begin("client_id", "phone", "redirect_uri", uri), session)
+	}
+	// The configuration may change while someone decides.
+	request := b.begin("client_id", "phone", "redirect_uri", "http://127.0.0.1:49152/")
+	app.RedirectURIs = []string{"http://localhost/"}
+	if status := b.post(testkit.Issuer+"/api/requests/"+request+"/cancel", fields{}, nil); status != http.StatusNotFound {
+		t.Errorf("cancelling to an address that's gone: %d", status)
+	}
+	if _, next, _ := b.get(leave("https://notes.example.com/", "client_id", "notes", "id_token_hint", hint)); next == nil || next.Host != "notes.example.com" {
+		t.Errorf("signing out went to %v", next)
+	}
+	if _, next, _ := b.get(leave("http://[::1]:49152/bye?x=1", "state", "s")); next == nil || next.String() != "http://[::1]:49152/bye?state=s&x=1" {
+		t.Errorf("signing out went to %v", next)
+	}
+}
+
 // A token from one app works at another only if the configuration and the account both say so.
 func TestAudience(t *testing.T) {
 	s := start(t)

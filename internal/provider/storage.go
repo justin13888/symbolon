@@ -267,6 +267,10 @@ func claims(info *oidc.UserInfo, person *accounts.Account, app *config.App, scop
 // TerminateSessionFromRequest signs the person out of this browser, if the app proved who they are. Otherwise they choose
 // on the page of signed-in accounts, rather than think they're signed out.
 func (s *storage) TerminateSessionFromRequest(ctx context.Context, r *op.EndSessionRequest) (string, error) {
+	leaving, _ := ctx.Value(leavingKey{}).(string)
+	if app := s.config.App(r.ClientID); app != nil && leaving != "" && !onlyPort(app.PostLogoutRedirectURIs, leaving) {
+		return "", oidc.ErrInvalidRequest().WithDescription("post_logout_redirect_uri invalid")
+	}
 	if r.UserID == "" {
 		sessions, err := s.store.BrowserSessions(ctx, Browser(ctx), false)
 		if len(sessions) > 0 {

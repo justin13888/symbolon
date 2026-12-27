@@ -128,6 +128,12 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		r.URL.RawQuery, r.Form = data, nil
 		about = &asked{Pushed: id, Key: r.URL.Query().Get("dpop_jkt")}
 	}
+	sent := known(r.URL.Query())
+	if to := p.storage.config.App(sent.Get("client_id")); to != nil && !onlyPort(to.RedirectURIs, sent.Get("redirect_uri")) {
+		p.count(app, because(badRequest, nil)) // before the library, which sends its own errors there
+		http.Error(w, "the redirect_uri isn't one of the app's", http.StatusBadRequest)
+		return
+	}
 	op.Authorize(w, r.WithContext(context.WithValue(ctx, askedKey{}, about)), p.op)
 	if about.why == nil && !strings.HasPrefix(w.Header().Get("Location"), "/login?") {
 		about.why = because(badRequest, nil) // the library's own checks, such as of the redirect URI

@@ -80,7 +80,8 @@ func (p *Provider) Handle(mux *http.ServeMux) {
 			p.refuse(w, r, err)
 			return
 		}
-		op.EndSession(w, r, p.op)
+		leaving := context.WithValue(r.Context(), leavingKey{}, known(r.URL.Query()).Get("post_logout_redirect_uri"))
+		op.EndSession(w, r.WithContext(leaving), p.op)
 	}
 	handle("GET "+oidc.DiscoveryEndpoint, p.discovery)
 	handle("GET /.well-known/oauth-authorization-server", p.discovery) // the same, where RFC 8414 looks for it
@@ -97,6 +98,9 @@ func (p *Provider) Handle(mux *http.ServeMux) {
 	handle("GET /end_session", endSession)
 	handle("POST /end_session", asGet)
 }
+
+// leavingKey is where a context keeps the address that an app wants people to go to after signing out.
+type leavingKey struct{}
 
 // asGet repeats a form post from an app's page as a GET, which the browser sends its cookie with.
 func asGet(w http.ResponseWriter, r *http.Request) {
@@ -213,7 +217,7 @@ func (p *Provider) Continue(ctx context.Context, r *Request, app *config.App, s 
 // when the request came, and is again, in case the configuration has changed.
 func (p *Provider) Cancel(ctx context.Context, r *Request, app *config.App) (string, error) {
 	ctx = op.ContextWithIssuer(ctx, p.storage.config.Issuer)
-	if err := op.ValidateAuthReqRedirectURI(client{app}, r.RedirectURI, r.GetResponseType()); err != nil {
+	if err := op.ValidateAuthReqRedirectURI(client{app}, r.RedirectURI, r.GetResponseType()); err != nil || !onlyPort(app.RedirectURIs, r.RedirectURI) {
 		return "", store.ErrNotFound
 	}
 	if err := p.storage.store.Cancel(ctx, Browser(ctx), r.ID, r.Pushed); err != nil {

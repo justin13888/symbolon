@@ -71,13 +71,26 @@ func readForm(r *http.Request) error {
 func once(sent url.Values) error {
 	seen := map[string]bool{}
 	for name, values := range sent {
-		lower := strings.ToLower(strings.ToUpper(name)) // both, since the library takes ſ for s
-		if len(values) > 1 || seen[lower] {
+		if len(values) > 1 || seen[lower(name)] {
 			return because(repeated, oidc.ErrInvalidRequest().WithDescription("%.40q is there more than once", name))
 		}
-		seen[lower] = true
+		seen[lower(name)] = true
 	}
 	return nil
+}
+
+// lower returns the name that the library takes a parameter's for.
+func lower(name string) string {
+	return strings.ToLower(strings.ToUpper(name)) // both, since the library takes ſ for s
+}
+
+// known returns parameters that once let through, by the names that the library takes theirs for.
+func known(sent url.Values) url.Values {
+	all := url.Values{}
+	for name, values := range sent {
+		all[lower(name)] = values
+	}
+	return all
 }
 
 // credentials returns the ID and secret a client sent, in the header or the form but not both.
