@@ -260,32 +260,39 @@ func TestCodeReplayEndsTheGrant(t *testing.T) {
 	check(t, err, ErrNotFound)
 }
 
-// Version 0.4 knows nothing of keys, and looks for a refresh token's hash.
-func TestOlderVersionFindsNoBoundRefreshToken(t *testing.T) {
+// 0.6 puts a byte in front of the hash of a refresh token that needs a key, during a swap too.
+func TestRefreshTokenOf06(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
 	_, code := signIn(t, s, "1", "a")
 	_, _, grant, err := s.Redeem(ctx, code, "notes")
 	check(t, err, nil)
-	// Whatever 0.4 hashes has 32 bytes, so no other text finds the token either.
-	older := func(token string, finds bool) {
+	// as fails unless the token is stored in that many bytes, and found with its key.
+	as := func(length int, token string) {
 		t.Helper()
-		var length int
-		check(t, s.read.QueryRowContext(ctx, "SELECT length(refresh) FROM grants").Scan(&length), nil)
-		if _, err := s.grant(ctx, "refresh = ?", hash(token)); (err == nil) != finds || (length == 32) != finds {
-			t.Errorf("found: %t, %d bytes", err == nil, length)
+		var is int
+		check(t, s.read.QueryRowContext(ctx, "SELECT length(refresh) FROM grants").Scan(&is), nil)
+		if got := must[*Grant](t)(s.ByRefresh(ctx, token)); is != length || got.Key != "key" {
+			t.Errorf("%d bytes, with the key %q", is, got.Key)
 		}
 	}
-	older(must[string](t)(s.CreateRefresh(ctx, grant.ID, "")), true)
-	bound := must[string](t)(s.CreateRefresh(ctx, grant.ID, "key"))
-	older(bound, false)
-
-	// It stays that way when it's replaced, and the used one still raises the alarm.
-	_, next, err := s.Renew(ctx, bound, "key", time.Now().Add(hour), true)
+	token := must[string](t)(s.CreateRefresh(ctx, grant.ID, "key"))
+	as(32, token)
+	run(t, s.db, "UPDATE grants SET refresh = CAST(x'01' || refresh AS BLOB)")
+	as(33, token)
+	_, kept, err := s.Renew(ctx, token, "key", time.Now().Add(hour), false)
 	check(t, err, nil)
-	older(next, false)
-	must[*Grant](t)(s.ByRefresh(ctx, next))
-	must[string](t)(s.EndReused(ctx, bound, grant.App))
+	if as(33, token); kept != "" {
+		t.Error("it was replaced")
+	}
+
+	// It's replaced by one in the present form, and the used one still raises the alarm.
+	_, next, err := s.Renew(ctx, token, "key", time.Now().Add(hour), true)
+	check(t, err, nil)
+	as(32, next)
+	_, err = s.ByRefresh(ctx, token)
+	check(t, err, ErrNotFound)
+	must[string](t)(s.EndReused(ctx, token, grant.App))
 	_, err = s.ByRefresh(ctx, next)
 	check(t, err, ErrNotFound)
 }

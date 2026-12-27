@@ -139,48 +139,43 @@ func (s *Store) HasGrant(ctx context.Context, session, app string) (has bool, er
 	return has, err
 }
 
-// refreshes returns the two ways a refresh token may be stored. One that needs a key has a byte in front of its hash. Version 0.4
-// looks only for the plain hash, so after a rollback it refuses such a token instead of taking it without its key.
-func refreshes(token string) (plain, bound []byte) {
-	plain = hash(token)
-	return plain, append([]byte{1}, plain...)
+// refreshes returns the two ways a refresh token may be stored: its hash, and what 0.6 writes for one that needs a key, which has a byte in
+// front. This version must read the second until no session is left that began with 0.6.
+func refreshes(token string) (stored, before []byte) {
+	stored = hash(token)
+	return stored, append([]byte{1}, stored...)
 }
 
 // CreateRefresh gives a grant its refresh token, which works only with key if that isn't empty.
 func (s *Store) CreateRefresh(ctx context.Context, grant, key string) (string, error) {
 	token := NewToken()
-	stored, bound := refreshes(token)
-	if key != "" {
-		stored = bound
-	}
-	return token, one(s.db.ExecContext(ctx, "UPDATE grants SET refresh = ?, key = ? WHERE id = ?", stored, key, grant))
+	return token, one(s.db.ExecContext(ctx, "UPDATE grants SET refresh = ?, key = ? WHERE id = ?", hash(token), key, grant))
 }
 
 // ByRefresh returns the grant a refresh token belongs to.
 func (s *Store) ByRefresh(ctx context.Context, token string) (*Grant, error) {
-	plain, bound := refreshes(token)
-	return s.grant(ctx, "refresh IN (?, ?)", plain, bound)
+	stored, before := refreshes(token)
+	return s.grant(ctx, "refresh IN (?, ?)", stored, before)
 }
 
 // Renew records a new access token for a refresh token. With rotate it also replaces the refresh token, and does both or
 // neither, so that after a fault the app can try again. It returns ErrNotFound if the token isn't its grant's current one.
 func (s *Store) Renew(ctx context.Context, token, key string, expires time.Time, rotate bool) (access, next string, err error) {
 	access, next = NewToken(), NewToken()
-	plain, bound := refreshes(token)
-	nextPlain, nextBound := refreshes(next)
+	stored, before := refreshes(token)
 	type step struct {
 		query string
 		args  []any
 	}
 	steps := []step{
-		{`INSERT INTO tokens (id, "grant", expires, key) SELECT ?, id, ?, ? FROM grants WHERE refresh IN (?, ?)`, []any{tokenKey(access), expires.UnixMilli(), key, plain, bound}},
-		{`UPDATE sessions SET used = ? WHERE id = (SELECT session FROM grants WHERE refresh IN (?, ?))`, []any{now(), plain, bound}},
+		{`INSERT INTO tokens (id, "grant", expires, key) SELECT ?, id, ?, ? FROM grants WHERE refresh IN (?, ?)`, []any{tokenKey(access), expires.UnixMilli(), key, stored, before}},
+		{`UPDATE sessions SET used = ? WHERE id = (SELECT session FROM grants WHERE refresh IN (?, ?))`, []any{now(), stored, before}},
 	}
 	if rotate {
 		steps = append(
 			steps,
-			step{`INSERT INTO used_refreshes (token, "grant") SELECT refresh, id FROM grants WHERE refresh IN (?, ?)`, []any{plain, bound}},
-			step{"UPDATE grants SET refresh = CASE key WHEN '' THEN ? ELSE ? END WHERE refresh IN (?, ?)", []any{nextPlain, nextBound, plain, bound}},
+			step{`INSERT INTO used_refreshes (token, "grant") SELECT refresh, id FROM grants WHERE refresh IN (?, ?)`, []any{stored, before}},
+			step{"UPDATE grants SET refresh = ? WHERE refresh IN (?, ?)", []any{hash(next), stored, before}},
 		)
 	} else {
 		next = ""
@@ -198,9 +193,9 @@ func (s *Store) Renew(ctx context.Context, token, key string, expires time.Time,
 // EndReused ends the app's grant of a refresh token that was already used, and returns whose it was. It returns
 // ErrNotFound for any other token, and for another app's.
 func (s *Store) EndReused(ctx context.Context, token, app string) (person string, err error) {
-	plain, bound := refreshes(token)
+	stored, before := refreshes(token)
 	err = s.db.QueryRowContext(ctx, `DELETE FROM grants WHERE id = (SELECT "grant" FROM used_refreshes WHERE token IN (?, ?)) AND app = ?
-		RETURNING person`, plain, bound, app).Scan(&person)
+		RETURNING person`, stored, before, app).Scan(&person)
 	return person, notFound(err)
 }
 

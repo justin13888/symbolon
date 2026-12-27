@@ -101,6 +101,12 @@ func ath(token string) string {
 // call posts a form with DPoP proofs, and returns the status and answer. Later pairs replace earlier ones; an empty value removes one.
 func (s *Server) call(t *testing.T, path string, proofs []string, pairs ...string) (int, fields) {
 	t.Helper()
+	return postForm(t, s, path, proofs, pairs...)
+}
+
+// postForm is the same at whatever runs there.
+func postForm(t *testing.T, at http.RoundTripper, path string, proofs []string, pairs ...string) (int, fields) {
+	t.Helper()
 	form := url.Values{}
 	for i := 0; i < len(pairs); i += 2 {
 		form.Set(pairs[i], pairs[i+1])
@@ -113,7 +119,10 @@ func (s *Server) call(t *testing.T, path string, proofs []string, pairs ...strin
 	for _, proof := range proofs {
 		r.Header.Add("DPoP", proof)
 	}
-	response, _ := s.RoundTrip(r)
+	response, err := at.RoundTrip(r)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var out fields
 	_ = json.NewDecoder(response.Body).Decode(&out)
 	return response.StatusCode, out

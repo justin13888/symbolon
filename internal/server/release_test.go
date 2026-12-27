@@ -213,7 +213,7 @@ func approves(t *testing.T, binary string, servers [2]*process, more ...string) 
 // join gives someone an account, and a passkey that one version's command approves.
 func join(t *testing.T, binary string, servers [2]*process, id, name string) *testkit.Passkey {
 	t.Helper()
-	account := &accounts.Account{ID: id, Username: name, Name: name, Email: name + "@example.com", Admin: name == "ada", Apps: map[string][]string{"notes": {"reader"}}}
+	account := &accounts.Account{ID: id, Username: name, Name: name, Email: name + "@example.com", Admin: name == "ada", Apps: map[string][]string{"notes": {"reader"}, "phone": {}}}
 	b := servers[0].browse()
 	if status := b.paste(testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: account}).Text); status != http.StatusOK {
 		t.Fatalf("an account for %s: %d", name, status)
@@ -265,8 +265,12 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 	ada.block(testkit.Portal, "3", keys["ada"])
 	_, session := app.signIn(testkit.Issuer, keys["ada"])
 	held := trade(t, old[0], testkit.Secret, "code", app.open(app.begin(), session))
+	mine := key()
+	_, bound := postForm(t, old[0], "/oauth/token", []string{prove(t, mine, "POST", "/oauth/token")}, "client_id", "phone", "grant_type", "authorization_code",
+		"code", app.open(app.begin("client_id", "phone", "redirect_uri", phone[3]), session), "redirect_uri", phone[3], "code_verifier", verifier)
 	agree(t, old)
-	// signedIn fails unless the app still works at every one, with what another one gave it, and the browser needs no passkey.
+	// signedIn fails unless the app still works at every one, with what another one gave it, and the browser needs no passkey. What's bound to a
+	// key is worth nothing without it.
 	signedIn := func(when string, at ...*process) {
 		t.Helper()
 		for _, p := range at {
@@ -278,6 +282,18 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 				t.Fatalf("%s, a refresh token gets %+v", when, next)
 			}
 			held = next
+			renew := func(proofs ...string) (got fields) {
+				_, got = postForm(t, p, "/oauth/token", proofs, "client_id", "phone", "grant_type", "refresh_token", "refresh_token", fmt.Sprint(bound["refresh_token"]))
+				return got
+			}
+			for _, proofs := range [][]string{nil, {prove(t, key(), "POST", "/oauth/token")}} {
+				if got := renew(proofs...); got["access_token"] != nil {
+					t.Errorf("%s, a bound refresh token works without its key", when)
+				}
+			}
+			if bound = renew(prove(t, mine, "POST", "/oauth/token")); bound["refresh_token"] == nil {
+				t.Fatalf("%s, a bound refresh token gets %v", when, bound)
+			}
 			app.client.Transport = p
 			app.open(app.begin(), session)
 		}
