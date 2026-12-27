@@ -147,6 +147,17 @@ try {
 
   // The first accounts and passkey, from signed lines.
   await page.goto(`${account}/line`);
+  // Text can't become part of the page, nor script.
+  const refused = await page.evaluate(() => {
+    try {
+      document.createElement("p").innerHTML = "<b>";
+    } catch (error) {
+      return String(error);
+    }
+    return "";
+  });
+  assert.match(refused, /TrustedHTML/);
+  assert(problems.pop()?.includes("TrustedHTML"));
   for (const { file: name, text } of accounts) {
     await page.fill("textarea", line("set-account", file(name, text)));
     await page.click("text=Continue");

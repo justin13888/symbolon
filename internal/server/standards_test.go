@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
@@ -266,22 +267,81 @@ func TestNothingWithoutADecision(t *testing.T) {
 	}
 }
 
+// protection is what every answer of both hosts has, whatever it is. A change here weakens or strengthens every page.
+var protection = map[string]string{
+	"Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
+		"base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
+	"Cross-Origin-Opener-Policy":   "same-origin",
+	"Cross-Origin-Resource-Policy": "same-origin",
+	"Permissions-Policy": "camera=(), display-capture=(), geolocation=(), hid=(), microphone=(), midi=(), payment=(), serial=(), usb=(), " +
+		"publickey-credentials-create=(self), publickey-credentials-get=(self)",
+	"Referrer-Policy":           "no-referrer",
+	"Strict-Transport-Security": "max-age=63072000",
+	"X-Content-Type-Options":    "nosniff",
+	"Cache-Control":             "no-store",
+}
+
 func TestPagesKeepToThemselves(t *testing.T) {
 	s := start(t)
 	b := newBrowser(t, s.Server)
-	for _, address := range []string{testkit.Issuer + "/", testkit.Issuer + "/login?request=" + b.begin(), testkit.Portal + "/"} {
+	for address, want := range map[string]int{
+		testkit.Issuer + "/":                           http.StatusOK,
+		testkit.Issuer + "/login?request=" + b.begin(): http.StatusOK,
+		testkit.Issuer + "/api/accounts":               http.StatusOK,
+		testkit.Issuer + "/brand.css":                  http.StatusOK,
+		testkit.Issuer + "/oauth/token":                http.StatusMethodNotAllowed,
+		testkit.Issuer + "/nothing":                    http.StatusNotFound,
+		testkit.Issuer + "/?%":                         http.StatusBadRequest,
+		testkit.Portal + "/":                           http.StatusOK,
+		testkit.Portal + "/line":                       http.StatusOK,
+		testkit.Portal + "/join":                       http.StatusOK,
+		testkit.Portal + "/api/status":                 http.StatusUnauthorized,
+	} {
 		response, err := b.client.Get(address)
 		if err != nil {
 			t.Fatal(err)
 		}
-		policy := response.Header.Get("Content-Security-Policy")
-		for _, part := range []string{"default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self'", "connect-src 'self'", "frame-ancestors 'none'"} {
-			if !slices.Contains(strings.Split(policy, "; "), part) {
-				t.Errorf("%s: no %s in %s", address, part, policy)
+		if response.StatusCode != want {
+			t.Errorf("%s: %d", address, response.StatusCode)
+		}
+		for name, value := range protection {
+			if got := response.Header.Values(name); !slices.Equal(got, []string{value}) {
+				t.Errorf("%s: %s is %q", address, name, got)
 			}
 		}
-		if response.StatusCode != http.StatusOK || response.Header.Get("Referrer-Policy") != "no-referrer" {
-			t.Errorf("%s: %d %v", address, response.StatusCode, response.Header)
+	}
+}
+
+// cookies passes on what a server answers, and keeps every cookie it sets.
+type cookies struct {
+	http.RoundTripper
+	set []*http.Cookie
+}
+
+func (c *cookies) RoundTrip(r *http.Request) (*http.Response, error) {
+	response, err := c.RoundTripper.RoundTrip(r)
+	if err == nil {
+		c.set = append(c.set, response.Cookies()...)
+	}
+	return response, err
+}
+
+// Without the __Host- name another subdomain could set the cookie, and without the rest a script or another site could use it.
+func TestCookiesStayInTheBrowser(t *testing.T) {
+	s := start(t)
+	b, key := s.admin(t)
+	seen := &cookies{RoundTripper: s.Server}
+	b.client.Transport = seen
+	for _, origin := range []string{testkit.Issuer, testkit.Portal} {
+		b.client.Jar, _ = cookiejar.New(nil)
+		before := len(seen.set)
+		if status, _ := b.signIn(origin, key); status != http.StatusOK || len(seen.set) != before+2 {
+			t.Errorf("%s: signing in got %d, and %d cookies", origin, status, len(seen.set)-before) // one at first, and one that replaces it
+		}
+	}
+	for _, c := range seen.set {
+		if !strings.HasPrefix(c.Name, "__Host-") || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" {
+			t.Errorf("a weak cookie: %s", c)
 		}
 	}
 }
