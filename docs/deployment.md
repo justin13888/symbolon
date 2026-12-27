@@ -122,6 +122,7 @@ symbolon check --without-keys --config FILE
 
 | Upgrade | What people notice |
 | --- | --- |
+| 0.6 to 0.7 | Nothing |
 | 0.5 to 0.6 | Nothing. Changes of accounts and new passkeys wait for the step in [From 0.5 to 0.6](#from-05-to-06) |
 | 0.4 to 0.5 | Access tokens from the other version don't work, so an app may need to renew, and a sign-in during the swap may need a second try. Everyone stays signed in |
 | 0.3 to 0.4 | Access tokens from the other version don't work, so a sign-in during the swap may need a second try. Portal sign-ins over 15 minutes old end; apps stay signed in |
@@ -140,6 +141,14 @@ Change `portal.url` to any other name under `rp_id`. Point DNS and the proxy at 
 | Signed lines, which are for the `rp_id` | Links for new passkeys that weren't used yet |
 
 Apps' `redirect_uris` don't change either: those are the apps' own, and the issuer keeps its name.
+
+### From 0.6 to 0.7
+
+Upgrade the servers in any order. No setting changes, nobody signs in again, and no `baseline` is needed, neither now nor after going back to 0.6.1.
+
+**0.7 is the first version that can run beside a newer one with something new in it.** It passes over [lines of a later version](peers.md#lines-of-a-later-version), and an account's new field starts no
+wait. **0.6.1 can do neither:** it waits for a new `baseline` after a newer version gave an account a field that it doesn't know, and doesn't start on a database with a newer line. So upgrade every
+server to 0.7 before any goes further.
 
 ### From 0.5 to 0.6
 
@@ -240,6 +249,49 @@ Nobody is signed out by this: sessions, refresh tokens and access tokens don't d
 
 A sign-in that's under way may fail once.
 
+## Emergencies with the line key or a link key
+
+What to do when a key is stolen, or its algorithm no longer holds. **People keep their passkeys,** which have keys of their own. For everything else, prepare now: keep a backup of
+the database from before, and know who your admins are without asking a server.
+
+| What happened | What's lost | What stays |
+| --- | --- | --- |
+| Ed25519 or ML-DSA-65 is broken, but not both | Nothing: a signature counts only if both halves are right | Everything |
+| Both are broken | Trust in every signature since: whoever breaks them can do all that the line key can, and pose as any server. Blocks that were lifted are back | Passkeys, accounts, blocks and removals, once you've looked through them |
+| The line key is stolen | Trust in what was signed since the theft. Blocks that were lifted are back. Everyone signs in again, and whoever was given a passkey by the thief makes a new one | The same |
+| A link key is stolen | What its thief blocked or removed, until you undo it. What servers told the thief: accounts, hashes of machines' secrets, and with a portal who is signed in | All accounts and passkeys. Nobody got in with it |
+
+**One half is broken.** Change nothing in a hurry. A release with another scheme will come with its own version of lines. Upgrade every server to it, then go on as with a planned
+[new line key](peers.md#from-05-and-back). If it's ML-DSA-65, only quantum computers are no longer kept out.
+
+**Both halves are broken.** A new key of the same kind doesn't help, so close every way in for a line until there's a release with another scheme:
+
+1. Have the proxy answer nobody at the portals but you, or nobody at all. Close `:9443` between the servers. Signing in to apps goes on.
+2. **Blocks no longer travel.** Block at each server's own portal. For a server without one, stop it if someone must be kept out there.
+3. Look through every account and passkey for some you don't know, and block those accounts.
+4. Once there's a release, install it on every server with new link keys too, and go through the steps for a stolen line key.
+
+**The line key is stolen.** The thief can make anyone an admin, with a passkey of their own, at any server they can reach:
+
+1. Make a new key with `symbolon keygen hybrid`, on a machine that the thief never had.
+2. Stop every server. One that goes on with the old key can still be told anything.
+3. Put the public half in each one's `line_key`, and run `symbolon end-sessions --config FILE` on each, which ends the thief's sessions. Start them where only you can reach them. Each
+   forgets what the old key signed, goes on with the accounts and passkeys it has, and waits.
+4. **Those are also the thief's.** Go through them at a portal, and block each account that you don't know, or that has a passkey its owner doesn't. If too much is wrong, stop, and take a
+   [backup](#after-restoring-a-backup) from before the theft in place of all this, with the new `line_key`.
+5. Run `symbolon approve --baseline` with the new key, and read the whole list: groups, emails and who is an admin. Say no to what's wrong where it asks. What it lists counts from then on.
+6. Correct what the thief changed, and remove the accounts that are the thief's. Someone with a passkey that isn't theirs starts over with a new one, which ends all their others. Unblock those
+   who are blocked again because the old key had lifted it. Then let everyone in.
+
+**A link key is stolen.** Its thief can pose as that server to the others. They can keep people out, and let nobody in:
+
+1. Take that server's `[[peer]]` out of the others' configurations, and restart them. If the thief had the whole host, its signing keys are gone too: [replace those](#replacing-signing-keys).
+2. Make a new key with `symbolon keygen hybrid`, put it in that server's `[link]`, and its public half in the `[[peer]]` that goes back to the others. The other servers' own keys stay.
+3. Undo what the thief did: unblock people, and `start-over` for those whose passkeys were removed, since those never come back. Replace the secrets of machines that signed in at that server, if
+   it was taken over: their hashes alone are worth nothing.
+
+A test replaces the line key by one of a made-up scheme, one server after the other: `TestAnotherScheme` in `internal/server/format_test.go`.
+
 ## Verifying an image
 
 Deploy by digest, never by tag. Each release is built and attested by this repository's workflow:
@@ -269,6 +321,7 @@ Scrape `/metrics` on the internal port.
 | `symbolon_peer_result{peer,result}` | 1 for how that went, 0 for the rest |
 | `symbolon_waiting`, `symbolon_peer_waiting{peer}` | 1 if that server waits for `symbolon approve --baseline` |
 | `symbolon_clashes` | Accounts that can't be used, since another has the same username or email. Change one of each |
+| `symbolon_later_lines` | Signed lines that only a later version can read. If it isn't 0, [upgrade this server](peers.md#lines-of-a-later-version): what they say doesn't count here |
 
 | `result` | Look at |
 | --- | --- |
@@ -346,6 +399,9 @@ types at once, and the first of each signs.
 
 First the draft must become an RFC, then the libraries of symbolon and of one app must have it. Then it's a line in the table of algorithms, a case where keys are
 read, and a setting on that app. FAPI 2.0 doesn't allow it yet, so such an app steps outside the profile.
+
+**For the line key and the link keys,** Ed25519 and ML-DSA-65 are in use together. Next is ML-DSA-87 with SLH-DSA as a third half, so that a flaw in lattices alone isn't enough. It waits until Go's
+standard library has SLH-DSA: as of 1.27 it has only ML-DSA. It then comes as a new scheme with a new version of lines, and nobody makes a new passkey for it.
 
 **What 3 to 5 kB per signature would touch:**
 

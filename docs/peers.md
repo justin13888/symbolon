@@ -110,6 +110,30 @@ new `baseline`** then, which drops every earlier line but an `unblock`.
 
 **The portal lists every server by name, in lexical order,** its own among them: whether it answered, and whether it has the same facts.
 
+### Lines of a later version
+
+A line starts with its version, now `symbolon-line-v2`. A server that meets a later one, in its database or from another server, passes over it: the line counts for nothing there,
+and stops none of the others. It's no attack, so it raises no `peer_refused`. The log says so, and `symbolon_later_lines` counts those it has.
+
+- **In the database, one is never deleted,** unless the line key changes and the new one didn't sign it.
+- **From another server, it's kept if the line key signed it,** which can be checked without understanding it. There's room for 64 of at most 16 KiB each, and they're
+  passed on if they fit in the message. The rest is only passed over, and comes again after an upgrade.
+- **A line of our own version with a wrong signature is refused,** as is every line after it.
+
+0.6 can do none of this: it doesn't start with one in its table `signed`, and as a peer it stops at the first. So 0.7 keeps those it's sent in another table, and sends them in another field. The two
+are never in step then, which is true: 0.6 lacks something.
+
+**The rules for whoever changes the format:**
+
+1. **A line keeps its three parts,** version, content and signature, with "." between them, and its version is the signature's purpose. Otherwise an older server can't tell who signed it.
+2. **What restricts someone never travels as a field that an older version ignores.** That version would let the person in, and every monitor would be green. It gets a new line version, which
+   an older server passes over, and says so. A field may be added only if ignoring it lets nobody in who should stay out.
+3. **A new scheme for signatures gets a new line version,** so that nobody takes its lines for forged ones.
+4. **A version that can read lines of the table `later` must verify them first.** Only their signature was checked, not whom they're for.
+5. **Nothing writes a new version until every server in the list can read it,** and the release before can still run on the same database.
+
+**A new field of an account** starts no wait for a baseline, since the saved hash covers accounts as they're stored. An older version neither shows nor uses it, and rule 2 decides whether that's safe.
+
 ### Which servers get a portal
 
 **One portal, on the server you trust most, is right when the others are more exposed.** The approver has to believe a portal in one thing, whose new passkey it shows, and no signature helps there. A server
@@ -149,7 +173,7 @@ blocked stays.
 | It offers a `baseline`, sends an old one, or pretends to wait | Nothing | One is signed only when it's asked for, from the server that was chosen, after every difference was shown. An old one ends no wait. By not answering it can stop one from being made, until it's left out |
 | It has its sessions carry a message, or its wait a strange ID | Nothing | A browser's name is one that we know, an app one that the account may use, and a wait's ID has one form |
 | It's the server chosen for a `baseline` | Add an account or passkey, if an admin says yes to a difference that they shouldn't | What another server doesn't have, or has otherwise, is asked by itself |
-| It floods the others | Use the space for 16 blocks an account, hide a real one among them, and keep a fifth of a processor busy | "And more" keeps the account blocked until an admin lifts that too. A message has at most 2 MiB and 40,000 commas, so it can't fill the memory. A server handles one call at a time from each other one, which then waits four times as long as that took, and checks no more signatures after one that's wrong |
+| It floods the others | Use the space for 16 blocks an account, hide a real one among them, and keep a fifth of a processor busy | "And more" keeps the account blocked until an admin lifts that too. A message has at most 2 MiB and 40,000 commas, so it can't fill the memory. A server handles one call at a time from each other one, which then waits four times as long as that took, and checks no more signatures after one of our version that's wrong. It keeps 64 lines that only a later version can read, and none that the line key didn't sign |
 | It keeps a machine's secret that was sent to it | Use it wherever that machine may use an app | Nothing. Give a machine that uses two servers two accounts, each with apps of one |
 | Its pages set cookies for the whole domain, since all share it | Fill someone's browser with so many that another server refuses it, until they delete them | No cookie of ours can be set or read that way. For an admin, a browser profile that never opens the exposed server helps |
 | Its pages use the shared `rp_id` | Have a person's device replace the passkey they have for all servers, if they agree to a prompt there, or hide it, in some browsers without one | The new one counts nowhere until it's approved. Two passkeys in different places are the way back |
