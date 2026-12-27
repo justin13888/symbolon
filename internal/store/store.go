@@ -44,46 +44,19 @@ const (
 	maxSessions = 100
 )
 
-// migrations are applied in order. Only ever append, and only ever add to the schema. TestStepsAreUnchanged pins each.
-// One that an older version can't live with also sets metaOldest.
-var migrations = []string{schema, accountsSchema, refreshesSchema, usedSchema, boundSchema, proofsSchema, factsSchema, laterSchema, saysSchema}
+// migrations are applied in order. The first makes a new database, with as many steps as oldest. Only ever append, and only ever add to the
+// schema. TestStepsAreUnchanged pins each. One that an older version can't live with also sets metaOldest.
+var migrations = []string{schema, laterSchema, saysSchema}
 
-// schema is the first migration.
+// latest is how many steps a database has had after all of them.
+var latest = oldest + len(migrations) - 1
+
+// schema is that of 0.6.
 //
 //go:embed schema.sql
 var schema string
 
-// accountsSchema is the second.
-//
-//go:embed accounts.sql
-var accountsSchema string
-
-// refreshesSchema is the third.
-//
-//go:embed refreshes.sql
-var refreshesSchema string
-
-// usedSchema is the fourth.
-//
-//go:embed used.sql
-var usedSchema string
-
-// boundSchema is the fifth.
-//
-//go:embed bound.sql
-var boundSchema string
-
-// proofsSchema is the sixth.
-//
-//go:embed proofs.sql
-var proofsSchema string
-
-// factsSchema is the seventh.
-//
-//go:embed facts.sql
-var factsSchema string
-
-// laterSchema is the eighth.
+// laterSchema is the eighth step.
 //
 //go:embed later.sql
 var laterSchema string
@@ -148,7 +121,7 @@ func opened(ctx context.Context, path string, migrate bool) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !migrate && steps < len(migrations) {
+	if !migrate && steps < latest {
 		return nil, ErrUnmigrated
 	}
 	db, err := connect(path, "rwc", "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(1)")
@@ -165,7 +138,7 @@ func opened(ctx context.Context, path string, migrate bool) (*Store, error) {
 	}
 	read.SetMaxOpenConns(4)
 	s := &Store{db: db, read: read, requests: make(turns, maxWaiting), prompts: make(turns, maxWaiting), machines: make(turns, maxWaiting)}
-	if steps < len(migrations) {
+	if steps < latest {
 		if err := s.migrate(ctx, path); err != nil {
 			return nil, errors.Join(err, s.Close())
 		}
@@ -190,20 +163,21 @@ func (s *Store) migrate(ctx context.Context, path string) error {
 		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 			return err
 		}
-		if version > 0 && version < len(migrations) {
+		if version >= latest {
+			return nil
+		}
+		if version > 0 {
 			if err := snapshot(ctx, path); err != nil {
 				return err
 			}
 		}
-		for ; version < len(migrations); version++ {
-			if _, err := tx.ExecContext(ctx, migrations[version]); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version+1)); err != nil {
+		for _, step := range migrations[max(version-oldest+1, 0):] {
+			if _, err := tx.ExecContext(ctx, step); err != nil {
 				return err
 			}
 		}
-		return nil
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", latest))
+		return err
 	})
 }
 
@@ -241,7 +215,7 @@ func within(ctx context.Context, db *sql.DB, options *sql.TxOptions, do func(*sq
 // Purge deletes everything that has expired, and portal sessions left idle.
 func (s *Store) Purge(ctx context.Context) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		for _, table := range []string{"tokens", "machine_tokens", "requests", "grants", "sessions", "ceremonies", "lines", "pushed", "proofs", "pending", "invites"} {
+		for _, table := range []string{"tokens", "machine_tokens", "requests", "grants", "sessions", "ceremonies", "pushed", "proofs", "pending", "invites"} {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE expires <= ?", now()); err != nil { //nolint:gosec // fixed names
 				return err
 			}

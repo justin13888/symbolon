@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -510,7 +511,7 @@ func TestSessionsSayWhenTheyWereUsed(t *testing.T) {
 	if session().Used <= before {
 		t.Error("use isn't written down")
 	}
-	// The version before this one leaves the column out.
+	// One that began before 0.4 may have none.
 	_, err = s.db.ExecContext(ctx, "UPDATE sessions SET used = 0")
 	check(t, err, nil)
 	if got := session(); got.Used != got.Created {
@@ -592,8 +593,9 @@ func TestTokensExpire(t *testing.T) {
 	}
 }
 
-// Two databases with the same number must be the same. Add a line for a new step, and never change one.
-func TestStepsAreUnchanged(t *testing.T) {
+// released returns the first steps of a database as 0.6 and older versions made them. Those of 0.6 are all seven.
+func released(t *testing.T, steps int) string {
+	t.Helper()
 	pinned := []string{
 		"bcd63fa8949dd39806203fbfb2edb23f6615bc3339750f2e6e3cb399e3c0ac2a",
 		"96cc1447ef201884757d85a7ee135332b349ec215395138fa99340a2bb80db58",
@@ -602,16 +604,66 @@ func TestStepsAreUnchanged(t *testing.T) {
 		"2ebcaa087ad0bed2752c907eb4cde081cc0c9626819919361e9824455146da15",
 		"768fdc471601489165ba658625b89f8a6bbedb79e13691d545021d7142f16c25",
 		"766ccc6321b9071b0cf6e87f757aa7c04a8475a382cf64e597c9fb5da4cc5854",
+	}
+	files := must[[]string](t)(filepath.Glob("testdata/0.6/*.sql"))
+	if len(files) != len(pinned) {
+		t.Fatalf("there are %d released steps", len(files))
+	}
+	var all []string
+	for i, file := range files[:steps] {
+		text := string(must[[]byte](t)(os.ReadFile(file)))
+		if hashed(text) != pinned[i] {
+			t.Fatalf("%s isn't what was released", file)
+		}
+		all = append(all, text)
+	}
+	return strings.Join(append(all, fmt.Sprintf("PRAGMA user_version = %d", steps)), ";")
+}
+
+// hashed names a text, as sha256sum does.
+func hashed(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
+// Two databases with the same number must be the same. Add a line for a new step, and never change one.
+func TestStepsAreUnchanged(t *testing.T) {
+	pinned := []string{
+		"86a545750097590b8febae03b68b830b1e6cb3558adde810a977c8ec06a84566",
 		"091143e08a85e6614040d19a5bf25060df91a35e472a107033d852727f04a0ba",
 		"92978e61ff648c98aafc9709451a287668c5b26262a2a9e11f8a3410cb700b96",
 	}
-	if len(pinned) != len(migrations) || releases[len(releases)-1].steps != len(migrations) {
+	if len(pinned) != len(migrations) || releases[len(releases)-1].steps != latest {
 		t.Fatalf("%d steps, of which %d are pinned, and %d are in releases", len(migrations), len(pinned), releases[len(releases)-1].steps)
 	}
 	for i, step := range migrations {
-		if sum := sha256.Sum256([]byte(step)); hex.EncodeToString(sum[:]) != pinned[i] {
-			t.Errorf("step %d has changed", i+1)
+		if hashed(step) != pinned[i] {
+			t.Errorf("step %d has changed", oldest+i)
 		}
+	}
+}
+
+// A new database is the one that the released steps make, down to the order of columns, so that 0.6 can use it too.
+func TestNewDatabaseIsThatOf06(t *testing.T) {
+	made := func(change string) []string {
+		t.Helper()
+		db := must[*sql.DB](t)(connect(filepath.Join(t.TempDir(), "test.db"), "rwc"))
+		defer db.Close() //nolint:errcheck // a test
+		run(t, db, change)
+		all := must[[]string](t)(query(t.Context(), db, scanText, "SELECT type || ' ' || name || ' ' || tbl_name || ' ' || coalesce(sql, '') FROM sqlite_schema ORDER BY name"))
+		for i := range all { // SQLite keeps each statement as it was written
+			all[i] = strings.Join(strings.Fields(regexp.MustCompile("--.*").ReplaceAllString(all[i], "")), "")
+		}
+		for _, table := range must[[]string](t)(query(t.Context(), db, scanText, "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")) {
+			var rows int
+			check(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM "+table).Scan(&rows), nil)
+			all = append(all, fmt.Sprint(table, rows))
+		}
+		return all
+	}
+	is, was := made(schema), made(released(t, oldest))
+	if len(is) < 40 || !slices.Equal(is, was) {
+		t.Errorf("a new database lacks %q, and has %q", without(was, is), without(is, was))
 	}
 }
 
@@ -621,7 +673,7 @@ func from06(t *testing.T, path string) *sql.DB {
 	db := must[*sql.DB](t)(connect(path, "rwc", "journal_mode(WAL)", "wal_autocheckpoint(0)"))
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
-	run(t, db, strings.Join(migrations[:7], ";")+"; PRAGMA user_version = 7; INSERT INTO passkeys (id, person, name, credential, created) VALUES (x'01', 'ben', '', '{}', 1)")
+	run(t, db, released(t, oldest)+"; INSERT INTO passkeys (id, person, name, credential, created) VALUES (x'01', 'ben', '', '{}', 1)")
 	return db
 }
 
@@ -658,13 +710,13 @@ func TestWrongDatabaseIsLeftAlone(t *testing.T) {
 		"nothing but a number":       {"PRAGMA user_version = 9", ErrForeign},
 		"a negative number":          {all + "; PRAGMA user_version = -1", ErrForeign},
 		"one with a column missing":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 9", ErrForeign},
-		"one from 0.2":               {strings.Join(migrations[:1], ";") + "; PRAGMA user_version = 1", ErrTooOld},
-		"one from 0.3":               {strings.Join(migrations[:2], ";") + "; PRAGMA user_version = 2", ErrTooOld},
-		"one between 0.3 and 0.4":    {strings.Join(migrations[:3], ";") + "; PRAGMA user_version = 3", ErrTooOld},
-		"another between them":       {strings.Join(migrations[:4], ";") + "; PRAGMA user_version = 4", ErrTooOld},
-		"one from 0.4":               {strings.Join(migrations[:5], ";") + "; PRAGMA user_version = 5", ErrTooOld},
-		"one from 0.5":               {strings.Join(migrations[:6], ";") + "; PRAGMA user_version = 6", ErrTooOld},
-		"one from 0.5 in use":        {"PRAGMA journal_mode = WAL; " + strings.Join(migrations[:6], ";") + "; PRAGMA user_version = 6", ErrTooOld},
+		"one from 0.2":               {released(t, 1), ErrTooOld},
+		"one from 0.3":               {released(t, 2), ErrTooOld},
+		"one between 0.3 and 0.4":    {released(t, 3), ErrTooOld},
+		"another between them":       {released(t, 4), ErrTooOld},
+		"one from 0.4":               {released(t, 5), ErrTooOld},
+		"one from 0.5":               {released(t, 6), ErrTooOld},
+		"one from 0.5 in use":        {"PRAGMA journal_mode = WAL; " + released(t, 6), ErrTooOld},
 		"another's with a 5":         {"CREATE TABLE notes (id); CREATE TABLE meta (key, value); PRAGMA user_version = 5", ErrForeign},
 		"one marked by a later one":  {all + "; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '10')", ErrTooNew},
 		"one marked, a column gone":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '10')", ErrTooNew},
@@ -735,7 +787,7 @@ func TestSnapshotBeforeAnUpgrade(t *testing.T) {
 	if info := must[os.FileInfo](t)(os.Stat(Snapshot(path))); info.Mode() != 0o600 {
 		t.Errorf("the snapshot is %s", info.Mode())
 	}
-	if was, is := stepsOf(t, Snapshot(path)), stepsOf(t, path); was != 7 || is != len(migrations) {
+	if was, is := stepsOf(t, Snapshot(path)), stepsOf(t, path); was != 7 || is != latest {
 		t.Errorf("the snapshot has had %d steps, and the database %d", was, is)
 	}
 	if _, err := os.Stat(Snapshot(path) + ".new"); !errors.Is(err, os.ErrNotExist) {
@@ -801,7 +853,7 @@ func TestFullDiskChangesNothing(t *testing.T) {
 	if without == 0 || with == 0 {
 		t.Errorf("it failed %d times before the snapshot, and %d times after", without, with)
 	}
-	if was, is := stepsOf(t, Snapshot(path)), stepsOf(t, path); was != 7 || is != len(migrations) {
+	if was, is := stepsOf(t, Snapshot(path)), stepsOf(t, path); was != 7 || is != latest {
 		t.Errorf("the snapshot has had %d steps, and the database %d", was, is)
 	}
 }
@@ -827,7 +879,7 @@ func TestKilledUpgradeChangesAllOrNothing(t *testing.T) {
 		_ = process.Process.Kill()
 		_ = process.Wait()
 		steps := stepsOf(t, path)
-		if seen[steps]++; steps != 7 && steps != len(migrations) {
+		if seen[steps]++; steps != 7 && steps != latest {
 			t.Fatalf("it has had %d steps", steps)
 		}
 		if _, err := os.Stat(Snapshot(path)); err == nil && stepsOf(t, Snapshot(path)) != 7 || err != nil && steps != 7 {
@@ -855,7 +907,7 @@ func TestTwoUpgradeAtOnce(t *testing.T) {
 			run(t, old, fmt.Sprintf("INSERT INTO blocks (person, created) VALUES ('%d', 1)", i))
 		}
 		both.Wait()
-		if was, is := stepsOf(t, Snapshot(path)), stepsOf(t, path); was != 7 || is != len(migrations) {
+		if was, is := stepsOf(t, Snapshot(path)), stepsOf(t, path); was != 7 || is != latest {
 			t.Fatalf("the snapshot has had %d steps, and the database %d", was, is)
 		}
 	}

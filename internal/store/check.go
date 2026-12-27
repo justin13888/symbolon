@@ -27,6 +27,9 @@ var (
 // oldest is how many steps a database must have had: those of 0.6.
 const oldest = 7
 
+// ours are columns that every version's database has, so that no other program's is sent through 0.6.1, which would change it.
+var ours = []string{"blocks.person", "ceremonies.purpose", "grants.refresh", "meta.key", "passkeys.credential", "requests.code_expires"}
+
 // metaOldest is how many steps a version must know to use the database. A step that an older version can't live with sets it. 0.6 doesn't
 // look at it.
 const metaOldest = "oldest"
@@ -61,16 +64,18 @@ func look(ctx context.Context, path string) (steps int, err error) {
 		// The mark comes first, since a later version may also have taken away what's looked for below.
 		if steps > 0 && len(without([]string{"meta.key", "meta.value"}, has)) == 0 {
 			var known bool
-			if err := tx.QueryRowContext(ctx, "SELECT coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?), 0) <= ?", metaOldest, len(migrations)).Scan(&known); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?), 0) <= ?", metaOldest, latest).Scan(&known); err != nil {
 				return err
 			}
 			if !known {
 				return ErrTooNew
 			}
 		}
-		needs, err := made(ctx, min(max(steps, 1), len(migrations)))
-		if err != nil {
-			return err
+		needs := ours
+		if steps >= oldest {
+			if needs, err = made(ctx, min(steps, latest)); err != nil {
+				return err
+			}
 		}
 		if steps < 1 || len(without(needs, has)) > 0 {
 			return ErrForeign
@@ -91,7 +96,7 @@ func columns(ctx context.Context, db queryer) ([]string, error) {
 	return query(ctx, db, scanText, "SELECT t.name || '.' || c.name FROM sqlite_schema t JOIN pragma_table_info(t.name) c WHERE t.type = 'table' ORDER BY 1")
 }
 
-// made returns the columns that a database has after so many steps.
+// made returns the columns that a database has after so many steps, which are oldest or more.
 func made(ctx context.Context, steps int) ([]string, error) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -99,7 +104,7 @@ func made(ctx context.Context, steps int) ([]string, error) {
 	}
 	defer db.Close()      //nolint:errcheck // it's in memory
 	db.SetMaxOpenConns(1) // each connection would have its own
-	if _, err := db.ExecContext(ctx, strings.Join(migrations[:steps], ";")); err != nil {
+	if _, err := db.ExecContext(ctx, strings.Join(migrations[:steps-oldest+1], ";")); err != nil {
 		return nil, err
 	}
 	return columns(ctx, db)
@@ -148,7 +153,7 @@ func Try(ctx context.Context, path string, key facts.Key, audience string, peers
 		if err := duplicate(ctx, path, copied); err != nil {
 			return nil, err
 		}
-		if before, err = made(ctx, min(steps, len(migrations))); err != nil {
+		if before, err = made(ctx, min(steps, latest)); err != nil {
 			return nil, err
 		}
 	}
@@ -161,7 +166,7 @@ func Try(ctx context.Context, path string, key facts.Key, audience string, peers
 		return nil, err
 	}
 	if steps > 0 {
-		after, err := made(ctx, len(migrations))
+		after, err := made(ctx, latest)
 		if err != nil {
 			return nil, err
 		}
@@ -192,7 +197,7 @@ func (s *Store) way(ctx context.Context, steps int) (from, back string, err erro
 	for _, one := range slices.Backward(releases) {
 		if one.steps >= steps {
 			from = one.name
-			if steps < len(migrations) {
+			if steps < latest {
 				to = one
 			}
 		}
