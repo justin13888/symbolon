@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,7 +20,7 @@ import (
 )
 
 // Each proof is written down, on the one connection that sign-ins and blocks need too. Someone who holds a token can send as many
-// as they like.
+// as they like. The race detector slows everything down, by how much depends on the machine, so there's no limit with it.
 func TestFloodOfProofsHoldsNobodyUp(t *testing.T) {
 	s, b, session := signedIn(t)
 	ben := testkit.Accounts()[1]
@@ -52,6 +54,8 @@ func TestFloodOfProofsHoldsNobodyUp(t *testing.T) {
 		return send(r, key)
 	}
 
+	built, _ := debug.ReadBuildInfo()
+	slowed := slices.Contains(built.Settings, debug.BuildSetting{Key: "-race", Value: "true"})
 	mine, bens := key(), key()
 	access, refresh := tokens(b, session, mine)
 	benAccess, _ := tokens(other, benSession, bens)
@@ -87,7 +91,7 @@ func TestFloodOfProofsHoldsNobodyUp(t *testing.T) {
 				do()
 				took := time.Since(began)
 				t.Logf("%s took %v", what, took.Round(time.Millisecond))
-				if took > 5*time.Second {
+				if took > 5*time.Second && !slowed {
 					t.Errorf("%s took %v", what, took)
 				}
 			}
