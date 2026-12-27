@@ -109,30 +109,119 @@ Delete it once the upgrade has proven itself, since it has everything that the d
 
 ## Swapping versions
 
-Two versions may share the database on one machine for the length of a swap:
+Two versions may share the database on one machine for the length of a swap. Each step below has a command, and the answer that allows the next one. **With any other answer, stop there:** the old version still
+runs, and nothing is lost. `symbolon` is the new version and `symbolon-old` the one that runs, each with a configuration that suits it. `localhost:9090` is the internal port of the server that was started last.
+Go through one server after the other, and run each command as the user that the server runs as. CI follows this list with the last release, two servers and an approver.
 
-1. Start the new one beside the old, and wait until its `/healthz` answers 200.
-2. Point the proxy at it.
-3. Stop the old one with SIGTERM. It answers for 5 more seconds, then has 10 to finish, so allow it 20.
+### Up
+
+1. Approve or cancel what waits. Then put the new version where you approve, and ask every server with it:
+
+   ```sh
+   symbolon approve --key line.key --server https://account.example.com --server https://account2.example.com --show
+   ```
+
+   Go on if it says only `[]`.
+2. **On each server,** ask whether the new version can start on the database. It tries that on a copy, and says what changes, whether you can go back, and which version each other server has:
+
+   ```sh
+   symbolon check --config new.toml
+   ```
+
+   Go on if it says `yes: this version can start here`.
+3. Start it beside the old one:
+
+   ```sh
+   symbolon serve --config new.toml
+   ```
+
+   Go on if it says `"msg":"listening"`.
+4. Ask whether it may have the traffic:
+
+   ```sh
+   curl -s http://localhost:9090/readyz
+   ```
+
+   Go on if it says only `ready`.
+5. **Point the proxy at it,** and what brings the other servers to `:9443`.
+6. **Stop the old one** with SIGTERM. It answers for 5 more seconds, then has 10 to finish, so allow it 20.
+7. Ask whether it shares everything with the others, before you go on to the next server:
+
+   ```sh
+   curl -s http://localhost:9090/metrics | grep symbolon_peer_in_step
+   ```
+
+   Go on once every line ends in `} 1`.
+
+### Back
+
+An older version can use the database as it is, so this takes no [snapshot](#the-snapshot-before-an-upgrade).
+
+1. **On each server,** ask whether that's still so:
+
+   ```sh
+   symbolon check --config new.toml
+   ```
+
+   Go on if it says `can use the database afterwards`.
+2. Start the old one beside it, with its own configuration, since each refuses settings it doesn't know:
+
+   ```sh
+   symbolon-old serve --config old.toml
+   ```
+
+   Go on if it says `"msg":"listening"`.
+3. Ask whether it takes the database for its own. 0.6 has no `/readyz` yet:
+
+   ```sh
+   curl -s http://localhost:9090/metrics | grep symbolon_waiting
+   ```
+
+   Go on if it says only `symbolon_waiting 0`.
+4. **Point the proxy at it,** and what brings the other servers to `:9443`.
+5. **Stop the new one** with SIGTERM.
+6. Ask whether it shares everything with the others:
+
+   ```sh
+   curl -s http://localhost:9090/metrics | grep symbolon_peer_in_step
+   ```
+
+   Go on once every line ends in `} 1`.
+7. **After the last server,** put the old version back where you approve:
+
+   ```sh
+   symbolon-old approve --key line.key --server https://account.example.com --server https://account2.example.com --show
+   ```
+
+   Go on if it says only `[]`.
+
+### What the answers mean
+
+| `symbolon check` or `serve` says | Do |
+| --- | --- |
+| `no: this server would wait for symbolon approve --baseline` | Expected after a new `line_key`, and from 0.5: go on, and [sign one](peers.md#from-05-and-back) once every server has the new version. Otherwise something else wrote to the database: find out what |
+| `no: upgrade auth2.example.com first` | Bring that server to the version in between |
+| It isn't a database of symbolon's, or one from before 0.3 | Correct `database` in the configuration |
+| A newer version changed it | Start that version again. Such a version says so before it changes anything: `going back: NOT POSSIBLE` |
+| There's no snapshot, or no room | Make room. Nothing was changed |
+| Only `symbolon serve` upgrades it | Start the server first, then run the other command |
+
+`/readyz` says every reason against switching traffic: the database, a wait for a baseline, or a server that refuses this one. One that's merely down is no reason. **It's for a swap only.** Another server can cause
+a `no`, so whatever takes a running server out of use must ask `/healthz`, which says only whether the database answers.
 
 **In containers, give both the same user ID and the same SELinux level.** By default each container gets a random level, and
 a volume that's relabelled for the new one locks the old one out of the database while it still serves. `/healthz` then
 answers 503, and the log says why. With Podman or Docker, set `--security-opt label=level:s0:c1,c2` on both, with a pair
 of categories nothing else uses.
 
-**To roll back,** start the older version with its own configuration: each refuses settings it doesn't know. A new version only
-ever adds to the database, so an older one can use it.
-
-**Check the new configuration before you swap,** above all where the old server stops first: one that's refused means no sign-ins until you
-roll back. Run this with the new version's binary or image. It exits with an error for anything the server would refuse, but doesn't need the
-key files, and prints which kinds of signing key the apps need:
+**Check the new configuration before the day of the swap,** above all where the old server has to stop first: one that's refused means no sign-ins until you go back. This needs neither the key files nor the database, and prints
+which kinds of signing key the apps need. If the database is there, it's tried as above:
 
 ```sh
 symbolon check --without-keys --config FILE
 ```
 
-**Upgrade `symbolon approve` first, then the servers one by one.** A newer `approve` works with older servers. An older one signs nothing that a newer server
-says it can't read in full, and from 0.7 on it checks that itself too.
+**Why `symbolon approve` comes first:** a newer one works with older servers. An older one signs nothing that a newer server says it can't read in full, and from 0.7 on it checks that itself too.
 
 ### Versions that work together
 
@@ -175,7 +264,7 @@ Apps' `redirect_uris` don't change either: those are the apps' own, and the issu
 
 ### From 0.6 to 0.7
 
-Upgrade `symbolon approve`, then the servers in any order. No setting changes, nobody signs in again, and no `baseline` is needed, neither now nor after going back to 0.6.1.
+Go through [the steps](#up), with the servers in any order. 0.6.1 itself has neither `/readyz` nor a `check` of the database, and the steps ask it for neither. No setting changes, nobody signs in again, and no `baseline` is needed, neither now nor after going back to 0.6.1.
 
 **0.7 is the first version that can run beside a newer one with something new in it.** It passes over [lines of a later version](peers.md#lines-of-a-later-version), and an account's new field starts no
 wait. **0.6.1 can do neither:** it waits for a new `baseline` after a newer version gave an account a field that it doesn't know, and doesn't start on a database with a newer line. So upgrade every
@@ -348,7 +437,7 @@ inside comes with the image: `docker buildx imagetools inspect IMAGE --format '{
 
 ## Monitoring
 
-Scrape `/metrics` on the internal port.
+Scrape `/metrics` on the internal port. `/healthz` there says whether the database answers, and `/readyz` whether to [switch traffic](#what-the-answers-mean) to this server.
 
 | Metric | Means |
 | --- | --- |
