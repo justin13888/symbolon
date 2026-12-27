@@ -42,12 +42,10 @@ func (p *Provider) tradeCode(r *http.Request, app *config.App, sent *proof) (*oi
 	if code == "" {
 		return nil, oidc.ErrInvalidRequest().WithDescription("code is required")
 	}
-	request, err := p.storage.byCode(ctx, code)
+	request, err := p.storage.byCode(ctx, code, app)
 	switch {
 	case err != nil:
 		return nil, err
-	case request.App != app.ID:
-		return nil, oidc.ErrInvalidGrant()
 	case request.RedirectURI != r.PostFormValue("redirect_uri"):
 		return nil, oidc.ErrInvalidGrant().WithDescription("redirect_uri isn't the one the code went to")
 	case request.Key != "" && request.Key != sent.thumbprint():

@@ -157,9 +157,9 @@ func (s *storage) SaveAuthCode(ctx context.Context, id, code string) error {
 	return s.fault(ctx, s.store.SaveCode(ctx, id, code))
 }
 
-// byCode uses a code up, whatever comes next, and returns the request it answers.
-func (s *storage) byCode(ctx context.Context, code string) (*Request, error) {
-	id, raw, grant, err := s.store.Redeem(ctx, code)
+// byCode uses the app's code up, whatever comes next, and returns the request it answers.
+func (s *storage) byCode(ctx context.Context, code string, app *config.App) (*Request, error) {
+	id, raw, grant, err := s.store.Redeem(ctx, code, app.ID)
 	if errors.Is(err, store.ErrUsed) {
 		s.events.Record(ctx, telemetry.CodeReplayed)
 	}

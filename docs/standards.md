@@ -217,7 +217,7 @@ allows.
 | 4.1.2 | MUST | [x] | A code works once | `TestCodeRedeemedOnceByTwoProcesses` |
 | 4.1.2 | SHOULD | [x] | Using it again ends the tokens it gave | `TestReplayedCodeEndsItsTokens` |
 | 4.1.2 | MUST | [x] | Return `state` | `TestAuthorizeRefuses` |
-| 4.1.3 | MUST | [x] | Redeem a code only for its app and redirect URI | `TestTokenEndpointRefuses` |
+| 4.1.3 | MUST | [x] | Redeem a code only for its app and redirect URI | `TestTokenEndpointRefuses`, `TestCodeStaysWithItsApp` |
 | 4.2 | – | [ ] | Implicit grant | – |
 | 4.3 | – | [ ] | Password grant | – |
 | 4.4 | MUST | [x] | Client credentials only for a machine that authenticates | `TestMachine` |

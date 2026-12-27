@@ -102,13 +102,14 @@ func (s *Store) SaveCode(ctx context.Context, request, code string) error {
 		hash(code), now()+codeLifetime.Milliseconds(), request))
 }
 
-// Redeem uses up a code. Presenting it again ends what the first use gave out, as RFC 6749 section 4.1.2 asks.
-func (s *Store) Redeem(ctx context.Context, code string) (id, data string, grant *Grant, err error) {
+// Redeem uses up the app's code. Presenting it again ends what the first use gave out, as RFC 6749 section 4.1.2 asks. Another
+// app's code is as good as made up, so that nobody can do either to an app but itself.
+func (s *Store) Redeem(ctx context.Context, code, app string) (id, data string, grant *Grant, err error) {
 	var grantID string
 	err = s.db.QueryRowContext(ctx, `UPDATE requests SET redeemed = 1 WHERE code = ? AND redeemed = 0 AND code_expires > ?
-		RETURNING id, data, "grant"`, hash(code), now()).Scan(&id, &data, &grantID)
+		AND "grant" IN (SELECT id FROM grants WHERE app = ?) RETURNING id, data, "grant"`, hash(code), now(), app).Scan(&id, &data, &grantID)
 	if errors.Is(err, sql.ErrNoRows) {
-		err := one(s.db.ExecContext(ctx, `DELETE FROM grants WHERE id = (SELECT "grant" FROM requests WHERE code = ? AND redeemed = 1)`, hash(code)))
+		err := one(s.db.ExecContext(ctx, `DELETE FROM grants WHERE id = (SELECT "grant" FROM requests WHERE code = ? AND redeemed = 1) AND app = ?`, hash(code), app))
 		if err == nil {
 			err = ErrUsed
 		}

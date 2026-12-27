@@ -123,6 +123,37 @@ func TestAppWithoutASecret(t *testing.T) {
 	}
 }
 
+// Whoever sees a code can send it as a public app, which proves nothing. The app it's for must not notice.
+func TestCodeStaysWithItsApp(t *testing.T) {
+	s, b, session := signedIn(t)
+	code := b.open(b.begin(), session)
+	others := func(when string) {
+		t.Helper()
+		if status, got := s.post(t, "/oauth/token", "grant_type", "authorization_code", "code", code, "redirect_uri", callback, "code_verifier", verifier); status != http.StatusBadRequest || got.Error != "invalid_grant" {
+			t.Errorf("%s, a public app: %d %+v", when, status, got)
+		}
+		if got := s.token(t, testkit.Secret, "code", code, "client", "short"); got.Error != "invalid_grant" {
+			t.Errorf("%s, an app with a secret: %+v", when, got)
+		}
+	}
+	others("before")
+	got := s.token(t, testkit.Secret, "code", code)
+	if got.Access == "" {
+		t.Fatalf("another app used up the code: %+v", got)
+	}
+	others("after")
+	if status, _ := s.userinfo(t, got.Access); status != http.StatusOK {
+		t.Errorf("another app ended the access token: %d", status)
+	}
+	if again := s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", got.Refresh); again.Access == "" {
+		t.Errorf("another app ended the refresh token: %+v", again)
+	}
+	w := httptest.NewRecorder()
+	if err := s.events.Write(w, nil); err != nil || !strings.Contains(w.Body.String(), `{event="code_replayed"} 0`) {
+		t.Errorf("another app raised the alarm: %v", w.Body)
+	}
+}
+
 // A token from one app works at another only if the configuration and the account both say so.
 func TestAudience(t *testing.T) {
 	s := start(t)

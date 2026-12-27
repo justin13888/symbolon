@@ -191,7 +191,7 @@ func TestWhatEndsAccess(t *testing.T) {
 			s, ctx := openSeeded(t), t.Context()
 			addPasskeys(t, s, "1", "a", "b", "c")
 			session, code := signIn(t, s, "1", "a")
-			_, _, grant, err := s.Redeem(ctx, code)
+			_, _, grant, err := s.Redeem(ctx, code, "notes")
 			check(t, err, nil)
 			refresh := must[string](t)(s.CreateRefresh(ctx, grant.ID, ""))
 			token := must[string](t)(s.CreateToken(ctx, grant.ID, "", time.Now().Add(hour)))
@@ -220,7 +220,7 @@ func TestEndingEverything(t *testing.T) {
 	before := tables(t, s)
 
 	must[int64](t)(s.EndEverything(ctx))
-	_, _, _, err = s.Redeem(ctx, code)
+	_, _, _, err = s.Redeem(ctx, code, "notes")
 	check(t, err, ErrNotFound)
 	_, _, err = s.MachineToken(ctx, machine, "notes")
 	check(t, err, ErrNotFound)
@@ -237,10 +237,13 @@ func TestCodeReplayEndsTheGrant(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
 	_, code := signIn(t, s, "1", "a")
-	_, _, grant, err := s.Redeem(ctx, code)
+	_, _, grant, err := s.Redeem(ctx, code, "notes")
 	check(t, err, nil)
 	refresh := must[string](t)(s.CreateRefresh(ctx, grant.ID, ""))
-	_, _, _, err = s.Redeem(ctx, code)
+	_, _, _, err = s.Redeem(ctx, code, "mail")
+	check(t, err, ErrNotFound)
+	must[*Grant](t)(s.ByRefresh(ctx, refresh))
+	_, _, _, err = s.Redeem(ctx, code, "notes")
 	check(t, err, ErrUsed)
 	_, err = s.ByRefresh(ctx, refresh)
 	check(t, err, ErrNotFound)
@@ -251,7 +254,7 @@ func TestOlderVersionFindsNoBoundRefreshToken(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
 	_, code := signIn(t, s, "1", "a")
-	_, _, grant, err := s.Redeem(ctx, code)
+	_, _, grant, err := s.Redeem(ctx, code, "notes")
 	check(t, err, nil)
 	// Whatever 0.4 hashes has 32 bytes, so no other text finds the token either.
 	older := func(token string, finds bool) {
@@ -281,7 +284,7 @@ func TestTokenIDIsHashed(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
 	_, code := signIn(t, s, "1", "a")
-	_, _, grant, err := s.Redeem(ctx, code)
+	_, _, grant, err := s.Redeem(ctx, code, "notes")
 	check(t, err, nil)
 	id := must[string](t)(s.CreateToken(ctx, grant.ID, "", time.Now().Add(hour)))
 	must[*Access](t)(s.ByToken(ctx, id))
@@ -301,7 +304,7 @@ func TestRefreshUsedOnceByTwoProcesses(t *testing.T) {
 	seed(t, first)
 	addPasskeys(t, first, "2", "b")
 	_, code := signIn(t, first, "2", "b")
-	_, _, grant, err := first.Redeem(ctx, code)
+	_, _, grant, err := first.Redeem(ctx, code, "notes")
 	check(t, err, nil)
 	token := must[string](t)(first.CreateRefresh(ctx, grant.ID, ""))
 	var wait sync.WaitGroup
@@ -331,7 +334,7 @@ func TestCodeRedeemedOnceByTwoProcesses(t *testing.T) {
 	results := make(chan error, 20)
 	for i := range cap(results) {
 		wait.Go(func() {
-			_, _, _, err := []*Store{s, other}[i%2].Redeem(t.Context(), code)
+			_, _, _, err := []*Store{s, other}[i%2].Redeem(t.Context(), code, "notes")
 			results <- err
 		})
 	}
@@ -466,7 +469,7 @@ func TestSessionsSayWhenTheyWereUsed(t *testing.T) {
 		check(t, err, nil)
 		return used
 	}
-	_, _, grant, err := s.Redeem(ctx, code)
+	_, _, grant, err := s.Redeem(ctx, code, "notes")
 	check(t, err, nil)
 	refresh := must[string](t)(s.CreateRefresh(ctx, grant.ID, ""))
 	before := ago(hour)
@@ -542,7 +545,7 @@ func TestTokensExpire(t *testing.T) {
 	if left := time.Until(time.UnixMilli(expires)); left > time.Minute || left < 50*time.Second {
 		t.Errorf("a code lasts %v", left)
 	}
-	_, _, grant, err := s.Redeem(ctx, code)
+	_, _, grant, err := s.Redeem(ctx, code, "notes")
 	check(t, err, nil)
 	_, err = s.ByToken(ctx, must[string](t)(s.CreateToken(ctx, grant.ID, "", time.Now().Add(-time.Millisecond))))
 	check(t, err, ErrNotFound)
@@ -560,7 +563,7 @@ func TestTokensExpire(t *testing.T) {
 	_, late := signIn(t, s, "1", "a")
 	_, err = s.db.ExecContext(ctx, "UPDATE requests SET code_expires = ?", now()-1)
 	check(t, err, nil)
-	_, _, _, err = s.Redeem(ctx, late)
+	_, _, _, err = s.Redeem(ctx, late, "notes")
 	check(t, err, ErrNotFound)
 
 	seen := map[string]bool{}
