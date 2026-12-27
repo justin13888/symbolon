@@ -2,6 +2,7 @@ package accounts
 
 import (
 	"net/netip"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -120,6 +121,18 @@ func TestCheckNew(t *testing.T) {
 				t.Errorf("%s, readable %v: %v", name, readable, err)
 			}
 		}
+	}
+}
+
+// What scanners look for must stay as docs/deployment.md has it.
+func TestNewSecretsHaveAPrefix(t *testing.T) {
+	text, kept := NewSecret(time.Now().Add(time.Hour))
+	if !regexp.MustCompile(`^symbolon_secret_[A-Z2-7]{52}$`).MatchString(text) || !strings.HasPrefix(kept.Hash, kept.Name()) || len(kept.Name()) != 12 {
+		t.Errorf("got %d letters, called %s", len(text), kept.Name())
+	}
+	old := strings.TrimPrefix(text, secretPrefix)
+	if (&Account{Secrets: []Secret{{Hash: hash(old), Expires: kept.Expires}}}).Secret(old) == nil {
+		t.Error("one from before the prefix doesn't work")
 	}
 }
 

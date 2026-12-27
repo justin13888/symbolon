@@ -169,9 +169,13 @@ func (a *Account) CanUse(app string) bool {
 	return ok
 }
 
+// secretPrefix starts every new secret, so that whoever scans code and logs for secrets finds one. docs/deployment.md has the pattern. Those from
+// before it are only the letters, and go on.
+const secretPrefix = "symbolon_secret_"
+
 // NewSecret returns a secret for a machine, and what its account keeps of it.
 func NewSecret(expires time.Time) (string, Secret) {
-	text := rand.Text() + rand.Text()
+	text := secretPrefix + rand.Text() + rand.Text()
 	return text, Secret{Hash: hash(text), Expires: expires.UTC().Truncate(time.Second)}
 }
 

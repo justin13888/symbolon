@@ -199,7 +199,12 @@ func TestCommands(t *testing.T) {
 			t.Errorf("%q: %+v, %v", args, l, err)
 		}
 	}
-	if got := symbolon(t, "keygen", "secret"); len(got) != 53 { // 52 letters of 5 bits, and a new line
+	if got := symbolon(t, "keygen", "secret"); len(got) != 69 { // the prefix, 52 letters of 5 bits, and a new line
 		t.Errorf("secret: %d characters", len(got))
+	}
+	for _, days := range []int{0, 401, 1 << 60} {
+		if (&newSecret{Days: days}).Run() == nil {
+			t.Errorf("a secret for %d days", days)
+		}
 	}
 }

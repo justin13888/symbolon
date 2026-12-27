@@ -242,16 +242,24 @@ func (hybridKey) Run() error {
 
 // newSecret is the command that makes an app's or a machine's secret.
 type newSecret struct {
-	Days int `default:"365" help:"How many days a machine's works. An app's works until it's replaced."`
+	Days int `default:"365" help:"How many days a machine's works, up to 400. An app's works until it's replaced."`
 }
 
 // Run prints the secret alone on standard output, and what this server keeps of it on standard error.
 func (c *newSecret) Run() error {
-	if c.Days < 1 {
-		return errors.New("a secret must work for at least a day")
+	if most := int(accounts.MaxSecret / (24 * time.Hour)); c.Days < 1 || c.Days > most {
+		return fmt.Errorf("a secret must work for 1 to %d days", most)
 	}
-	text, kept := accounts.NewSecret(time.Now().AddDate(0, 0, c.Days))
-	fmt.Fprintf(os.Stderr, "# For an app, in the configuration:\nsecret_sha256 = %q\n\n# For a machine, in its account:\n[[secrets]]\nhash = %q\nexpires = %s\n", kept.Hash, kept.Hash, kept.Expires.Format(time.RFC3339))
+	text, kept := accounts.NewSecret(time.Now().Add(time.Duration(c.Days) * 24 * time.Hour))
+	fmt.Fprintf(os.Stderr, `# For an app, in the configuration:
+secret_sha256 = %q
+
+# For a machine, in its account. servers names those it works at, as their issuers do without https://.
+[[secrets]]
+hash = %q
+expires = %s
+servers = []
+`, kept.Hash, kept.Hash, kept.Expires.Format(time.RFC3339))
 	fmt.Println(text)
 	return nil
 }
