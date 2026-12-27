@@ -129,6 +129,10 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		links, err = s.peers.Status(ctx)
 	}
+	var uses map[store.SecretUse]int64
+	if err == nil {
+		uses, err = s.store.SecretUses(ctx)
+	}
 	if err == nil {
 		gauges := map[string]float64{
 			fmt.Sprintf("symbolon_state_info{hash=%q}", known.Hash()):     1,
@@ -140,11 +144,16 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 			"symbolon_outdated":    flag(known.Partial()),
 		}
 		for _, a := range held.Accounts {
-			var last time.Time // a machine works until its last secret ends
+			var last time.Time // a machine works until its last secret for this server ends
 			for _, secret := range a.Secrets {
+				if !secret.WorksAt(s.config.Name()) {
+					continue
+				}
 				last = later(last, secret.Expires)
+				used := float64(uses[store.SecretUse{Account: a.ID, Secret: secret.Hash}]) / 1000
+				gauges[telemetry.Series("symbolon_machine_secret_used_timestamp_seconds", "account", a.ID, "secret", secret.Name())] = used
 			}
-			if a.Machine {
+			if a.Machine && (!last.IsZero() || len(a.Secrets) == 0) { // others may be for other servers alone
 				gauges[fmt.Sprintf("symbolon_machine_secret_expires_timestamp_seconds{account=%q}", a.ID)] = float64(max(last.Unix(), 0))
 			}
 		}

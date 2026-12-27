@@ -37,16 +37,23 @@ type Session struct {
 
 // Person is a person or machine an admin looks after.
 type Person struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	Email    string    `json:"email" doc:"A machine's username instead."`
-	Passkeys int       `json:"passkeys"`
-	Blocked  bool      `json:"blocked"`
-	Self     bool      `json:"self"`
-	Machine  bool      `json:"machine"`
-	Clash    bool      `json:"clash" doc:"Another account has the same username or email, so neither can be used."`
-	Record   Record    `json:"record" doc:"The whole account, to edit."`
-	Sessions []Session `json:"sessions"`
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	Email    string          `json:"email" doc:"A machine's username instead."`
+	Passkeys int             `json:"passkeys"`
+	Blocked  bool            `json:"blocked"`
+	Self     bool            `json:"self"`
+	Machine  bool            `json:"machine"`
+	Clash    bool            `json:"clash" doc:"Another account has the same username or email, so neither can be used."`
+	Record   Record          `json:"record" doc:"The whole account, to edit."`
+	Sessions []Session       `json:"sessions"`
+	Secrets  []MachineSecret `json:"secrets,omitempty" doc:"A machine's."`
+}
+
+// MachineSecret is what's known of a machine's secret beside what was signed.
+type MachineSecret struct {
+	Name string `json:"name" doc:"The start of its hash, as in the logs."`
+	Used int64  `json:"used" doc:"When it was last used on this server, in Unix milliseconds, or 0 if never."`
 }
 
 // Record is a whole account.
@@ -193,6 +200,10 @@ func (s *Server) portal(ctx context.Context, me *account) (*Portal, error) {
 	if err != nil {
 		return nil, err
 	}
+	uses, err := s.Store.SecretUses(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var clashes []accounts.Account
 	if wait == "" {
 		clashes = known.State().Clashes
@@ -208,6 +219,9 @@ func (s *Server) portal(ctx context.Context, me *account) (*Portal, error) {
 		}
 		if !row.Self {
 			row.Sessions = orEmpty(sessions[person.ID])
+		}
+		for _, secret := range person.Secrets {
+			row.Secrets = append(row.Secrets, MachineSecret{secret.Name(), uses[store.SecretUse{Account: person.ID, Secret: secret.Hash}]})
 		}
 		out.People = append(out.People, row)
 	}

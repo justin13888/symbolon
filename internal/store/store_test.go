@@ -639,6 +639,7 @@ func TestStepsAreUnchanged(t *testing.T) {
 		"86a545750097590b8febae03b68b830b1e6cb3558adde810a977c8ec06a84566",
 		"091143e08a85e6614040d19a5bf25060df91a35e472a107033d852727f04a0ba",
 		"92978e61ff648c98aafc9709451a287668c5b26262a2a9e11f8a3410cb700b96",
+		"42ed64897078b1fabb48f40fd6174509666534327b71367be653b3ad24e6a1ad",
 	}
 	if len(pinned) != len(migrations) || releases[len(releases)-1].steps != latest {
 		t.Fatalf("%d steps, of which %d are pinned, and %d are in releases", len(migrations), len(pinned), releases[len(releases)-1].steps)
@@ -725,9 +726,9 @@ func TestWrongDatabaseIsLeftAlone(t *testing.T) {
 		"one from 0.5":               {released(t, 6), ErrTooOld},
 		"one from 0.5 in use":        {"PRAGMA journal_mode = WAL; " + released(t, 6), ErrTooOld},
 		"another's with a 5":         {"CREATE TABLE notes (id); CREATE TABLE meta (key, value); PRAGMA user_version = 5", ErrForeign},
-		"one marked by a later one":  {all + "; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '10')", ErrTooNew},
-		"one marked, a column gone":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '10')", ErrTooNew},
-		"one marked, a table gone":   {all + "; DROP TABLE later; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '10')", ErrTooNew},
+		"one marked by a later one":  {all + "; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '11')", ErrTooNew},
+		"one marked, a column gone":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '11')", ErrTooNew},
+		"one marked, a table gone":   {all + "; DROP TABLE later; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '11')", ErrTooNew},
 		"another's with a meta":      {"CREATE TABLE meta (key, value); PRAGMA user_version = 99", ErrForeign},
 		"another's with another":     {"CREATE TABLE meta (id); PRAGMA user_version = 99", ErrForeign},
 		"a later one's":              {all + "; CREATE TABLE more (id); PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '9')", nil},
@@ -943,7 +944,7 @@ func TestTryChangesNothing(t *testing.T) {
 	old := from06(t, path)
 	before := must[[]byte](t)(os.ReadFile(path + "-wal"))
 	got := try(key)
-	if got.From != "0.6" || got.Back != "0.6" || !got.Waits || !slices.Equal(got.Gains, []string{"later.text", "peers.reads", "peers.version"}) {
+	if got.From != "0.6" || got.Back != "0.6" || !got.Waits || !slices.Equal(got.Gains, []string{"later.text", "peers.reads", "peers.version", "secret_uses.account", "secret_uses.secret", "secret_uses.used"}) {
 		t.Errorf("one from 0.6, with a passkey that nobody signed: %+v", got)
 	}
 	if steps := stepsOf(t, path); steps != 7 || !bytes.Equal(must[[]byte](t)(os.ReadFile(path+"-wal")), before) {

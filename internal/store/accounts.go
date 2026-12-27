@@ -76,11 +76,31 @@ func (s *Store) CreateMachineToken(ctx context.Context, account, secret, app str
 			if held >= most {
 				return ErrTokens
 			}
-			_, err := tx.ExecContext(ctx, "INSERT INTO machine_tokens (id, account, secret, app, expires) VALUES (?, ?, ?, ?, ?)",
-				hash(token), account, secret, app, now()+length.Milliseconds())
+			if _, err := tx.ExecContext(ctx, "INSERT INTO machine_tokens (id, account, secret, app, expires) VALUES (?, ?, ?, ?, ?)",
+				hash(token), account, secret, app, now()+length.Milliseconds()); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, "INSERT INTO secret_uses (account, secret, used) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET used = excluded.used", account, secret, now())
 			return err
 		})
 	})
+}
+
+// SecretUse is a machine's secret, by its hash.
+type SecretUse struct{ Account, Secret string }
+
+// SecretUses returns when a token was last given here for each secret that ever got one, in Unix milliseconds.
+func (s *Store) SecretUses(ctx context.Context) (map[SecretUse]int64, error) {
+	type use struct {
+		SecretUse
+		at int64
+	}
+	all, err := query(ctx, s.read, func(rows *sql.Rows, u *use) error { return rows.Scan(&u.Account, &u.Secret, &u.at) }, "SELECT account, secret, used FROM secret_uses")
+	uses := map[SecretUse]int64{}
+	for _, u := range all {
+		uses[u.SecretUse] = u.at
+	}
+	return uses, err
 }
 
 // MachineToken returns the account behind a live token for app, and when the token ends. The secret that it was given for must still work at

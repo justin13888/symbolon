@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -330,6 +331,63 @@ func TestRefusedMachineSaysWhyInTheLogOnly(t *testing.T) {
 	s.machine(t, "backup", testkit.Secret, "notes")
 	if got := out.String(); !strings.Contains(got, `"event":"app_opened","person":"3","app":"notes","secret":"`+testkit.Accounts()[2].Secrets[0].Name()+`"`) {
 		t.Errorf("which secret was used isn't told: %s", got)
+	}
+}
+
+// Whoever replaces a secret can see whether the old one is still in use, here and by its public name.
+func TestSecretSaysWhenItWasUsed(t *testing.T) {
+	s := start(t)
+	ada, _ := s.admin(t)
+	_, second := accounts.NewSecret(time.Now().Add(time.Hour))
+	second.Servers = []string{"auth.example.com"}
+	_, elsewhere := accounts.NewSecret(time.Now().Add(48 * time.Hour))
+	elsewhere.Servers = []string{"auth2.example.com"}
+	s.use(t, backup(func(a *accounts.Account) { a.Secrets = append(a.Secrets, second, elsewhere) }))
+	first := testkit.Accounts()[2].Secrets[0]
+	metric := func(name string) float64 {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.Internal.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
+		for line := range strings.Lines(w.Body.String()) {
+			if text, found := strings.CutPrefix(line, name+" "); found {
+				value, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return value
+			}
+		}
+		return -1
+	}
+	used := func(secret accounts.Secret) float64 {
+		t.Helper()
+		return metric(`symbolon_machine_secret_used_timestamp_seconds{account="3",secret="` + secret.Name() + `"}`)
+	}
+	if used(first) != 0 || used(second) != 0 || used(elsewhere) != -1 {
+		t.Errorf("before: %v, %v, %v", used(first), used(second), used(elsewhere))
+	}
+	if got := metric(`symbolon_machine_secret_expires_timestamp_seconds{account="3"}`); got >= float64(elsewhere.Expires.Unix()) || got < 1 {
+		t.Errorf("it ends here at %v", got)
+	}
+	before := time.Now().Add(-time.Second)
+	s.machine(t, "backup", testkit.Secret, "notes")
+	s.machine(t, "backup", "wrong", "notes")
+	if used(first) < float64(before.Unix()) || used(second) != 0 {
+		t.Errorf("after: %v, %v", used(first), used(second))
+	}
+	for _, one := range ada.portal().People {
+		if one.Machine && (len(one.Secrets) != 3 || one.Secrets[0].Name != first.Name() || one.Secrets[0].Used < before.UnixMilli() || one.Secrets[1].Used != 0) {
+			t.Errorf("the page shows %+v", one.Secrets)
+		}
+	}
+
+	s.use(t, backup(func(a *accounts.Account) { a.Name = "Renamed" }))
+	if used(first) < float64(before.Unix()) {
+		t.Error("a change of the account forgets it")
+	}
+	s.use(t, backup(func(a *accounts.Account) { a.Secrets = []accounts.Secret{elsewhere} }))
+	if uses, err := s.store.SecretUses(t.Context()); err != nil || len(uses) > 0 || metric(`symbolon_machine_secret_expires_timestamp_seconds{account="3"}`) != -1 {
+		t.Errorf("kept %v of one that's gone, %v", uses, err)
 	}
 }
 

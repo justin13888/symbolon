@@ -450,6 +450,25 @@
         ],
         "type": "object"
       },
+      "MachineSecret": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The start of its hash, as in the logs.",
+            "type": "string"
+          },
+          "used": {
+            "description": "When it was last used on this server, in Unix milliseconds, or 0 if never.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "used"
+        ],
+        "type": "object"
+      },
       "NewPasskey": {
         "additionalProperties": false,
         "properties": {
@@ -696,6 +715,13 @@
           "record": {
             "$ref": "#/components/schemas/Record",
             "description": "The whole account, to edit."
+          },
+          "secrets": {
+            "description": "A machine's.",
+            "items": {
+              "$ref": "#/components/schemas/MachineSecret"
+            },
+            "type": "array"
           },
           "self": {
             "type": "boolean"

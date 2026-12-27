@@ -288,6 +288,8 @@ try {
   await page.waitForSelector("text=Add Backup");
   assert.equal(approve().length, 1);
   await page.waitForSelector("li:has-text('Backup') >> text=Machine");
+  await page.waitForSelector("li:has-text('Backup') >> text=Secret b2b2b2b2b2b2 · never used here");
+  if (shots) await page.locator("li:has-text('Backup')").screenshot({ path: join(shots, "machine-row.png") });
   await page.click("li:has-text('Backup') >> text=Edit");
   assert.equal(await page.inputValue("dialog >> label:has-text('Calls from') >> input"), "192.0.2.0/24, 2001:db8::1");
   assert.deepEqual(await page.locator("dialog .works label:has(:checked)").allTextContents(), ["auth2.demo.localhost:28081"]);
