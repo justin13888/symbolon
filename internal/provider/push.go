@@ -2,13 +2,12 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
-
-	"github.com/zitadel/oidc/v3/pkg/oidc"
-	"github.com/zitadel/oidc/v3/pkg/op"
 
 	"github.com/justin13888/symbolon/internal/store"
 )
@@ -18,20 +17,6 @@ const pushing = "/oauth/par"
 
 // requestURI comes before the name of a pushed request.
 const requestURI = "urn:ietf:params:oauth:request_uri:"
-
-// asked is what's known of a sign-in request beside what the library reads.
-type asked struct {
-	// Pushed is the store's ID of the pushed request it came from, or empty.
-	Pushed string
-	// Key is the thumbprint of the only key that may use the code, or empty.
-	Key string
-
-	// why is set if this server refused the request, and not the library.
-	why error
-}
-
-// askedKey is where a context keeps asked.
-type askedKey struct{}
 
 // push stores an app's sign-in request, after every check that opening it would make, and answers with a name for it.
 func (p *Provider) push(w http.ResponseWriter, r *http.Request) {
@@ -63,10 +48,10 @@ func (p *Provider) pushed(r *http.Request) (string, error) {
 		return "", err
 	}
 	if app.Public {
-		return "", oidc.ErrInvalidClient().WithDescription("a public app can't push, since nothing proves the request is its own")
+		return "", refusal(invalidClient, "a public app can't push, since nothing proves the request is its own")
 	}
 	if form.Get("request_uri") != "" || form.Get("request") != "" {
-		return "", oidc.ErrInvalidRequest().WithDescription("send the parameters themselves")
+		return "", refusal(invalidRequest, "send the parameters themselves")
 	}
 	sent, err := p.readProof(r, "")
 	if err != nil {
@@ -84,25 +69,17 @@ func (p *Provider) pushed(r *http.Request) (string, error) {
 			form.Del(name)
 		}
 	}
-	r.Form = form
-	request, err := op.ParseAuthorizeRequest(r, p.op.Decoder())
-	if err != nil {
-		return "", err
-	}
-	if _, err := op.ValidateAuthRequestClient(ctx, request, client{app}, p.op.IDTokenHintVerifier(ctx)); err != nil {
-		return "", err
-	}
-	if err := allowed(app, request); err != nil {
+	if _, err := p.read(app, form); err != nil {
 		return "", err
 	}
 	if err := p.use(ctx, app, sent); err != nil {
 		return "", err
 	}
-	name, err := p.storage.store.Push(ctx, app.ID, form.Encode())
+	name, err := p.store.Push(ctx, app.ID, form.Encode())
 	if errors.Is(err, store.ErrTooLong) || errors.Is(err, store.ErrBusy) {
 		return "", err
 	}
-	return name, p.storage.fault(ctx, err)
+	return name, p.fault(ctx, err)
 }
 
 // authorize starts a sign-in. With a request_uri, only what the app pushed counts, and nothing else in the address.
@@ -114,31 +91,87 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query = known(query)
-	app := query.Get("client_id")
-	about := &asked{Key: query.Get("dpop_jkt")}
-	if query.Get("request_uri") != "" {
-		name, ours := strings.CutPrefix(query.Get("request_uri"), requestURI)
-		id, data, err := p.storage.store.Pushed(ctx, name, app)
-		if err = p.storage.fault(ctx, err); err != nil || !ours {
-			p.count(app, because(pushedEnded, nil))
+	id, pushed := query.Get("client_id"), ""
+	if uri := query.Get("request_uri"); uri != "" {
+		name, ours := strings.CutPrefix(uri, requestURI)
+		found, data, err := p.store.Pushed(ctx, name, id)
+		if err == nil {
+			query, err = url.ParseQuery(data)
+		}
+		if err = p.fault(ctx, err); err != nil || !ours {
+			p.count(id, because(pushedEnded, nil))
+			if errors.Is(err, errFault) {
+				tell(w, r, err)
+				return
+			}
 			http.Error(w, "This sign-in has expired or was already used. Open the app and try again.", http.StatusBadRequest)
 			return
 		}
-		r = r.Clone(ctx)
-		r.URL.RawQuery, r.Form = data, nil
-		query = r.URL.Query()
-		about = &asked{Pushed: id, Key: query.Get("dpop_jkt")}
+		pushed = found
 	}
-	if to := p.storage.config.App(app); to != nil && !onlyPort(to.RedirectURIs, query.Get("redirect_uri")) {
-		p.count(app, because(badRequest, nil)) // before the library, which sends its own errors there
-		http.Error(w, "the redirect_uri isn't one of the app's", http.StatusBadRequest)
+	app := p.config.App(id)
+	if app == nil {
+		p.count("", because(badRequest, nil))
+		tellPerson(w, r, refusal(invalidRequest, "unable to retrieve client by id"))
 		return
 	}
-	op.Authorize(w, r.WithContext(context.WithValue(ctx, askedKey{}, about)), p.op)
-	if about.why == nil && !strings.HasPrefix(w.Header().Get("Location"), "/login?") {
-		about.why = because(badRequest, nil) // the library's own checks, such as of the redirect URI
+	request, err := p.read(app, query)
+	if request == nil {
+		p.count(id, err)
+		tellPerson(w, r, err)
+		return
 	}
-	if about.why != nil {
-		p.count(app, about.why)
+	request.Pushed = pushed
+	if err == nil && pushed == "" && app.MustPush() {
+		err = because(notPushed, refusal(invalidRequest, "this app must push its requests"))
 	}
+	if err == nil {
+		err = p.keep(ctx, request)
+	}
+	if err != nil {
+		p.count(id, err)
+		p.tellApp(w, r, request, err)
+		return
+	}
+	http.Redirect(w, r, "/login?request="+request.ID, http.StatusFound)
+}
+
+// keep stores a request for this browser, and gives it its ID.
+func (p *Provider) keep(ctx context.Context, request *Request) error {
+	raw, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	request.ID, err = p.store.CreateRequest(ctx, Browser(ctx), string(raw))
+	if errors.Is(err, store.ErrTooLong) {
+		return refusal(invalidRequest, "the request is too long")
+	}
+	if errors.Is(err, store.ErrBusy) {
+		return refusal(serverError, "too many sign-ins at once")
+	}
+	return p.fault(ctx, err)
+}
+
+// finish gives the app its code, once someone has continued.
+func (p *Provider) finish(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	request, err := p.request(ctx, r.URL.Query().Get("id"))
+	if err != nil {
+		tellPerson(w, r, err)
+		return
+	}
+	code := store.NewToken()
+	switch {
+	case !request.Done():
+		err = refusal(interactionRequired, "Unfortunately, the user may be not logged in and/or additional interaction is required.")
+	case p.config.App(request.App) == nil:
+		err = refusal(invalidClient, "unknown client")
+	default:
+		err = p.fault(ctx, p.store.SaveCode(ctx, request.ID, code))
+	}
+	if err != nil {
+		p.tellApp(w, r, request, err)
+		return
+	}
+	http.Redirect(w, r, p.reply(request, url.Values{"code": {code}}), http.StatusFound) //nolint:gosec // leads checked it
 }

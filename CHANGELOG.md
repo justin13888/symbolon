@@ -29,6 +29,11 @@ What each release changes for whoever runs symbolon. `release.yml` publishes a v
   [Use nothing new before the older version has stopped](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#versions-that-work-together).
 - **Admins see each app's ID** first, then its name.
 - **Less to audit:** what only 0.3 to 0.5 needed is gone, such as an old step of the schema that deleted every passkey and block. The guides for those versions are [those of 0.6.1](https://github.com/justin13888/symbolon/blob/v0.6.1/docs/deployment.md#from-05-to-06).
+- **OpenID Connect is symbolon's own code now,** without `zitadel/oidc` and the 16 modules that only it needed. Apps get the same answers. What does differ:
+  - A page that refuses a sign-in without sending anyone back to the app may word it differently.
+  - The answer to a revocation, which is empty, no longer has a `Content-Type`.
+  - A public app at `http://NAME.localhost`, which the configuration always accepted, can now sign in.
+  - `symbolon_app_refusals_total` counts a few refusals of pushed requests as `invalid_request` instead of `other`, and a sign-in that failed because of this server the other way round.
 - **Releases** need an approval, and an image is signed only if a second build gives the same binary. Their notes say how many lines there are to audit.
 - **The OpenID Foundation's test suite** ran on this version, and anyone can [repeat that with one command](https://github.com/justin13888/symbolon/blob/master/docs/conformance.md#running-it).
 - **[What symbolon promises](https://github.com/justin13888/symbolon/blob/master/docs/goals.md)** is written down, with what each promise leaves out and the tests that try to break it.

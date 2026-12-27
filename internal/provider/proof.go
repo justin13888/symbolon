@@ -13,7 +13,6 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
-	"github.com/zitadel/oidc/v3/pkg/oidc"
 
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/store"
@@ -45,7 +44,7 @@ type proofClaims struct {
 
 // badProof is the error for a proof that proves nothing.
 func badProof(why reason, text string) error {
-	return because(why, &oidc.Error{ErrorType: "invalid_dpop_proof", Description: "DPoP: " + text})
+	return because(why, refusal(invalidProof, "DPoP: %s", text))
 }
 
 // readProof checks the request's DPoP proof, and returns nil if it has none. It must name the access token that came with it, if any.
@@ -76,7 +75,7 @@ func (p *Provider) readProof(r *http.Request, token string) (*proof, error) {
 		return nil, badProof(proofMalformed, "jti is required")
 	case claims.Method != r.Method:
 		return nil, badProof(proofElsewhere, "htm is another method")
-	case !sameURL(claims.URL, p.storage.config.Issuer+r.URL.Path):
+	case !sameURL(claims.URL, p.config.Issuer+r.URL.Path):
 		return nil, badProof(proofElsewhere, "htu is another address")
 	case claims.Issued == nil || now.Sub(claims.Issued.Time()) >= proofAge || claims.Issued.Time().Sub(now) > ahead:
 		return nil, badProof(proofTime, "iat is too far from this server's time")
@@ -99,7 +98,7 @@ func (p *Provider) use(ctx context.Context, app *config.App, sent *proof) error 
 	if err := p.useOnce(ctx, sent.id, sent.expires, badProof(proofReplayed, "already used")); err != nil {
 		return err
 	}
-	p.storage.events.Use(proofs(app, sent.algorithm))
+	p.events.Use(proofs(app, sent.algorithm))
 	return nil
 }
 

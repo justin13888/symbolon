@@ -138,7 +138,7 @@ symbolon public --key link.key      # goes in the others' configurations
 | `approve` | What `symbolon approve` fetches, checks, shows and signs |
 | `store` | SQLite: accounts, passkeys, sessions, grants |
 | `passkey` | WebAuthn ceremonies |
-| `provider` | OpenID Connect, on `zitadel/oidc`, and tokens for machines |
+| `provider` | OpenID Connect, on `go-jose`, and tokens for machines |
 | `peers` | What servers tell each other, and the link it takes |
 | `web` | The pages' API, on `huma` |
 | `server` | All of these put together, and what listens where |

@@ -8,9 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zitadel/oidc/v3/pkg/oidc"
-	"github.com/zitadel/oidc/v3/pkg/op"
-
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
@@ -21,7 +18,7 @@ const introspection = "/oauth/introspect"
 
 // machineToken gives a machine access to one app for a short time, in return for its secret.
 func (p *Provider) machineToken(w http.ResponseWriter, r *http.Request) {
-	ctx, db := r.Context(), p.storage.store
+	ctx, db := r.Context(), p.store
 	refuse := func(err error) { p.refuse(w, r, err) }
 	username, text, err := credentials(r)
 	if err != nil {
@@ -30,7 +27,7 @@ func (p *Provider) machineToken(w http.ResponseWriter, r *http.Request) {
 	}
 	machine, err := db.FindAccount(ctx, username)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		refuse(oidc.ErrServerError().WithParent(err))
+		refuse(failure(err))
 		return
 	}
 	if err != nil {
@@ -38,20 +35,20 @@ func (p *Provider) machineToken(w http.ResponseWriter, r *http.Request) {
 	}
 	secret, ok := machine.Secret(text)
 	if !ok {
-		p.storage.events.Record(ctx, telemetry.MachineRefused, "person", machine.ID)
-		refuse(oidc.ErrInvalidClient().WithDescription("wrong client ID or secret"))
+		p.events.Record(ctx, telemetry.MachineRefused, "person", machine.ID)
+		refuse(refusal(invalidClient, "wrong client ID or secret"))
 		return
 	}
 	// A token works at one app only, so that no app can use it at another.
 	app := r.PostFormValue("audience")
-	if p.storage.config.App(app) == nil || !machine.CanUse(app) {
-		p.storage.events.Record(ctx, telemetry.AppRefused, "person", machine.ID, "app", app)
-		refuse(oidc.ErrAccessDenied().WithDescription("audience must be the ID of an app this account may use"))
+	if p.config.App(app) == nil || !machine.CanUse(app) {
+		p.events.Record(ctx, telemetry.AppRefused, "person", machine.ID, "app", app)
+		refuse(refusal(accessDenied, "audience must be the ID of an app this account may use"))
 		return
 	}
 	token, err := db.CreateMachineToken(ctx, machine.ID, secret, app, tokenLifetime)
 	if errors.Is(err, store.ErrBlocked) {
-		refuse(oidc.ErrAccessDenied().WithDescription("this account is blocked"))
+		refuse(refusal(accessDenied, "this account is blocked"))
 		return
 	}
 	if errors.Is(err, store.ErrBusy) {
@@ -59,12 +56,12 @@ func (p *Provider) machineToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		refuse(oidc.ErrServerError().WithParent(err))
+		refuse(failure(err))
 		return
 	}
-	p.storage.events.Record(ctx, telemetry.AppOpened, "person", machine.ID, "app", app)
-	answer(w, r, oidc.AccessTokenResponse{
-		AccessToken: token, TokenType: oidc.BearerToken, ExpiresIn: uint64(tokenLifetime / time.Second),
+	p.events.Record(ctx, telemetry.AppOpened, "person", machine.ID, "app", app)
+	answer(w, r, tokens{
+		Access: token, Type: "Bearer", Lasts: int64(tokenLifetime / time.Second),
 	})
 }
 
@@ -103,7 +100,7 @@ func (p *Provider) introspect(w http.ResponseWriter, r *http.Request) {
 	}
 	asker, err := p.authenticate(r)
 	if err == nil && asker.Public {
-		err = oidc.ErrInvalidClient().WithDescription("a public app can't ask about tokens")
+		err = refusal(invalidClient, "a public app can't ask about tokens")
 	}
 	if err != nil {
 		p.refuse(w, r, err)
@@ -111,7 +108,7 @@ func (p *Provider) introspect(w http.ResponseWriter, r *http.Request) {
 	}
 	app := asker.ID
 	token := strings.TrimSpace(r.PostFormValue("token"))
-	machine, expires, err := p.storage.store.MachineToken(ctx, token, app)
+	machine, expires, err := p.store.MachineToken(ctx, token, app)
 	if errors.Is(err, store.ErrNotFound) {
 		var about Introspection
 		if about, err = p.introspectPerson(ctx, token, app); err == nil {
@@ -123,10 +120,10 @@ func (p *Provider) introspect(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrNotFound):
 		answer(w, r, Introspection{})
 	case err != nil:
-		op.RequestError(w, r, oidc.ErrServerError().WithParent(err), nil)
+		tell(w, r, failure(err))
 	default:
 		answer(w, r, Introspection{
-			Active: true, App: app, Issuer: p.storage.config.Issuer, Subject: machine.ID, Username: machine.Username, Name: machine.Name,
+			Active: true, App: app, Issuer: p.config.Issuer, Subject: machine.ID, Username: machine.Username, Name: machine.Name,
 			Groups: machine.Apps[app], Attributes: machine.Attributes, Expires: expires / 1000,
 		})
 	}

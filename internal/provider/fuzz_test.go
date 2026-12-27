@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
-	"github.com/zitadel/oidc/v3/pkg/oidc"
 
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
@@ -32,11 +31,7 @@ func fuzzed(f *testing.F) *Provider {
 		f.Fatal(err)
 	}
 	f.Cleanup(func() { _ = s.Close() })
-	p, err := New(c, s, &telemetry.Recorder{})
-	if err != nil {
-		f.Fatal(err)
-	}
-	return p
+	return New(c, s, &telemetry.Recorder{})
 }
 
 // sealed signs a JWT whose header is any text. In the claims NOW is the time, LATER a minute after it, and ONCE is never the same.
@@ -106,7 +101,7 @@ func FuzzAssertion(f *testing.F) {
 	f.Add(`{"alg":"EdDSA","jwk":`+testkit.JWK(stranger.Public().(ed25519.PublicKey))+`}`, claims)
 	f.Fuzz(func(t *testing.T, header, claims string) {
 		check := func(assertion string) (string, error) {
-			form := url.Values{"client_assertion_type": {oidc.ClientAssertionTypeJWTAssertion}, "client_assertion": {assertion}}
+			form := url.Values{"client_assertion_type": {assertionType}, "client_assertion": {assertion}}
 			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, testkit.Issuer+"/oauth/token", strings.NewReader(form.Encode()))
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			app, err := p.authenticate(r)

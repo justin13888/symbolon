@@ -1,10 +1,14 @@
 package provider
 
 import (
+	"cmp"
+	"maps"
+	"net"
+	"net/url"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
-
-	"github.com/zitadel/oidc/v3/pkg/oidc"
 
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
@@ -25,11 +29,14 @@ type Request struct {
 	Key    string `json:"key,omitempty"`
 	// Silent means the app wants an answer without showing a page.
 	Silent bool `json:"silent"`
-	// MaxAge is how many seconds ago the passkey may have been used, unless it was for this very request. The library makes
-	// it 0 for prompt=login.
+	// MaxAge is how many seconds ago the passkey may have been used, unless it was for this very request. It's 0
+	// for prompt=login.
 	MaxAge *uint `json:"max_age"`
 	// Person is the only one the app accepts, if it named someone.
 	Person string `json:"person"`
+
+	// fragment means the app looks for an error behind a "#", since it asked for a flow that answers there.
+	fragment bool
 
 	grant  *store.Grant
 	person *accounts.Account
@@ -50,94 +57,136 @@ func (r *Request) accepts(app *config.App, s store.Session) bool {
 	return recent && age < app.SessionLength().Milliseconds() && (r.Person == "" || r.Person == s.Person)
 }
 
-// The methods below are op.AuthRequest.
-
-// GetID returns the request's ID.
-func (r *Request) GetID() string { return r.ID }
-
-// GetClientID returns the app that asks.
-func (r *Request) GetClientID() string { return r.App }
-
-// GetRedirectURI returns where the code goes.
-func (r *Request) GetRedirectURI() string { return r.RedirectURI }
-
-// GetState returns the app's own value, to send back.
-func (r *Request) GetState() string { return r.State }
-
-// GetNonce returns the value the ID token must repeat.
-func (r *Request) GetNonce() string { return r.Nonce }
-
-// GetScopes returns what the app asked for.
-func (r *Request) GetScopes() []string { return r.Scopes }
-
-// GetACR returns nothing: there is only one way to sign in.
-func (r *Request) GetACR() string { return "" }
-
-// GetAMR returns how the person signed in.
-func (r *Request) GetAMR() []string { return methods }
-
-// GetAudience returns the one app the tokens are for.
-func (r *Request) GetAudience() []string { return []string{r.App} }
-
-// GetResponseType is always a code.
-func (r *Request) GetResponseType() oidc.ResponseType { return oidc.ResponseTypeCode }
-
-// GetResponseMode puts the code in the address's query.
-func (r *Request) GetResponseMode() oidc.ResponseMode { return oidc.ResponseModeQuery }
-
-// GetSubject returns the person's ID, once someone has continued.
-func (r *Request) GetSubject() string {
-	if r.grant == nil {
-		return ""
-	}
-	return r.grant.Person
-}
-
-// GetAuthTime returns when the passkey was used.
-func (r *Request) GetAuthTime() time.Time {
-	if r.grant == nil {
-		return time.Time{}
-	}
-	return time.UnixMilli(r.grant.Created)
-}
-
-// GetCodeChallenge returns the PKCE challenge, or nil.
-func (r *Request) GetCodeChallenge() *oidc.CodeChallenge {
-	if r.Challenge == "" {
-		return nil
-	}
-	return &oidc.CodeChallenge{Challenge: r.Challenge, Method: oidc.CodeChallengeMethodS256}
-}
-
 // Done reports whether someone has continued.
 func (r *Request) Done() bool { return r.grant != nil }
 
-// methods says how people sign in (RFC 8176): a key, unlocked by a fingerprint, face or PIN.
-var methods = []string{"pop", "mfa"}
+// The scopes that do something. An app may also ask for "phone" and "address", which are granted and give nothing.
+const (
+	scopeOpenID  = "openid"
+	scopeProfile = "profile"
+	scopeEmail   = "email"
+	scopeOffline = "offline_access"
+)
 
-// refresh is op.RefreshTokenRequest.
-type refresh struct {
-	*store.Grant
-	person *accounts.Account
+// read returns the sign-in request that an app sent, whether by the browser or pushed. If it returns none, the app's address is
+// missing or wrong, or the request can't be read, so only the person may be told why. The app may be told of any other error.
+func (p *Provider) read(app *config.App, sent url.Values) (*Request, error) {
+	request := &Request{
+		App: app.ID, RedirectURI: sent.Get("redirect_uri"), State: sent.Get("state"), Nonce: sent.Get("nonce"),
+		Challenge: sent.Get("code_challenge"), Key: sent.Get("dpop_jkt"),
+	}
+	mode, kind := sent.Get("response_mode"), sent.Get("response_type")
+	request.fragment = mode == "fragment" || mode != "query" && (kind == "id_token" || kind == "id_token token")
+	if sent.Has("max_age") {
+		age, err := strconv.ParseUint(cmp.Or(sent.Get("max_age"), "0"), 10, strconv.IntSize)
+		if err != nil {
+			return nil, refusal(invalidRequest, "cannot parse auth request")
+		}
+		request.MaxAge = new(uint(age))
+	}
+	if request.RedirectURI == "" {
+		return nil, refusal(invalidRequest, "The redirect_uri is missing in the request. Please ensure it is added to the request. "+contactAdministrator)
+	}
+	if !leads(app, app.RedirectURIs, request.RedirectURI) {
+		return nil, refusal(invalidRequest, "The requested redirect_uri is missing in the client configuration. "+contactAdministrator)
+	}
+	return request, p.check(app, sent, request)
 }
 
-// GetAMR returns how the person signed in.
-func (r *refresh) GetAMR() []string { return methods }
+// check fills in the rest of a request, and refuses what this server doesn't do.
+func (p *Provider) check(app *config.App, sent url.Values, request *Request) error {
+	prompts := strings.Split(sent.Get("prompt"), " ")
+	if request.Silent = slices.Contains(prompts, "none"); request.Silent && len(prompts) > 1 {
+		return refusal(invalidRequest, "The prompt parameter `none` must only be used as a single value")
+	}
+	if slices.Contains(prompts, "login") {
+		request.MaxAge = new(uint)
+	}
+	for _, scope := range strings.Split(sent.Get("scope"), " ") {
+		if slices.Contains([]string{scopeOpenID, scopeProfile, scopeEmail, scopeOffline, "phone", "address"}, scope) {
+			request.Scopes = append(request.Scopes, scope)
+		}
+	}
+	method := sent.Get("code_challenge_method")
+	switch kind := sent.Get("response_type"); {
+	case !sent.Has("scope"):
+		return refusal(invalidRequest, "The scope of your request is missing. Please ensure some scopes are requested. "+contactAdministrator)
+	case kind == "":
+		return refusal(invalidRequest, "The response type is missing in your request. "+contactAdministrator)
+	case kind != "code":
+		return refusal(unauthorizedClient, "The requested response type is missing in the client configuration. "+contactAdministrator)
+	case request.Challenge != "" && !slices.Contains([]string{"", "plain", "S256"}, method):
+		return refusal(invalidRequest, "The code_challenge_method is not supported. "+contactAdministrator)
+	}
+	if text := sent.Get("id_token_hint"); text != "" {
+		said, err := p.readHint(text)
+		if err != nil {
+			return &Error{loginRequired, "The id_token_hint is invalid. " + contactAdministrator, err}
+		}
+		request.Person = said.Person
+	}
+	mode := sent.Get("response_mode")
+	switch {
+	case sent.Get("request") != "":
+		return refusal(requestNotSupported, "")
+	case !slices.Contains(request.Scopes, scopeOpenID):
+		return refusal(invalidScope, "openid is required")
+	case mode != "" && mode != "query":
+		return refusal(invalidRequest, "only response_mode=query is supported")
+	case request.Challenge == "" && !app.LegacyWithoutPKCE:
+		return because(noPKCE, refusal(invalidRequest, "code_challenge is required"))
+	case request.Challenge != "" && method != "S256":
+		return refusal(invalidRequest, "code_challenge_method must be S256")
+	}
+	return nil
+}
 
-// GetAudience returns the one app the tokens are for.
-func (r *refresh) GetAudience() []string { return []string{r.App} }
+// leads reports whether an address is one of those registered for the app. A public app on this device may use any port of its own
+// (RFC 8252 section 7.3), but nothing else may differ, since that could lead to another program.
+func leads(app *config.App, registered []string, address string) bool {
+	if slices.Contains(registered, address) {
+		return true
+	}
+	portless := func(address string) (string, bool) {
+		u, err := url.Parse(address)
+		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback() {
+			return "", false
+		}
+		u.Host = strings.TrimSuffix(u.Host, ":"+u.Port())
+		return u.String(), true
+	}
+	own, local := portless(address)
+	return app.Public && local && slices.ContainsFunc(registered, func(one string) bool {
+		other, _ := portless(one)
+		return other == own
+	})
+}
 
-// GetAuthTime returns when the passkey was used, not when the token was refreshed.
-func (r *refresh) GetAuthTime() time.Time { return time.UnixMilli(r.Created) }
+// extend adds to an address's query.
+func extend(address string, more url.Values) string {
+	u, err := url.Parse(address)
+	if err != nil {
+		return address // it's one that leads let through, so it can be read
+	}
+	query := u.Query()
+	if more.Has("iss") {
+		query.Del("iss") // there must be one, and it's this server's
+	}
+	for name, values := range more {
+		query[name] = append(query[name], values...)
+	}
+	u.RawQuery = query.Encode()
+	return u.String()
+}
 
-// GetClientID returns the app's ID.
-func (r *refresh) GetClientID() string { return r.App }
-
-// GetScopes returns what was granted, which the answer names.
-func (r *refresh) GetScopes() []string { return slices.Clone(r.Scopes) }
-
-// GetSubject returns the person's ID.
-func (r *refresh) GetSubject() string { return r.Person }
-
-// SetCurrentScopes ignores what one refresh asks for, as RFC 6749 allows: tokens carry their grant's scopes.
-func (r *refresh) SetCurrentScopes([]string) {}
+// reply returns the app's address with an answer to its request, without what's empty. It says whose answer it is, so that no other
+// server's passes for it (RFC 9207).
+func (p *Provider) reply(r *Request, answer url.Values) string {
+	answer.Set("iss", p.config.Issuer)
+	answer.Set("state", r.State)
+	maps.DeleteFunc(answer, func(name string, _ []string) bool { return answer.Get(name) == "" })
+	if r.fragment {
+		return r.RedirectURI + "#" + answer.Encode()
+	}
+	return extend(r.RedirectURI, answer)
+}

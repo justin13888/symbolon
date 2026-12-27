@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/zitadel/oidc/v3/pkg/oidc"
-
 	"github.com/justin13888/symbolon/internal/store"
 )
 
@@ -33,17 +31,17 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w, "", "send an access token")
 		return
 	}
-	access, err := p.storage.store.ByToken(ctx, token)
+	access, err := p.store.ByToken(ctx, token)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			p.count("", because(tokenEnded, nil))
 			unauthorized(w, "invalid_token", "the access token has ended")
 			return
 		}
-		p.refuse(w, r, p.storage.fault(ctx, err))
+		p.refuse(w, r, p.fault(ctx, err))
 		return
 	}
-	app := p.storage.config.App(access.App)
+	app := p.config.App(access.App)
 	if app == nil {
 		unauthorized(w, "invalid_token", "the app is gone")
 		return
@@ -72,18 +70,18 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			var known *oidc.Error
-			if !errors.As(err, &known) || known.ErrorType == oidc.ServerError {
+			var known *Error
+			if !errors.As(err, &known) || known.Code == serverError {
 				p.refuse(w, r, err)
 				return
 			}
 			p.count(access.App, err)
-			unauthorized(w, string(known.ErrorType), known.Description)
+			unauthorized(w, known.Code, known.Description)
 			return
 		}
 	}
-	person, err := p.storage.person(ctx, access.Grant)
-	if errors.Is(err, oidc.ErrServerError()) {
+	person, err := p.person(ctx, access.Grant)
+	if IsFault(err) {
 		p.refuse(w, r, err)
 		return
 	}
@@ -92,9 +90,7 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w, "invalid_token", "the person has no access to this app any more")
 		return
 	}
-	info := new(oidc.UserInfo)
-	claims(info, person, app, access.Scopes)
-	answer(w, r, info)
+	answer(w, r, claims(person, app, access.Scopes))
 }
 
 // unauthorized says how to present a token, and what was wrong with the one that came, if any (RFC 6750 section 3 and RFC 9449

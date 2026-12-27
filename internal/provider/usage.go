@@ -3,8 +3,6 @@ package provider
 import (
 	"errors"
 
-	"github.com/zitadel/oidc/v3/pkg/oidc"
-
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
@@ -85,14 +83,14 @@ func (f fallback) uses(app *config.App) (count, last string) {
 // weaker counts a request that really used a fallback. One that's allowed but never used can go.
 func (p *Provider) weaker(app *config.App, f fallback) {
 	count, last := f.uses(app)
-	p.storage.events.Use(count)
-	p.storage.events.Now(last)
+	p.events.Use(count)
+	p.events.Now(last)
 }
 
 // signedIn counts a sign-in that an app finished.
 func (p *Provider) signedIn(app *config.App, request *Request, sent *proof) {
 	pushed, pkce := request.Pushed != "", request.Challenge != ""
-	p.storage.events.Use(signIns(app, pushed, pkce, sent != nil))
+	p.events.Use(signIns(app, pushed, pkce, sent != nil))
 	if !pushed {
 		p.weaker(app, withoutPAR)
 	}
@@ -101,7 +99,7 @@ func (p *Provider) signedIn(app *config.App, request *Request, sent *proof) {
 	}
 }
 
-// reason is why this server refused an app. As an error's parent it goes to the log, and never to the app.
+// reason is why this server refused an app. As an error's cause it goes to the log, and never to the app.
 type reason string
 
 // Error returns the reason as it's counted.
@@ -143,11 +141,12 @@ var reasons = []reason{
 }
 
 // because gives an error its reason. Without an error, it's only to be counted.
-func because(why reason, err *oidc.Error) error {
+func because(why reason, err *Error) error {
 	if err == nil {
 		return why
 	}
-	return err.WithParent(why)
+	err.why = why
+	return err
 }
 
 // refusals counts what an app was refused, by reason.
@@ -157,35 +156,35 @@ func refusals(app string, why reason) string {
 
 // count counts a refusal. id is what the request says, so it counts only if it's an app here.
 func (p *Provider) count(id string, err error) {
-	if p.storage.config.App(id) == nil {
+	if p.config.App(id) == nil {
 		id = ""
 	}
-	var known *oidc.Error
+	var known *Error
 	why := other
 	switch {
 	case errors.As(err, &why):
 	case errors.Is(err, store.ErrBusy):
 		why = busy
 	case errors.As(err, &known):
-		switch known.ErrorType {
-		case oidc.InvalidRequest:
+		switch known.Code {
+		case invalidRequest, unauthorizedClient, loginRequired, requestNotSupported:
 			why = badRequest
-		case oidc.InvalidGrant:
+		case invalidGrant:
 			why = badGrant
-		case oidc.InvalidScope:
+		case invalidScope:
 			why = badScope
 		}
 	}
-	p.storage.events.Use(refusals(id, why))
+	p.events.Use(refusals(id, why))
 }
 
 // declare lists every series at zero.
 func (p *Provider) declare() {
-	events := p.storage.events
+	events := p.events
 	for _, why := range reasons {
 		events.Declare(refusals("", why))
 	}
-	for _, app := range p.storage.config.Apps {
+	for _, app := range p.config.Apps {
 		for _, why := range reasons {
 			events.Declare(refusals(app.ID, why))
 		}

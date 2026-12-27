@@ -68,10 +68,7 @@ func (s *Server) prepare() error {
 	if err != nil {
 		return err
 	}
-	apps, err := provider.New(s.config, s.store, s.events)
-	if err != nil {
-		return err
-	}
+	apps := provider.New(s.config, s.store, s.events)
 	pages := &web.Server{Config: s.config, Store: s.store, Passkeys: passkeys, Provider: apps, Peers: s.peers, Events: s.events, Version: Version}
 	if s.Public, err = pages.Handler(); err != nil {
 		return err

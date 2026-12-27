@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/zitadel/oidc/v3/pkg/oidc"
-
 	"github.com/justin13888/symbolon/internal/store"
 )
 
@@ -17,12 +15,12 @@ const revocation = "/oauth/revoke"
 
 // introspectPerson says what a person's access token is worth to app, or returns ErrNotFound.
 func (p *Provider) introspectPerson(ctx context.Context, token, app string) (about Introspection, err error) {
-	g, err := p.storage.store.ByToken(ctx, token)
+	g, err := p.store.ByToken(ctx, token)
 	if err != nil {
 		return about, err
 	}
-	client := p.storage.config.App(g.App)
-	person, err := p.storage.store.Account(ctx, g.Person)
+	client := p.config.App(g.App)
+	person, err := p.store.Account(ctx, g.Person)
 	if err != nil {
 		return about, err
 	}
@@ -31,16 +29,16 @@ func (p *Provider) introspectPerson(ctx context.Context, token, app string) (abo
 		return about, store.ErrNotFound
 	}
 	about = Introspection{
-		Active: true, App: app, Issuer: p.storage.config.Issuer, Subject: person.ID, Username: person.Username,
+		Active: true, App: app, Issuer: p.config.Issuer, Subject: person.ID, Username: person.Username,
 		Groups: person.Apps[app], Expires: g.Expires / 1000, Client: client.ID, Scope: strings.Join(g.Scopes, " "),
 	}
 	if g.Key != "" {
 		about.Type, about.Bound = "DPoP", &Bound{g.Key}
 	}
-	if slices.Contains(g.Scopes, oidc.ScopeProfile) {
+	if slices.Contains(g.Scopes, scopeProfile) {
 		about.Name, about.Attributes = person.Name, person.Attributes
 	}
-	if slices.Contains(g.Scopes, oidc.ScopeEmail) {
+	if slices.Contains(g.Scopes, scopeEmail) {
 		about.Email = person.Email
 	}
 	return about, nil
@@ -49,7 +47,7 @@ func (p *Provider) introspectPerson(ctx context.Context, token, app string) (abo
 // revoke ends what a person's access or refresh token belongs to, if it's this app's. As RFC 7009 asks, the answer is the
 // same for a token that's worth nothing. A machine's token only lasts minutes, so it's left to end.
 func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
-	ctx, db := r.Context(), p.storage.store
+	ctx, db := r.Context(), p.store
 	if err := readForm(r); err != nil {
 		p.refuse(w, r, err)
 		return
@@ -71,6 +69,6 @@ func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 		err = db.EndGrant(ctx, g.ID)
 	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		p.refuse(w, r, oidc.ErrServerError().WithParent(err))
+		p.refuse(w, r, failure(err))
 	}
 }

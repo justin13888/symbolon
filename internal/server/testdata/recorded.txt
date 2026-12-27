@@ -164,22 +164,22 @@ GET /authorize max_age=3600
 GET /authorize max_age=-1
   400
   Content-Type: text/plain; charset=utf-8
-  ErrorType=invalid_request Description=cannot parse auth request Parent=schema: error converting value for "max_age"
+  cannot parse auth request
 
 GET /authorize max_age=x
   400
   Content-Type: text/plain; charset=utf-8
-  ErrorType=invalid_request Description=cannot parse auth request Parent=schema: error converting value for "max_age"
+  cannot parse auth request
 
 GET /authorize max_age=99999999999999999999
   400
   Content-Type: text/plain; charset=utf-8
-  ErrorType=invalid_request Description=cannot parse auth request Parent=schema: error converting value for "max_age"
+  cannot parse auth request
 
 GET /authorize max_age=x scope=
   400
   Content-Type: text/plain; charset=utf-8
-  ErrorType=invalid_request Description=cannot parse auth request Parent=schema: error converting value for "max_age"
+  cannot parse auth request
 
 GET /authorize response_mode=
   302
@@ -359,22 +359,22 @@ GET /authorize -scope SCOPE=openid
 GET /authorize redirect_uri=https://evil.example.com/
   400
   Content-Type: text/plain; charset=utf-8
-  the redirect_uri isn't one of the app's
+  The requested redirect_uri is missing in the client configuration. If you have any questions, you may contact the administrator of the application.
 
 GET /authorize redirect_uri=https://evil.example.com/ max_age=x
   400
   Content-Type: text/plain; charset=utf-8
-  the redirect_uri isn't one of the app's
+  cannot parse auth request
 
 GET /authorize -redirect_uri
   400
   Content-Type: text/plain; charset=utf-8
-  the redirect_uri isn't one of the app's
+  The redirect_uri is missing in the request. Please ensure it is added to the request. If you have any questions, you may contact the administrator of the application.
 
 GET /authorize redirect_uri=
   400
   Content-Type: text/plain; charset=utf-8
-  the redirect_uri isn't one of the app's
+  The redirect_uri is missing in the request. Please ensure it is added to the request. If you have any questions, you may contact the administrator of the application.
 
 GET /authorize response_type=x scope= prompt=none login id_token_hint=x
   302
@@ -404,17 +404,17 @@ GET /authorize client_id=nobody
 GET /authorize -client_id
   400
   Content-Type: text/plain; charset=utf-8
-  auth request is missing client_id
+  unable to retrieve client by id
 
 GET /authorize -client_id -redirect_uri
   400
   Content-Type: text/plain; charset=utf-8
-  auth request is missing client_id
+  unable to retrieve client by id
 
 GET /authorize client_id=nobody -redirect_uri
   400
   Content-Type: text/plain; charset=utf-8
-  auth request is missing redirect_uri
+  unable to retrieve client by id
 
 GET /authorize redirect_uri=https://notes.example.com:8443/callback
   400
@@ -479,12 +479,12 @@ GET /authorize client_id=phone redirect_uri=http://127.0.0.1/
 GET /authorize client_id=phone redirect_uri=http://127.0.0.1:49152/?x=1
   400
   Content-Type: text/plain; charset=utf-8
-  the redirect_uri isn't one of the app's
+  The requested redirect_uri is missing in the client configuration. If you have any questions, you may contact the administrator of the application.
 
 GET /authorize client_id=phone redirect_uri=http://localhost:49152/
   400
   Content-Type: text/plain; charset=utf-8
-  the redirect_uri isn't one of the app's
+  The requested redirect_uri is missing in the client configuration. If you have any questions, you may contact the administrator of the application.
 
 GET /authorize client_id=phone redirect_uri=com.example.phone:/callback
   302
@@ -505,7 +505,7 @@ GET /authorize client_id=phone redirect_uri=com.example.phone:/callback response
 GET /authorize client_id=phone redirect_uri=com.example.phone:/other
   400
   Content-Type: text/plain; charset=utf-8
-  the redirect_uri isn't one of the app's
+  The requested redirect_uri is missing in the client configuration. If you have any questions, you may contact the administrator of the application.
 
 GET /authorize client_id=phone redirect_uri=http://127.0.0.1:49152/ -code_challenge -code_challenge_method
   302
@@ -513,9 +513,10 @@ GET /authorize client_id=phone redirect_uri=http://127.0.0.1:49152/ -code_challe
   Location: http://127.0.0.1:49152/?error=invalid_request&error_description=code_challenge+is+required&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize client_id=phone redirect_uri=http://phone.localhost:8000/
-  400
-  Content-Type: text/plain; charset=utf-8
-  This client's redirect_uri is http and is not allowed. If you have any questions, you may contact the administrator of the application.
+  302
+  Content-Type: text/html; charset=utf-8
+  Location: /login?request=<26 random letters>
+  stored: {"app":"phone","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"http://phone.localhost:8000/","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize client_id=phone redirect_uri=http://phone.localhost:8001/
   400
@@ -1118,12 +1119,12 @@ POST /oauth/par dpop_jkt=some-key
 GET /authorize/callback
   400
   Content-Type: text/plain; charset=utf-8
-  auth request callback is missing id
+  this sign-in has expired, or began in another browser
 
 GET /authorize/callback
   400
   Content-Type: text/plain; charset=utf-8
-  ErrorType=invalid_request Description=this sign-in has expired, or began in another browser
+  this sign-in has expired, or began in another browser
 
 GET /login
   302
@@ -1493,11 +1494,9 @@ POST /oauth/introspect token=<52 random letters>
 
 POST /oauth/revoke token=<52 random letters>
   200
-  Content-Type: text/plain; charset=utf-8
 
 POST /oauth/revoke client_id=phone token=<52 random letters>
   200
-  Content-Type: text/plain; charset=utf-8
 
 POST /oauth/introspect token=<52 random letters>
   200
