@@ -1,10 +1,12 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,18 +60,27 @@ func putAccount(ctx context.Context, tx *sql.Tx, a accounts.Account) error {
 	return err
 }
 
-// CreateMachineToken records that a machine proved a secret, to use one app.
-func (s *Store) CreateMachineToken(ctx context.Context, account, secret, app string, length time.Duration) (string, error) {
+// CreateMachineToken records that a machine proved a secret, to use one app. It refuses one more than most that haven't expired, and ends
+// none of them early.
+func (s *Store) CreateMachineToken(ctx context.Context, account, secret, app string, length time.Duration, most int) (string, error) {
 	token := NewToken()
-	err := s.machines.take(func() error {
-		return one(s.db.ExecContext(ctx, `INSERT INTO machine_tokens (id, account, secret, app, expires)
-			SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE person = ?)`,
-			hash(token), account, secret, app, now()+length.Milliseconds(), account))
+	return token, s.machines.take(func() error {
+		return s.tx(ctx, func(tx *sql.Tx) error {
+			if out, err := blocked(ctx, tx); err != nil || slices.Contains(out, account) {
+				return cmp.Or(err, ErrBlocked)
+			}
+			var held int
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM machine_tokens WHERE account = ? AND expires > ?", account, now()).Scan(&held); err != nil {
+				return err
+			}
+			if held >= most {
+				return ErrTokens
+			}
+			_, err := tx.ExecContext(ctx, "INSERT INTO machine_tokens (id, account, secret, app, expires) VALUES (?, ?, ?, ?, ?)",
+				hash(token), account, secret, app, now()+length.Milliseconds())
+			return err
+		})
 	})
-	if errors.Is(err, ErrNotFound) {
-		return "", ErrBlocked
-	}
-	return token, err
 }
 
 // MachineToken returns the account behind a live token for app, and when the token ends. The secret that it was given for must still work at

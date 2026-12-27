@@ -85,6 +85,7 @@ redirect_uris = ["https://notes.example.com/callback"]
 		{"a long session", `session = "12h"`, `session = "25h"`, "allow_long_session"},
 		{"an app's long session", `name = "Notes"`, "name = \"Notes\"\nsession = \"25h\"", "allow_long_session"},
 		{"a long session allowed elsewhere", `name = "Notes"`, "name = \"Notes\"\nallow_long_session = true\n[[app]]\nid = \"b\"\nsession = \"25h\"", "allow_long_session"},
+		{"no tokens", `rp_id`, "machine_tokens = 0\nrp_id", "machine_tokens must be at least 1"},
 		{"a proxy without a range", `rp_id`, "trusted_proxies = [\"10.0.0.1\"]\nrp_id", "no '/'"},
 		{"everyone is a proxy", `rp_id`, "trusted_proxies = [\"10.0.0.1/32\", \"::/0\"]\nrp_id", "is everyone"},
 		{"plain http", "https://auth", "http://auth", "must use https"},

@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -329,6 +330,51 @@ func TestRefusedMachineSaysWhyInTheLogOnly(t *testing.T) {
 	s.machine(t, "backup", testkit.Secret, "notes")
 	if got := out.String(); !strings.Contains(got, `"event":"app_opened","person":"3","app":"notes","secret":"`+testkit.Accounts()[2].Secrets[0].Name()+`"`) {
 		t.Errorf("which secret was used isn't told: %s", got)
+	}
+}
+
+// A machine that asks without end, or whoever has its secret, gets no more tokens at once than the limit, and loses none that it has.
+func TestTokensOfAMachineAreLimited(t *testing.T) {
+	c := testkit.Servers(t, 1)[0]
+	if c.MachineTokens != 100 {
+		t.Errorf("it's %d without a setting", c.MachineTokens)
+	}
+	c.MachineTokens = 3
+	s := &site{run(t, c), c}
+	s.seed(t)
+	other := testkit.Accounts()[2]
+	other.ID, other.Username = "4", "other"
+	s.learn(t, facts.Line{Purpose: facts.SetAccount, Account: &other})
+	out := logged(t)
+	var wait sync.WaitGroup
+	given := make(chan tokens, 8)
+	for range cap(given) {
+		wait.Go(func() { given <- s.machine(t, "backup", testkit.Secret, "notes") })
+	}
+	wait.Wait()
+	close(given)
+	var kept []string
+	for one := range given {
+		if one.Access != "" {
+			kept = append(kept, one.Access)
+		} else if one.Error != "access_denied" {
+			t.Errorf("got %+v", one)
+		}
+	}
+	if len(kept) != 3 || strings.Count(out.String(), `"event":"machine_refused","person":"3","reason":"too_many_tokens"`) != 5 {
+		t.Errorf("%d at once, and it says %s", len(kept), out)
+	}
+	for _, token := range kept {
+		if _, about := s.introspect(t, "notes", testkit.Secret, token); about["active"] != true {
+			t.Error("an older one ended early")
+		}
+	}
+	if s.machine(t, "other", testkit.Secret, "notes").Access == "" {
+		t.Error("another machine is held up")
+	}
+	s.write(t, "UPDATE machine_tokens SET expires = 1 WHERE account = '3' AND rowid = (SELECT min(rowid) FROM machine_tokens WHERE account = '3')")
+	if s.machine(t, "backup", testkit.Secret, "notes").Access == "" || s.machine(t, "backup", testkit.Secret, "notes").Access != "" {
+		t.Error("one that expired leaves room for one more")
 	}
 }
 

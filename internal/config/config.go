@@ -38,9 +38,11 @@ type Config struct {
 	InternalListen   string `toml:"internal_listen"`
 	// TrustedProxies are the only peers whose X-Forwarded-For is believed.
 	TrustedProxies []netip.Prefix `toml:"trusted_proxies"`
-	Database       string         `toml:"database"`
-	SigningFiles   []string       `toml:"signing_keys"`
-	Brand          Brand          `toml:"brand"`
+	// MachineTokens is how many unexpired tokens each machine may have here.
+	MachineTokens int      `toml:"machine_tokens"`
+	Database      string   `toml:"database"`
+	SigningFiles  []string `toml:"signing_keys"`
+	Brand         Brand    `toml:"brand"`
 	// LineKeyText is the public half of the line key, which decides who gets in here.
 	LineKeyText string  `toml:"line_key"`
 	Portal      *Portal `toml:"portal"`
@@ -219,7 +221,7 @@ func LoadWithoutKeys(path string) (*Config, error) { return load(path, true) }
 
 // load does the work of both.
 func load(path string, withoutKeys bool) (*Config, error) {
-	c := &Config{Listen: ":8080", InternalListen: ":9090", withoutKeys: withoutKeys}
+	c := &Config{Listen: ":8080", InternalListen: ":9090", MachineTokens: 100, withoutKeys: withoutKeys}
 	text, err := os.ReadFile(path) //nolint:gosec // the path is the deploy's own setting
 	if err != nil {
 		return nil, err
@@ -308,6 +310,9 @@ func (c *Config) checkServer() error {
 		if proxies.Bits() == 0 {
 			fail("trusted_proxies: %s is everyone", proxies)
 		}
+	}
+	if c.MachineTokens < 1 {
+		fail("machine_tokens must be at least 1")
 	}
 	if c.Database == "" {
 		fail("database is required")

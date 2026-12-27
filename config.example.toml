@@ -17,8 +17,11 @@ listen = ":8080"
 # Health and metrics. Never expose it.
 internal_listen = ":9090"
 # Where the proxy in front connects from. Security events then log the address it names in X-Forwarded-For, and the
-# proxy's own otherwise.
+# proxy's own otherwise. It's also what a machine's account is held to, if that lists addresses: without this, all machines come from the proxy.
 trusted_proxies = ["10.0.0.1/32"]
+# How many tokens each machine may have at once that haven't expired. One lasts ten minutes, so this allows a new one every six seconds. Beyond it,
+# a machine gets none until one ends, and the event says so.
+machine_tokens = 100
 # The key that decides who gets in, the same on every server. `symbolon keygen hybrid` makes the private half, which no server ever has, and
 # `symbolon public` prints this one.
 line_key = "symbolon-public-v1.…"

@@ -68,7 +68,7 @@ func TestShortBlockEndsSessionsElsewhere(t *testing.T) {
 	tell(t, a, b)
 	must[string](t)(b.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
 	kept := must[string](t)(b.CreateSession(ctx, browser, "2", []byte("b"), "", false, "", hour))
-	token := must[string](t)(b.CreateMachineToken(ctx, "3", testkit.Accounts()[2].Secrets[0].Hash, "notes", hour))
+	token := must[string](t)(b.CreateMachineToken(ctx, "3", testkit.Accounts()[2].Secrets[0].Hash, "notes", hour, 100))
 	for _, id := range []string{"1", "3"} {
 		check(t, a.Block(ctx, id), nil)
 		unblock(t, a, id)

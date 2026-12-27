@@ -73,6 +73,14 @@ func (s *site) use(t *testing.T, l facts.Line) {
 	}
 }
 
+// learn has the server learn a line that was signed elsewhere, or by an earlier version, which no portal checks.
+func (s *site) learn(t *testing.T, l facts.Line) {
+	t.Helper()
+	if err := s.store.Learn(t.Context(), []facts.Line{testkit.Sign(t, l)}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // approve signs what waits, as `symbolon approve` does, and returns how much that was.
 func (s *site) approve(t *testing.T) int {
 	t.Helper()

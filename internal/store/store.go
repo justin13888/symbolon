@@ -24,6 +24,7 @@ var (
 	ErrTooFew   = errors.New("the last two passkeys can't be removed")
 	ErrTooLong  = errors.New("too long to store")
 	ErrBusy     = errors.New("too many at once")
+	ErrTokens   = errors.New("the machine has as many tokens as it may")
 	ErrTaken    = errors.New("another account has this username or email, or this one is of the other kind")
 	ErrOlder    = errors.New("older than what's stored")
 	ErrPending  = errors.New("another change of this account waits for approval")

@@ -37,9 +37,14 @@ func (p *Provider) machineToken(w http.ResponseWriter, r *http.Request) {
 		refuse(refusal(accessDenied, "audience must be the ID of an app this account may use"))
 		return
 	}
-	token, err := db.CreateMachineToken(ctx, machine.ID, secret.Hash, app, tokenLifetime)
+	token, err := db.CreateMachineToken(ctx, machine.ID, secret.Hash, app, tokenLifetime, p.config.MachineTokens)
 	if errors.Is(err, store.ErrBlocked) {
 		refuse(refusal(accessDenied, "this account is blocked"))
+		return
+	}
+	if errors.Is(err, store.ErrTokens) {
+		p.events.Record(ctx, telemetry.MachineRefused, "person", machine.ID, "reason", tooManyTokens, "secret", secret.Name())
+		refuse(refusal(accessDenied, "this machine has as many tokens as it may. Use each until it ends"))
 		return
 	}
 	if errors.Is(err, store.ErrBusy) {
@@ -62,6 +67,7 @@ const (
 	secretEnded     = "ended"
 	secretElsewhere = "for_another_server"
 	fromElsewhere   = "from_another_address"
+	tooManyTokens   = "too_many_tokens"
 )
 
 // machine returns the machine that a request names, the secret that it sent, and why that doesn't prove it, or nothing. Neither the account
