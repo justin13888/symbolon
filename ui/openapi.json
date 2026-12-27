@@ -955,6 +955,12 @@
           "email": {
             "type": "string"
           },
+          "from": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "id": {
             "type": "string"
           },
@@ -1006,6 +1012,12 @@
           },
           "hash": {
             "type": "string"
+          },
+          "servers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [

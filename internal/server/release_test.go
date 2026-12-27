@@ -76,7 +76,7 @@ func next(t *testing.T) string {
 	const field = "	Email    string `json:\"email,omitempty\" toml:\"email,omitempty\"`\n"
 	return build(t, "v0.8.0",
 		[3]string{"../accounts/accounts.go", field, field + "	Colour string `json:\"colour,omitempty\" toml:\"colour,omitempty\"`\n"},
-		[3]string{"../facts/reads.go", "var Features []Feature\n", "var Features = []Feature{{\"colour\", func(l *Line) bool { return l.Account != nil && l.Account.Colour != \"\" }}}\n"},
+		[3]string{"../facts/reads.go", "	{Restricted, (*Line).restricts},\n", "	{Restricted, (*Line).restricts},\n	{\"colour\", func(l *Line) bool { return l.Account != nil && l.Account.Colour != \"\" }},\n"},
 		[3]string{"../approve/approve.go", `{"email", ascii(a.Email)},`, `{"email", ascii(a.Email)}, {"colour", ascii(a.Colour)},`})
 }
 

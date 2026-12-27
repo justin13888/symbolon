@@ -43,7 +43,7 @@ func FuzzMessage(f *testing.F) {
 	session := `{"id":"s","person":"1","passkey":"0123456789abcdef","agent":"Firefox on Linux","apps":["notes"],"created":1,"used":1}`
 	for _, seed := range []string{
 		`{}`, `{"hash":"x"}`, `{"told":true,"refusals":[` + block + `]}`, `{"told":true,"refusals":[{"kind":"passkey","account":"2","id":"x"}]}`,
-		`{"told":true,"lines":["symbolon-line-v2.e30.e30"],"later":["symbolon-line-v3.e30.e30"]}`,
+		`{"told":true,"lines":["symbolon-line-v2.e30.e30"],"later":["symbolon-line-v4.e30.e30"]}`,
 		`{"end":["s"],"sessions":[` + session + `],"wait":"` + testkit.BlockID("w") + `"}`,
 	} {
 		f.Add([]byte(seed))

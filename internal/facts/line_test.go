@@ -44,13 +44,13 @@ func TestVerify(t *testing.T) {
 		{"unsigned", domain, parts[0] + "." + parts[1] + ".", ErrMalformed},
 		{"an older version", domain, "symbolon-line-v1." + parts[1] + "." + parts[2], ErrMalformed},
 		{"empty", domain, "", ErrMalformed},
-		{"a later version", domain, later(key, "symbolon-line-v3"), ErrLater},
+		{"a later version", domain, later(key, "symbolon-line-v4"), ErrLater},
 		{"one much later", domain, later(key, "symbolon-line-v120"), ErrLater},
-		{"a later version by another key", domain, later(other, "symbolon-line-v3"), ErrLaterUnsigned},
-		{"our signature with a later version", domain, "symbolon-line-v3." + parts[1] + "." + parts[2], ErrLaterUnsigned},
-		{"a later version in another scheme", domain, "symbolon-line-v3.AAAA.AAAA", ErrLaterUnsigned},
-		{"a later version in another form", domain, "symbolon-line-v3.?", ErrLaterUnsigned},
-		{"a later version in no form", domain, "symbolon-line-v3", ErrLaterUnsigned},
+		{"a later version by another key", domain, later(other, "symbolon-line-v4"), ErrLaterUnsigned},
+		{"our signature with a later version", domain, "symbolon-line-v4." + parts[1] + "." + parts[2], ErrLaterUnsigned},
+		{"a later version in another scheme", domain, "symbolon-line-v4.AAAA.AAAA", ErrLaterUnsigned},
+		{"a later version in another form", domain, "symbolon-line-v4.?", ErrLaterUnsigned},
+		{"a later version in no form", domain, "symbolon-line-v4", ErrLaterUnsigned},
 		{"no version", domain, later(key, "symbolon-line-v"), ErrMalformed},
 		{"a version with a sign", domain, later(key, "symbolon-line-v+3"), ErrMalformed},
 		{"a version with a zero", domain, later(key, "symbolon-line-v03"), ErrMalformed},
@@ -70,6 +70,48 @@ func TestVerify(t *testing.T) {
 				t.Errorf("wrong content: %+v", got)
 			}
 		})
+	}
+}
+
+// What restricts a machine goes in a line that 0.6 refuses, also in a baseline. In one that it would take, it counts for nobody.
+func TestRestrictionsTakeANewerLine(t *testing.T) {
+	key, _ := hybrid.GenerateKey()
+	_, secret := accounts.NewSecret(time.Now().Add(time.Hour))
+	plain := accounts.Account{ID: "3", Username: "backup", Name: "Backup", Machine: true, Secrets: []accounts.Secret{secret}}
+	from, at := plain, plain
+	from.From = []string{accounts.Anywhere}
+	secret.Servers = []string{"auth.example.com"}
+	at.Secrets = []accounts.Secret{secret}
+	for name, tt := range map[string]struct {
+		account accounts.Account
+		format  string
+	}{"neither": {plain, version}, "where it calls from": {from, Restricted}, "where a secret works": {at, Restricted}} {
+		for _, l := range []Line{{Purpose: SetAccount, Account: &tt.account}, {Purpose: Baseline, Baseline: &List{Accounts: []accounts.Account{tt.account}}}} {
+			l.Audience = domain
+			signed, err := Sign(key, l, time.Now(), 0, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			format, rest, _ := strings.Cut(signed.Text, ".")
+			got, err := Verify(key.Public(), domain, signed.Text)
+			if format != tt.format || err != nil || got.Content() != signed.Content() || len(Needs(*got)) != strings.Count(format, "3") {
+				t.Errorf("%s, %s: a line of %s: %+v, %v", name, l.Purpose, format, got, err)
+			}
+			if read, err := Read(signed.Text); err != nil || read.Content() != signed.Content() {
+				t.Errorf("%s, %s: read again: %v", name, l.Purpose, err)
+			}
+			if format == version {
+				continue
+			}
+			content, _, _ := strings.Cut(rest, ".")
+			payload, _ := encoding.DecodeString(content)
+			signature, _ := key.Sign(version, payload)
+			for _, second := range []string{encoding.EncodeToString(signature), rest[len(content)+1:]} {
+				if got, err := Verify(key.Public(), domain, version+"."+content+"."+second); err == nil {
+					t.Errorf("%s, %s: in an older line it counts: %+v", name, l.Purpose, got)
+				}
+			}
+		}
 	}
 }
 

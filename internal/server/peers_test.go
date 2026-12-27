@@ -509,7 +509,7 @@ func TestChangeIsWithheldFromAnOlderApprover(t *testing.T) {
 	if whole, withheld := seen(old); whole != 1 || withheld != 1 || len(old.Accounts) != 2 || len(old.Passkeys) != 0 || !slices.Equal(old.Needs, []string{name}) {
 		t.Errorf("an older one gets %+v", old)
 	}
-	if whole, withheld := seen(now); whole != 2 || withheld != 0 || len(now.Accounts) != 3 || len(now.Passkeys) == 0 || len(now.Reads) != 2 {
+	if whole, withheld := seen(now); whole != 2 || withheld != 0 || len(now.Accounts) != 3 || len(now.Passkeys) == 0 || len(now.Reads) != 3 {
 		t.Errorf("a newer one gets %+v", now)
 	}
 

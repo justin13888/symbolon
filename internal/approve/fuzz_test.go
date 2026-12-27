@@ -60,7 +60,7 @@ func FuzzRequest(f *testing.F) {
 		start + `{"purpose":"add-passkey","who":"2","passkey":{"id":"eA==","person":"2","name":"x  y","credential":"{\"id\":\"eA==\",\"publicKey\":\"eA==\"}","created":1}}}]}`,
 		start + `{"purpose":"start-over","who":"2","passkey":{"id":"eA==","person":"2","credential":"{\"id\":\"eA==\",\"publicKey\":\"eA==\"}"}}}],"refusals":[{"kind":"block","account":"2","id":"` + testkit.BlockID("x") + `"}],"blocks":[{"kind":"block","account":"2","id":"` + testkit.BlockID("x") + `","at":1}]}`,
 		start + `{"purpose":"unblock","who":"2"}}],"refusals":[{"kind":"block","account":"2","id":"` + testkit.BlockID("x") + `"}]}`,
-		start + `{"purpose":"remove-account","who":"2"}}],"lines":["symbolon-line-v3.e30.e30","x"]}`,
+		start + `{"purpose":"remove-account","who":"2"}}],"lines":["symbolon-line-v4.e30.e30","x"]}`,
 	} {
 		f.Add(seed)
 	}

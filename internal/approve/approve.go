@@ -393,10 +393,28 @@ func rows(a *accounts.Account) []row {
 	for _, name := range slices.Sorted(maps.Keys(a.Attributes)) {
 		all = append(all, row{"attribute " + ascii(name), show(a.Attributes[name])})
 	}
+	if a.Machine {
+		all = append(all, row{"calls from", places(a.From, "ANYWHERE", a.Open())})
+	}
 	for _, s := range a.Secrets {
-		all = append(all, row{"secret " + ascii(s.Hash), "until " + s.Expires.UTC().Format(time.RFC3339)})
+		all = append(all, row{"secret " + ascii(s.Hash), "until " + s.Expires.UTC().Format(time.RFC3339) + ", at " + places(s.Servers, "EVERY SERVER", len(s.Servers) == 0)})
 	}
 	return all
+}
+
+// places lists where something is allowed, or says in capitals that it's everywhere, and whether that was chosen.
+func places(named []string, all string, open bool) string {
+	if open && len(named) == 0 {
+		return all + ", since it doesn't say"
+	}
+	if open {
+		return all
+	}
+	quoted := make([]string, len(named))
+	for i, name := range named {
+		quoted[i] = ascii(name)
+	}
+	return strings.Join(quoted, ", ")
 }
 
 // yes writes a choice.

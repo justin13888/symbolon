@@ -216,7 +216,7 @@ func (s *Store) way(ctx context.Context, steps int) (from, back string, err erro
 			return "", "", err
 		}
 	}
-	if needs <= to.steps && !known.Partial() {
+	if needs <= to.steps && !known.Partial() && len(facts.Needs(known.Lines...)) == 0 { // 0.6 can read nothing that came later
 		back = to.name
 	}
 	return from, back, nil

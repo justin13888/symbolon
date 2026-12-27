@@ -10,7 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -30,6 +32,9 @@ type Account struct {
 	// Machine accounts sign in with a secret, and have no passkeys or pages.
 	Machine bool     `json:"machine,omitempty" toml:"machine,omitempty"`
 	Secrets []Secret `json:"secrets,omitempty" toml:"secrets,omitempty"`
+	// From lists the addresses and networks that a machine calls from, or holds only Anywhere. One that was signed before 0.7 says nothing,
+	// which means the same.
+	From []string `json:"from,omitempty" toml:"from,omitempty"`
 	// Apps maps each app the account may use to its groups in it.
 	Apps map[string][]string `json:"apps,omitempty" toml:"apps,omitempty"`
 	// Attributes are told to every app the account uses.
@@ -62,6 +67,26 @@ type Secret struct {
 	// Hash is the secret's SHA-256 in hex. The secret is random and long, so its hash may be seen.
 	Hash    string    `json:"hash" toml:"hash"`
 	Expires time.Time `json:"expires" toml:"expires"`
+	// Servers names those it works at, each as its issuer does without "https://". One that was signed before 0.7 names none, and works at all.
+	Servers []string `json:"servers,omitempty" toml:"servers,omitempty"`
+}
+
+// Anywhere is what From says in place of addresses. It has to be said, so that nobody leaves a machine open by forgetting.
+const Anywhere = "anywhere"
+
+// serverName is how a server's name must look. It bounds what's shown, and says nothing of whether there's such a server.
+var serverName = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$`)
+
+// network reads an address or a network. It refuses what would match otherwise than it reads, or never.
+func network(text string) (netip.Prefix, error) {
+	all, err := netip.ParsePrefix(text) // which takes no zone
+	if one, bad := netip.ParseAddr(text); bad == nil && one.Zone() == "" {
+		all, err = one.Prefix(one.BitLen())
+	}
+	if err != nil || all != all.Masked() || all.Bits() == 0 || all.Addr().Is4In6() {
+		return all, errors.New("not an address or network")
+	}
+	return all, nil
 }
 
 // Identifier is how IDs and usernames must look. Neither can be mistaken for an email, or needs escaping anywhere.
@@ -85,6 +110,15 @@ func (a *Account) Check() error {
 		fail("only a machine has secrets")
 	case a.Machine && (a.Email != "" || a.Admin):
 		fail("a machine has no email and can't be an admin")
+	case !a.Machine && len(a.From) > 0:
+		fail("only a machine says where it calls from")
+	}
+	if !slices.Equal(a.From, []string{Anywhere}) {
+		for _, text := range a.From {
+			if _, err := network(text); err != nil {
+				fail(fmt.Sprintf("%.50q must be an address, or a network such as 192.0.2.0/24. For all there are, from must hold only %q", text, Anywhere))
+			}
+		}
 	}
 	seen := map[string]bool{}
 	for _, s := range a.Secrets {
@@ -94,6 +128,9 @@ func (a *Account) Check() error {
 		seen[s.Hash] = true
 		if raw, err := hex.DecodeString(s.Hash); err != nil || len(raw) != sha256.Size || s.Expires.IsZero() {
 			fail("each secret needs the hash and end that `symbolon keygen secret` prints")
+		}
+		if slices.ContainsFunc(s.Servers, func(name string) bool { return !serverName.MatchString(name) }) {
+			fail("a secret names each server as its issuer does, without https://")
 		}
 	}
 	if raw, err := json.Marshal(a); err != nil || len(raw) > maxSize {
@@ -111,28 +148,50 @@ func (a *Account) CanUse(app string) bool {
 // NewSecret returns a secret for a machine, and what its account keeps of it.
 func NewSecret(expires time.Time) (string, Secret) {
 	text := rand.Text() + rand.Text()
-	return text, Secret{hash(text), expires.UTC().Truncate(time.Second)}
+	return text, Secret{Hash: hash(text), Expires: expires.UTC().Truncate(time.Second)}
 }
 
-// Secret returns the hash of the secret that text is, if it hasn't ended. Comparing takes the same time for any text.
-func (a *Account) Secret(text string) (string, bool) {
-	sum, found := hash(text), ""
-	for _, s := range a.Secrets {
-		if subtle.ConstantTimeCompare([]byte(s.Hash), []byte(sum)) == 1 && a.HasSecret(sum) {
-			found = sum
+// Secret returns the secret that text is, whether or not it still works, or nil. Comparing takes the same time for any text.
+func (a *Account) Secret(text string) (found *Secret) {
+	sum := hash(text)
+	for i := range a.Secrets {
+		if subtle.ConstantTimeCompare([]byte(a.Secrets[i].Hash), []byte(sum)) == 1 {
+			found = &a.Secrets[i]
 		}
 	}
-	return found, found != ""
+	return found
 }
 
-// HasSecret reports whether the account still has the secret with this hash, and it hasn't ended.
-func (a *Account) HasSecret(sum string) bool {
-	for _, s := range a.Secrets {
-		if s.Hash == sum && time.Now().Before(s.Expires) {
-			return true
-		}
-	}
-	return false
+// HasSecret reports whether the account still has the secret with this hash, it hasn't ended, and it's for this server.
+func (a *Account) HasSecret(sum, server string) bool {
+	return slices.ContainsFunc(a.Secrets, func(s Secret) bool { return s.Hash == sum && !s.Ended() && s.WorksAt(server) })
+}
+
+// Ended reports whether the secret's time is over.
+func (s *Secret) Ended() bool { return !time.Now().Before(s.Expires) }
+
+// WorksAt reports whether the secret is for this server.
+func (s *Secret) WorksAt(server string) bool {
+	return len(s.Servers) == 0 || slices.Contains(s.Servers, server)
+}
+
+// Name is what people and logs call the secret. It's the start of its hash, so it gives nothing away.
+func (s *Secret) Name() string { return s.Hash[:min(12, len(s.Hash))] }
+
+// Restricted reports whether the account says anything that a version before 0.7 would ignore, and so let a machine in that it keeps out.
+func (a *Account) Restricted() bool {
+	return len(a.From) > 0 || slices.ContainsFunc(a.Secrets, func(s Secret) bool { return len(s.Servers) > 0 })
+}
+
+// Open reports whether the machine may call from anywhere, whether it says so or nothing.
+func (a *Account) Open() bool { return len(a.From) == 0 || slices.Equal(a.From, []string{Anywhere}) }
+
+// CallsFrom reports whether the machine may call from this address. One that isn't known is in no network.
+func (a *Account) CallsFrom(client netip.Addr) bool {
+	return a.Open() || slices.ContainsFunc(a.From, func(text string) bool {
+		all, err := network(text)
+		return err == nil && all.Contains(client)
+	})
 }
 
 // hash is what an account keeps of a secret.

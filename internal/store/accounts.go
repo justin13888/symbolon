@@ -72,8 +72,9 @@ func (s *Store) CreateMachineToken(ctx context.Context, account, secret, app str
 	return token, err
 }
 
-// MachineToken returns the account behind a live token for app, and when the token ends.
-func (s *Store) MachineToken(ctx context.Context, token, app string) (*accounts.Account, int64, error) {
+// MachineToken returns the account behind a live token for app, and when the token ends. The secret that it was given for must still work at
+// this server, by its name.
+func (s *Store) MachineToken(ctx context.Context, token, app, server string) (*accounts.Account, int64, error) {
 	var id, secret string
 	var expires int64
 	if err := s.read.QueryRowContext(ctx, `SELECT account, secret, expires FROM machine_tokens
@@ -85,7 +86,7 @@ func (s *Store) MachineToken(ctx context.Context, token, app string) (*accounts.
 	if err != nil {
 		return nil, 0, err
 	}
-	if !a.HasSecret(secret) || !a.CanUse(app) {
+	if !a.HasSecret(secret, server) || !a.CanUse(app) {
 		return nil, 0, ErrNotFound
 	}
 	return a, expires, nil

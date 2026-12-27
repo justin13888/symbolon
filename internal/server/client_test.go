@@ -298,6 +298,7 @@ type tokens struct {
 	ID      string `json:"id_token"`
 	Scope   string `json:"scope"`
 	Error   string `json:"error"`
+	Why     string `json:"error_description"`
 }
 
 // token is an app calling the token endpoint. Pairs change the parameters.

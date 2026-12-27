@@ -21,8 +21,11 @@ import (
 )
 
 const (
-	// version starts every line. A new format gets the next one, by the rules in docs/peers.md.
+	// version starts a line that 0.6 can read. A new format gets the next one, by the rules in docs/peers.md.
 	version = "symbolon-line-v2"
+	// Restricted starts one that says where a machine calls from, or where its secrets work. 0.6 would ignore both, and let it in. It's also
+	// the name of that Feature.
+	Restricted = "symbolon-line-v3"
 	// MaxLater and MaxLaterSize bound the lines of later versions that a server takes from others, and the bytes of each. They can be
 	// neither understood nor forgotten.
 	MaxLater, MaxLaterSize = 64, 16 << 10
@@ -37,7 +40,7 @@ const (
 )
 
 // laterVersion matches the versions after ours, whatever they turn out to be.
-var laterVersion = regexp.MustCompile(`^symbolon-line-v([3-9]|[1-9][0-9]{1,2})$`)
+var laterVersion = regexp.MustCompile(`^symbolon-line-v([4-9]|[1-9][0-9]{1,2})$`)
 
 // Key is the public half of the line key, in whatever scheme. Verify fails unless the signature is over this message, for this purpose.
 type Key interface {
@@ -227,6 +230,12 @@ func (l *Line) Unread() bool {
 		slices.ContainsFunc(passkeys, func(p *Passkey) bool { return p.Partial })
 }
 
+// restricts reports whether an account in the line says what takes a Restricted one.
+func (l *Line) restricts() bool {
+	people, _ := l.parts()
+	return slices.ContainsFunc(people, (*accounts.Account).Restricted)
+}
+
 // Replaces reports whether the line takes the place of all that was signed about one account.
 func (l *Line) Replaces() bool { return l.Purpose == SetAccount || l.Purpose == RemoveAccount }
 
@@ -307,11 +316,15 @@ func Sign(key Signer, l Line, now time.Time, after int64, lifetime time.Duration
 	if err != nil {
 		return nil, err
 	}
-	signature, err := key.Sign(version, payload)
+	format := version
+	if l.restricts() {
+		format = Restricted
+	}
+	signature, err := key.Sign(format, payload)
 	if err != nil {
 		return nil, err
 	}
-	l.Text = version + "." + encoding.EncodeToString(payload) + "." + encoding.EncodeToString(signature)
+	l.Text = format + "." + encoding.EncodeToString(payload) + "." + encoding.EncodeToString(signature)
 	return &l, nil
 }
 
@@ -321,11 +334,14 @@ func Read(text string) (*Line, error) {
 	if err != nil {
 		return nil, err
 	}
-	if format != version {
+	if !known(format) {
 		return nil, ErrLater
 	}
-	return parse(text, payload)
+	return parse(text, format, payload)
 }
+
+// known reports whether this version can read a line's format.
+func known(format string) bool { return format == version || format == Restricted }
 
 // split decodes a line's parts. Every version has these three.
 func split(text string) (format string, payload, signature []byte, err error) {
@@ -337,16 +353,17 @@ func split(text string) (format string, payload, signature []byte, err error) {
 	switch later := laterVersion.MatchString(format); {
 	case later && broken:
 		return "", nil, nil, ErrLaterUnsigned
-	case !later && (broken || format != version || len(signature) != hybrid.SignatureSize):
+	case !later && (broken || !known(format) || len(signature) != hybrid.SignatureSize):
 		return "", nil, nil, ErrMalformed
 	}
 	return format, payload, signature, nil
 }
 
-// parse reads the content of a line of our version.
-func parse(text string, payload []byte) (*Line, error) {
+// parse reads the content of a line whose format is known here. What restricts a machine counts in no older format, since servers would
+// then differ on who gets in.
+func parse(text, format string, payload []byte) (*Line, error) {
 	var l Line
-	if json.Unmarshal(payload, &l) != nil || l.ID == "" || l.Time <= 0 || l.Check() != nil {
+	if json.Unmarshal(payload, &l) != nil || l.ID == "" || l.Time <= 0 || l.Check() != nil || format == version && l.restricts() {
 		return nil, ErrMalformed
 	}
 	l.Text = text
@@ -363,14 +380,14 @@ func Verify(key Key, audience, text string) (*Line, error) {
 	}
 	err = key.Verify(format, payload, signature)
 	switch {
-	case format != version && err != nil:
+	case !known(format) && err != nil:
 		return nil, ErrLaterUnsigned
-	case format != version:
+	case !known(format):
 		return &Line{Text: text}, ErrLater
 	case err != nil:
 		return nil, err
 	}
-	l, err := parse(text, payload)
+	l, err := parse(text, format, payload)
 	if err == nil && l.Audience != audience {
 		return nil, ErrAudience
 	}

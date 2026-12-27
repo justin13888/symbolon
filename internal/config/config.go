@@ -97,6 +97,9 @@ func (p *Peer) Name() string {
 	return strings.TrimPrefix(strings.TrimPrefix(p.Issuer, "https://"), "http://")
 }
 
+// Name is what people, the other servers and machines' secrets know this one by.
+func (c *Config) Name() string { return (&Peer{Issuer: c.Issuer}).Name() }
+
 // App is one application that signs people in here.
 type App struct {
 	ID   string `toml:"id"`

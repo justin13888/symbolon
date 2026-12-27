@@ -7,6 +7,7 @@ import (
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -74,7 +75,7 @@ func SignWith(t testing.TB, key facts.Signer, l facts.Line) facts.Line {
 // Later returns a line of a made-up later version, which nothing here can read.
 func Later(t testing.TB, key facts.Signer, content string) string {
 	t.Helper()
-	return raw(t, key, "symbolon-line-v3", content)
+	return raw(t, key, "symbolon-line-v4", content)
 }
 
 // raw signs any content as a line of any version.
@@ -107,7 +108,7 @@ func AsFeature(t testing.TB) (name string) {
 	t.Helper()
 	before := facts.Features
 	t.Cleanup(func() { facts.Features = before })
-	facts.Features = []facts.Feature{{Name: "attributes", In: func(l *facts.Line) bool { return l.Account != nil && len(l.Account.Attributes) > 0 }}}
+	facts.Features = append(slices.Clip(before), facts.Feature{Name: "attributes", In: func(l *facts.Line) bool { return l.Account != nil && len(l.Account.Attributes) > 0 }})
 	return "attributes"
 }
 

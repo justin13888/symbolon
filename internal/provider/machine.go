@@ -20,33 +20,24 @@ const introspection = "/oauth/introspect"
 func (p *Provider) machineToken(w http.ResponseWriter, r *http.Request) {
 	ctx, db := r.Context(), p.store
 	refuse := func(err error) { p.refuse(w, r, err) }
-	username, text, err := credentials(r)
+	machine, secret, why, err := p.machine(r)
 	if err != nil {
 		refuse(err)
 		return
 	}
-	machine, err := db.FindAccount(ctx, username)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		refuse(failure(err))
-		return
-	}
-	if err != nil {
-		machine = &accounts.Account{}
-	}
-	secret, ok := machine.Secret(text)
-	if !ok {
-		p.events.Record(ctx, telemetry.MachineRefused, "person", machine.ID)
-		refuse(refusal(invalidClient, "wrong client ID or secret"))
+	if why != "" {
+		p.events.Record(ctx, telemetry.MachineRefused, "person", machine.ID, "reason", why, "secret", secret.Name())
+		refuse(refusal(invalidClient, "wrong client ID or secret")) // whatever the reason, or a thief would learn which it is
 		return
 	}
 	// A token works at one app only, so that no app can use it at another.
 	app := r.PostFormValue("audience")
 	if p.config.App(app) == nil || !machine.CanUse(app) {
-		p.events.Record(ctx, telemetry.AppRefused, "person", machine.ID, "app", app)
+		p.events.Record(ctx, telemetry.AppRefused, "person", machine.ID, "app", app, "secret", secret.Name())
 		refuse(refusal(accessDenied, "audience must be the ID of an app this account may use"))
 		return
 	}
-	token, err := db.CreateMachineToken(ctx, machine.ID, secret, app, tokenLifetime)
+	token, err := db.CreateMachineToken(ctx, machine.ID, secret.Hash, app, tokenLifetime)
 	if errors.Is(err, store.ErrBlocked) {
 		refuse(refusal(accessDenied, "this account is blocked"))
 		return
@@ -59,10 +50,47 @@ func (p *Provider) machineToken(w http.ResponseWriter, r *http.Request) {
 		refuse(failure(err))
 		return
 	}
-	p.events.Record(ctx, telemetry.AppOpened, "person", machine.ID, "app", app)
+	p.events.Record(ctx, telemetry.AppOpened, "person", machine.ID, "app", app, "secret", secret.Name())
 	answer(w, r, tokens{
 		Access: token, Type: "Bearer", Lasts: int64(tokenLifetime / time.Second),
 	})
+}
+
+// Why a machine is refused, for the event only.
+const (
+	secretUnknown   = "unknown"
+	secretEnded     = "ended"
+	secretElsewhere = "for_another_server"
+	fromElsewhere   = "from_another_address"
+)
+
+// machine returns the machine that a request names, the secret that it sent, and why that doesn't prove it, or nothing. Neither the account
+// nor the secret is nil, but each is empty if there's none.
+func (p *Provider) machine(r *http.Request) (*accounts.Account, *accounts.Secret, string, error) {
+	none := &accounts.Secret{}
+	username, text, err := credentials(r)
+	if err != nil {
+		return nil, none, "", err
+	}
+	machine, err := p.store.FindAccount(r.Context(), username)
+	if errors.Is(err, store.ErrNotFound) {
+		machine, err = &accounts.Account{}, nil
+	}
+	if err != nil {
+		return nil, none, "", failure(err)
+	}
+	why, secret := "", machine.Secret(text)
+	switch {
+	case secret == nil:
+		why, secret = secretUnknown, none
+	case secret.Ended():
+		why = secretEnded
+	case !secret.WorksAt(p.config.Name()):
+		why = secretElsewhere
+	case !machine.CallsFrom(telemetry.Client(r.Context())):
+		why = fromElsewhere
+	}
+	return machine, secret, why, nil
 }
 
 // Introspection tells an app whose token it holds. An inactive token gets no other field.
@@ -108,7 +136,7 @@ func (p *Provider) introspect(w http.ResponseWriter, r *http.Request) {
 	}
 	app := asker.ID
 	token := strings.TrimSpace(r.PostFormValue("token"))
-	machine, expires, err := p.store.MachineToken(ctx, token, app)
+	machine, expires, err := p.store.MachineToken(ctx, token, app, p.config.Name())
 	if errors.Is(err, store.ErrNotFound) {
 		var about Introspection
 		if about, err = p.introspectPerson(ctx, token, app); err == nil {

@@ -13,25 +13,29 @@ import (
 
 // FuzzVerify tries a text as a line, which nobody signed, and then as the content of one that the line key did sign.
 func FuzzVerify(f *testing.F) {
-	const version = "symbolon-line-v2"
 	key := testkit.MadeUp("fuzz")
 	const start = `{"audience":"example.com","id":"x","time":1,`
 	const credential = `"credential":"{\"id\":\"eA==\",\"publicKey\":\"eA==\"}"`
 	for _, seed := range []string{
-		"", "{}", "symbolon-line-v3.e30.e30",
+		"", "{}", "symbolon-line-v4.e30.e30",
 		start + `"purpose":"set-account","account":{"id":"1","username":"ada","name":"Ada","email":"ada@example.com","apps":{"notes":["editor"]}}}`,
+		start + `"purpose":"set-account","account":{"id":"3","username":"backup","name":"Backup","machine":true,"from":["10.0.0.0/8"],"secrets":[{"hash":"` + strings.Repeat("a1", 32) + `","expires":"2099-01-01T00:00:00Z","servers":["auth.example.com"]}]}}`,
 		start + `"purpose":"add-passkey","who":"1","passkey":{"id":"eA==","person":"1",` + credential + `}}`,
 		start + `"purpose":"start-over","who":"1","lifts":["b"],"passkey":{"id":"eA==","person":"1",` + credential + `}}`,
 		start + `"purpose":"unblock","who":"1","lifts":["b"]}`,
 		start + `"purpose":"invite","who":"ada","replace":true}`,
 		start + `"purpose":"baseline","baseline":{"accounts":[{"id":"1","username":"ada","name":"Ada","email":"ada@example.com"}],"passkeys":[{"id":"eA==","person":"1",` + credential + `}],"waits":["w"]}}`,
 	} {
-		f.Add(version + "." + base64.RawURLEncoding.EncodeToString([]byte(seed)) + "." + strings.Repeat("A", base64.RawURLEncoding.EncodedLen(hybrid.SignatureSize)))
+		f.Add("symbolon-line-v2." + base64.RawURLEncoding.EncodeToString([]byte(seed)) + "." + strings.Repeat("A", base64.RawURLEncoding.EncodedLen(hybrid.SignatureSize)))
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, text string) {
 		if l, err := facts.Verify(key, "example.com", text); err == nil || errors.Is(err, facts.ErrLater) && !errors.Is(err, facts.ErrLaterUnsigned) {
 			t.Fatalf("nobody signed %+v", l)
+		}
+		version := "symbolon-line-v2"
+		if strings.Contains(text, `"from"`) || strings.Contains(text, `"servers"`) {
+			version = facts.Restricted
 		}
 		signature, err := key.Sign(version, []byte(text))
 		if err != nil {

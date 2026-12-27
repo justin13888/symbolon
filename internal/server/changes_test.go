@@ -732,8 +732,9 @@ func TestWhatEndsAMachinesToken(t *testing.T) {
 			_, kept := accounts.NewSecret(time.Now().Add(time.Hour))
 			a.Secrets = []accounts.Secret{kept}
 		}),
-		"an ended one": save(func(a *accounts.Account) { a.Secrets[0].Expires = time.Now() }),
-		"lost access":  save(func(a *accounts.Account) { a.Apps = nil }),
+		"an ended one":           save(func(a *accounts.Account) { a.Secrets[0].Expires = time.Now() }),
+		"one for another server": save(func(a *accounts.Account) { a.Secrets[0].Servers = []string{"auth2.example.com"} }),
+		"lost access":            save(func(a *accounts.Account) { a.Apps = nil }),
 		"a removal": func(s *site) error {
 			s.use(t, facts.Line{Purpose: facts.RemoveAccount, Who: "3"})
 			return nil

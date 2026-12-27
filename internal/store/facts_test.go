@@ -77,7 +77,7 @@ func TestShortBlockEndsSessionsElsewhere(t *testing.T) {
 	if left := must[[]Session](t)(b.Sessions(ctx)); len(left) != 1 || left[0].ID != kept {
 		t.Errorf("got %+v, want only the other person's session", left)
 	}
-	_, _, err := b.MachineToken(ctx, token, "notes")
+	_, _, err := b.MachineToken(ctx, token, "notes", "auth.example.com")
 	check(t, err, ErrNotFound)
 	// What they start afterwards stays when the same facts come again.
 	must[string](t)(b.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
@@ -668,7 +668,7 @@ func TestAnotherLineKeyForgetsLaterLines(t *testing.T) {
 	s := openAt(t, path)
 	key, _ := hybrid.GenerateKey()
 	old, kept := testkit.Later(t, testkit.LineKey(), "old"), testkit.Later(t, key, "new")
-	keptToo, strange := testkit.Later(t, key, "new too"), "symbolon-line-v3.strange"
+	keptToo, strange := testkit.Later(t, key, "new too"), "symbolon-line-v4.strange"
 	check(t, s.Keep(ctx, []string{old, kept}), nil)
 	meddle(t, s, "INSERT INTO signed (id, text) VALUES ('1', '"+testkit.Later(t, testkit.LineKey(), "old too")+"'), ('2', '"+keptToo+"'), ('3', '"+strange+"')")
 	other := must[*Store](t)(Open(ctx, path))

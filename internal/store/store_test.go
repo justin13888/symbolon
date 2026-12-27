@@ -224,7 +224,7 @@ func TestEndingEverything(t *testing.T) {
 	addPasskeys(t, s, "1", "a")
 	_, code := signIn(t, s, "1", "a")
 	machine := must[string](t)(s.CreateMachineToken(ctx, "3", testkit.Accounts()[2].Secrets[0].Hash, "notes", hour))
-	_, _, err := s.MachineToken(ctx, machine, "notes")
+	_, _, err := s.MachineToken(ctx, machine, "notes", "auth.example.com")
 	check(t, err, nil)
 	request := must[string](t)(s.CreateRequest(ctx, browser, "data"))
 	prompt := must[string](t)(s.CreateCeremony(ctx, browser, Ceremony{Person: "1"}))
@@ -233,7 +233,7 @@ func TestEndingEverything(t *testing.T) {
 	must[int64](t)(s.EndEverything(ctx))
 	_, _, _, err = s.Redeem(ctx, code, "notes")
 	check(t, err, ErrNotFound)
-	_, _, err = s.MachineToken(ctx, machine, "notes")
+	_, _, err = s.MachineToken(ctx, machine, "notes", "auth.example.com")
 	check(t, err, ErrNotFound)
 	_, _, err = s.Request(ctx, browser, request)
 	check(t, err, ErrNotFound)
@@ -963,6 +963,13 @@ func TestTryChangesNothing(t *testing.T) {
 	if !try(other.Public()).Waits {
 		t.Error("it doesn't say that another line key makes it wait")
 	}
+	machine := testkit.Accounts()[2]
+	machine.From = []string{"192.0.2.0/24"}
+	check(t, s.Learn(t.Context(), []facts.Line{testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &machine})}, nil), nil)
+	if got := try(key); got.Back != "" || got.Waits {
+		t.Errorf("0.6 would let a machine in from anywhere, and it says: %+v", got)
+	}
+	run(t, old, "DELETE FROM signed; DELETE FROM accounts")
 	run(t, old, "INSERT INTO meta VALUES ('oldest', '8')")
 	if got := try(key); got.Back != "" {
 		t.Errorf("marked, it says that %s can use it", got.Back)

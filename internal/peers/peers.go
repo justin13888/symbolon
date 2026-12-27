@@ -329,6 +329,7 @@ func tell(known facts.Set) message {
 	for _, l := range known.Lines {
 		m.Lines = append(m.Lines, l.Text)
 	}
+	slices.Sort(m.Lines) // by version first, since 0.6 stops at the first that it can't read
 	return m
 }
 

@@ -19,6 +19,13 @@ func Clients(trusted []netip.Prefix, next http.Handler) http.Handler {
 	})
 }
 
+// Client returns the address that Clients found, or none that's valid if it's unknown.
+func Client(ctx context.Context) netip.Addr {
+	text, _ := ctx.Value(clientKey{}).(string)
+	client, _ := netip.ParseAddr(text)
+	return client
+}
+
 // address returns the peer's address, or if that's a trusted proxy, the last one in forwarded that isn't. Each proxy
 // adds its own peer at the end, so everything before that may be made up.
 func address(trusted []netip.Prefix, peer string, forwarded []string) string {

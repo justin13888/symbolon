@@ -15,7 +15,9 @@ type Feature struct {
 }
 
 // Features has one for every field and version of lines that came after 0.6. A test fails for a field that's missing here.
-var Features []Feature
+var Features = []Feature{
+	{Restricted, (*Line).restricts},
+}
 
 // Says is what a server or the approver says of itself, and only to those that proved who they are. 0.6 says nothing.
 type Says struct {

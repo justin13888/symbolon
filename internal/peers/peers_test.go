@@ -356,7 +356,7 @@ func TestLaterLinesPassOn(t *testing.T) {
 	first, second := testkit.Later(t, testkit.LineKey(), "first"), testkit.Later(t, testkit.LineKey(), "second")
 	stranger, _ := hybrid.GenerateKey()
 	wrapped := first[:20] + " " + first[20:] // the same one again
-	said := message{Lines: []string{first, seed[0].Text, testkit.Later(t, stranger, "x"), "symbolon-line-v3.strange", wrapped, seed[1].Text}, Later: []string{second, seed[2].Text}}
+	said := message{Lines: []string{first, seed[0].Text, testkit.Later(t, stranger, "x"), "symbolon-line-v4.strange", wrapped, seed[1].Text}, Later: []string{second, seed[2].Text}}
 	check(t, servers[0].learn(ctx, servers[0].links[0], said))
 	if got := known(t, servers[0]); len(got.Lines) != 3 || len(got.Later) != 2 || refused(t, servers[0]) {
 		t.Errorf("it has %d lines and %d later ones, and refused some: %v", len(got.Lines), len(got.Later), refused(t, servers[0]))
@@ -376,6 +376,18 @@ func TestLaterLinesPassOn(t *testing.T) {
 	check(t, servers[0].learn(ctx, servers[0].links[0], message{Lines: []string{testkit.SignWith(t, stranger, addPasskey("1", "x")).Text}, Later: []string{testkit.Later(t, testkit.LineKey(), "third")}}))
 	if got := known(t, servers[0]); len(got.Lines) != 3 || len(got.Later) != 2 || !refused(t, servers[0]) {
 		t.Error("a forged line isn't refused")
+	}
+}
+
+// 0.6 stops at the first line that it can't read, and must hear of everything else before that.
+func TestOlderServerHearsTheRestFirst(t *testing.T) {
+	p, ctx := mesh(t, 2)[0], t.Context()
+	machine := testkit.Accounts()[2]
+	machine.From = []string{"192.0.2.0/24"}
+	first := testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &machine})
+	check(t, p.store.Learn(ctx, append([]facts.Line{first}, testkit.Seed(t)[:2]...), nil))
+	if told := tell(known(t, p)); len(told.Lines) != 3 || told.Lines[2] != first.Text {
+		t.Errorf("got %q", told.Lines)
 	}
 }
 
@@ -542,7 +554,7 @@ func TestOutdatedPeer(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 	said, err := a.store.Peer(ctx, "auth2.example.com")
-	if err != nil || !slices.Equal(said.Reads, []string{"symbolon-line-v2"}) {
+	if err != nil || !slices.Equal(said.Reads, []string{"symbolon-line-v2", "symbolon-line-v3"}) {
 		t.Errorf("got %+v, %v", said, err)
 	}
 

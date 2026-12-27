@@ -42,6 +42,9 @@ func TestEveryFieldSince06IsAFeature(t *testing.T) {
 	for _, name := range passkey {
 		want["passkey."+name], want["baseline.passkeys."+name] = "", ""
 	}
+	for _, name := range []string{"from", "secrets.servers"} {
+		want["account."+name], want["baseline.accounts."+name] = facts.Restricted, facts.Restricted
+	}
 	have := map[string]bool{}
 	fields(reflect.TypeFor[facts.Line](), "", have)
 	for name := range have {
@@ -109,7 +112,7 @@ func TestKeptOfWhatOthersSay(t *testing.T) {
 			t.Errorf("%q: got %+v", said, got)
 		}
 	}
-	if raw, err := json.Marshal(facts.Say("v0.7.0")); err != nil || string(raw) != `{"version":"v0.7.0","reads":["symbolon-line-v2","attributes"]}` {
+	if raw, err := json.Marshal(facts.Say("v0.7.0")); err != nil || string(raw) != `{"version":"v0.7.0","reads":["symbolon-line-v2","symbolon-line-v3","attributes"]}` {
 		t.Errorf("it says %s, %v", raw, err)
 	}
 }

@@ -205,6 +205,32 @@ func TestShowsBothSides(t *testing.T) {
 	}
 }
 
+// Where a machine calls from and where its secrets work are shown, and so is that it's everywhere, however that came about.
+func TestShowsWhereAMachineMayBe(t *testing.T) {
+	machine := testkit.Accounts()[2]
+	secret := machine.Secrets[0]
+	machine.From = []string{"192.0.2.0/24", "2001:db8::1"}
+	secret.Servers = []string{"auth.example.com"}
+	machine.Secrets = []accounts.Secret{secret}
+	h := held(t, "a", testkit.Seed(t), facts.Line{Purpose: facts.SetAccount, Account: &machine})
+	h.Says = facts.Say("v0.7.0")
+	until := "until " + secret.Expires.UTC().Format(time.RFC3339)
+	name := `secret "` + secret.Hash + `"`
+	shows := func(want ...string) {
+		t.Helper()
+		text := one(t, merge(t, h)).Text
+		for _, line := range want {
+			if !slices.Contains(strings.Split(text, "\n"), line) {
+				t.Errorf("no line %q in %s", line, text)
+			}
+		}
+	}
+	shows("  * calls from, now: ANYWHERE, since it doesn't say", `  * calls from, after: "192.0.2.0/24", "2001:db8::1"`,
+		"  * "+name+", now: "+until+", at EVERY SERVER, since it doesn't say", "  * "+name+", after: "+until+`, at "auth.example.com"`)
+	machine.From = []string{accounts.Anywhere}
+	shows("  * calls from, after: ANYWHERE")
+}
+
 // Whatever a server that was taken over says, the old side comes from signed lines.
 func TestServerCantHideAChange(t *testing.T) {
 	h := held(t, "a", testkit.Seed(t), promoted())

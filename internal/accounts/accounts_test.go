@@ -1,10 +1,17 @@
 package accounts
 
 import (
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
 )
+
+// at returns the secret alone, for these servers.
+func at(s Secret, servers ...string) []Secret {
+	s.Servers = servers
+	return []Secret{s}
+}
 
 func TestCheckAccount(t *testing.T) {
 	_, kept := NewSecret(time.Now().Add(time.Hour))
@@ -29,8 +36,22 @@ func TestCheckAccount(t *testing.T) {
 		"a person with a secret":       {person, func(a *Account) { a.Secrets = []Secret{kept} }, false},
 		"a machine that is an admin":   {machine, func(a *Account) { a.Admin = true }, false},
 		"a machine with an email":      {machine, func(a *Account) { a.Email = "ada@example.com" }, false},
-		"a secret instead of its hash": {machine, func(a *Account) { a.Secrets = []Secret{{"hunter2", kept.Expires}} }, false},
+		"a secret instead of its hash": {machine, func(a *Account) { a.Secrets = []Secret{{Hash: "hunter2", Expires: kept.Expires}} }, false},
 		"a secret that never ends":     {machine, func(a *Account) { a.Secrets = []Secret{{Hash: kept.Hash}} }, false},
+		"a person who calls from":      {person, func(a *Account) { a.From = []string{Anywhere} }, false},
+		"a machine from anywhere":      {machine, func(a *Account) { a.From = []string{Anywhere} }, true},
+		"from addresses and networks":  {machine, func(a *Account) { a.From = []string{"192.0.2.1", "10.0.0.0/8", "2001:db8::/32"} }, true},
+		"from anywhere and an address": {machine, func(a *Account) { a.From = []string{Anywhere, "192.0.2.1"} }, false},
+		"from every address there is":  {machine, func(a *Account) { a.From = []string{"0.0.0.0/0"} }, false},
+		"from every newer address":     {machine, func(a *Account) { a.From = []string{"::/0"} }, false},
+		"an address that's a network":  {machine, func(a *Account) { a.From = []string{"10.0.0.5/8"} }, false},
+		"from a mapped address":        {machine, func(a *Account) { a.From = []string{"::ffff:192.0.2.1"} }, false},
+		"from an address with a zone":  {machine, func(a *Account) { a.From = []string{"fe80::1%eth0"} }, false},
+		"from a name":                  {machine, func(a *Account) { a.From = []string{"backup.example.com"} }, false},
+		"from nothing":                 {machine, func(a *Account) { a.From = []string{""} }, false},
+		"a secret for two servers":     {machine, func(a *Account) { a.Secrets = at(kept, "auth.example.com", "auth2.example.com:9444") }, true},
+		"a secret for a URL":           {machine, func(a *Account) { a.Secrets = at(kept, "https://auth.example.com") }, false},
+		"a secret for no name":         {machine, func(a *Account) { a.Secrets = at(kept, "") }, false},
 		"too much":                     {person, func(a *Account) { a.Attributes = map[string]string{"x": strings.Repeat("x", maxSize)} }, false},
 	} {
 		tt.change(&tt.account)
@@ -41,26 +62,51 @@ func TestCheckAccount(t *testing.T) {
 }
 
 func TestSecret(t *testing.T) {
+	const here = "auth.example.com"
 	old, ended := NewSecret(time.Now().Add(-time.Second))
 	text, kept := NewSecret(time.Now().Add(time.Hour))
-	a := Account{Secrets: []Secret{ended, kept}}
+	named, there := NewSecret(time.Now().Add(time.Hour))
+	there.Servers = []string{"auth2.example.com"}
+	a := Account{Secrets: []Secret{ended, kept, there}}
 	for name, tt := range map[string]struct {
-		text string
-		ok   bool
-	}{"right": {text, true}, "ended": {old, false}, "its own hash": {kept.Hash, false}, "empty": {"", false}} {
-		if got, ok := a.Secret(tt.text); ok != tt.ok || ok != (got == kept.Hash) {
-			t.Errorf("%s: got %q, %v", name, got, ok)
+		text  string
+		found *Secret
+		works bool
+	}{
+		"right": {text, &a.Secrets[1], true}, "ended": {old, &a.Secrets[0], false}, "another server's": {named, &a.Secrets[2], false},
+		"its own hash": {kept.Hash, nil, false}, "empty": {"", nil, false},
+	} {
+		if got := a.Secret(tt.text); got != tt.found || a.HasSecret(hash(tt.text), here) != tt.works {
+			t.Errorf("%s: got %+v", name, got)
 		}
 	}
-	if _, ok := (&Account{}).Secret(""); ok {
+	if !a.HasSecret(there.Hash, "auth2.example.com") {
+		t.Error("a secret doesn't work where it's for")
+	}
+	if (&Account{}).Secret("") != nil {
 		t.Error("an account without secrets accepts an empty one")
+	}
+}
+
+func TestCallsFrom(t *testing.T) {
+	listed := Account{From: []string{"192.0.2.1", "10.0.0.0/8", "2001:db8::/32"}}
+	for client, want := range map[string]bool{
+		"192.0.2.1": true, "10.255.0.1": true, "2001:db8::1": true, "192.0.2.2": false, "11.0.0.1": false, "2001:db9::1": false, "": false,
+	} {
+		from, _ := netip.ParseAddr(client)
+		if got := listed.CallsFrom(from); got != want {
+			t.Errorf("%q: %v", client, got)
+		}
+		if !(&Account{}).CallsFrom(from) || !(&Account{From: []string{Anywhere}}).CallsFrom(from) {
+			t.Errorf("%q is somewhere", client)
+		}
 	}
 }
 
 // Either end would count, and whoever approves the account would be shown only one.
 func TestSecretIsThereOnce(t *testing.T) {
 	_, s := NewSecret(time.Now().Add(time.Hour))
-	longer := Secret{s.Hash, s.Expires.AddDate(50, 0, 0)}
+	longer := Secret{Hash: s.Hash, Expires: s.Expires.AddDate(50, 0, 0)}
 	robot := Account{ID: "3", Username: "robot", Name: "Robot", Machine: true, Secrets: []Secret{s}}
 	if err := robot.Check(); err != nil {
 		t.Fatal(err)
