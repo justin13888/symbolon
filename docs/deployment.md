@@ -205,7 +205,8 @@ An older version can use the database as it is, so this takes no [snapshot](#the
 | --- | --- |
 | `no: this server would wait for symbolon approve --baseline` | Expected after a new `line_key`, and from 0.5: go on, and [sign one](peers.md#from-05-and-back) once every server has the new version. Otherwise something else wrote to the database: find out what |
 | `no: upgrade auth2.example.com first` | Bring that server to the version in between |
-| It isn't a database of symbolon's, or one from before 0.3 | Correct `database` in the configuration |
+| It isn't a database of symbolon's | Correct `database` in the configuration |
+| It's from 0.5 or before | Nothing was changed. Go to 0.6.1 first, [by its own guide](https://github.com/justin13888/symbolon/blob/v0.6.1/docs/deployment.md#swapping-versions), up to the `baseline` at its end. From before 0.3, start with a new database: 0.6.1 deletes the passkeys and blocks in it |
 | A newer version changed it | Start that version again. Such a version says so before it changes anything: `going back: NOT POSSIBLE` |
 | There's no snapshot, or no room | Make room. Nothing was changed |
 | Only `symbolon serve` upgrades it | Start the server first, then run the other command |

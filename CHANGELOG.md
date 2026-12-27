@@ -5,7 +5,7 @@ What each release changes for whoever runs symbolon. `release.yml` publishes a v
 
 ## v0.7.0
 
-**Runs beside:** 0.6.1, on one database during a swap and as another server. Older versions go through 0.6.1 first.
+**Runs beside:** 0.6.1, on one database during a swap and as another server. Older versions go through 0.6.1 first: 0.7 refuses a database from before 0.6, and leaves it as it is.
 
 **Going back:** possible, to 0.6.1, at any time and with the same database.
 

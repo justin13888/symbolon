@@ -149,6 +149,9 @@ func TestCheckSaysYesOrNo(t *testing.T) {
 	// What 0.6 leaves has none of what came after it.
 	run("ALTER TABLE peers DROP COLUMN version; ALTER TABLE peers DROP COLUMN reads; DROP TABLE later; PRAGMA user_version = 7")
 	said("is from 0.6, and gets later.text, peers.reads, peers.version\n", "snapshot: "+store.Snapshot(c.Database)+" is made first\n", "going back: 0.6 can use", goOn)
+	run("PRAGMA user_version = 6")
+	refused("go through 0.6.1 first")
+	run("PRAGMA user_version = 7")
 
 	text, err := os.ReadFile(file)
 	if err != nil {

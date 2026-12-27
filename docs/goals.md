@@ -112,13 +112,12 @@ Two kinds of signature protect each line, and both must hold. If one breaks, a n
 
 ## 10. An upgrade can't be got wrong quietly
 
-Before it, `symbolon check` says yes or no. After it, the version before still runs on the same database. Servers one minor version apart work together, and one that can't read something says so.
+Before it, `symbolon check` says yes or no. After it, the version before still runs on the same database. A database from before 0.6 is left as it is. Servers one minor version apart work together, and one that can't read something says so.
 
 **Except:**
 
 - 0.6.1 can do little of this yet: it doesn't tell the others its version, and has no `/readyz`.
 - [#26](https://github.com/justin13888/symbolon/issues/26): after going back from a later version, a field that only that one knows can be lost.
-- [#18](https://github.com/justin13888/symbolon/issues/18): a database from 0.3 to 0.5 is still taken, though only [the way through each version](deployment.md#versions-that-work-together) is supported.
 
 **Tried by:** `TestGuideWithTheRealThing`, `TestUpgradeWithTheRealThing`, `TestPeerOfTheRealThing`, `TestNextVersionBesideTheRealThing`, `TestBackFromTheNextVersionByTheRealThing`, `TestCheckSaysYesOrNo`, `TestStepsAreUnchanged`, `TestWrongDatabaseIsLeftAlone`, `TestFullDiskChangesNothing`, `TestKilledUpgradeChangesAllOrNothing`, `TestTwoUpgradeAtOnce`, `TestOutdatedServerIsNotAFailure`, `TestRefusesWhatItWouldDrop`
 

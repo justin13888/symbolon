@@ -658,7 +658,14 @@ func TestWrongDatabaseIsLeftAlone(t *testing.T) {
 		"nothing but a number":       {"PRAGMA user_version = 9", ErrForeign},
 		"a negative number":          {all + "; PRAGMA user_version = -1", ErrForeign},
 		"one with a column missing":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 9", ErrForeign},
-		"one from 0.2":               {migrations[0] + "; PRAGMA user_version = 1", ErrTooOld},
+		"one from 0.2":               {strings.Join(migrations[:1], ";") + "; PRAGMA user_version = 1", ErrTooOld},
+		"one from 0.3":               {strings.Join(migrations[:2], ";") + "; PRAGMA user_version = 2", ErrTooOld},
+		"one between 0.3 and 0.4":    {strings.Join(migrations[:3], ";") + "; PRAGMA user_version = 3", ErrTooOld},
+		"another between them":       {strings.Join(migrations[:4], ";") + "; PRAGMA user_version = 4", ErrTooOld},
+		"one from 0.4":               {strings.Join(migrations[:5], ";") + "; PRAGMA user_version = 5", ErrTooOld},
+		"one from 0.5":               {strings.Join(migrations[:6], ";") + "; PRAGMA user_version = 6", ErrTooOld},
+		"one from 0.5 in use":        {"PRAGMA journal_mode = WAL; " + strings.Join(migrations[:6], ";") + "; PRAGMA user_version = 6", ErrTooOld},
+		"another's with a 5":         {"CREATE TABLE notes (id); CREATE TABLE meta (key, value); PRAGMA user_version = 5", ErrForeign},
 		"one marked by a later one":  {all + "; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '10')", ErrTooNew},
 		"one marked, a column gone":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '10')", ErrTooNew},
 		"one marked, a table gone":   {all + "; DROP TABLE later; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '10')", ErrTooNew},
@@ -690,8 +697,15 @@ func TestWrongDatabaseIsLeftAlone(t *testing.T) {
 					return
 				}
 			}
-			if left := must[[]os.DirEntry](t)(os.ReadDir(filepath.Dir(path))); len(left) != 1 || !bytes.Equal(must[[]byte](t)(os.ReadFile(path)), before) {
-				t.Errorf("it was changed, or something is beside it: %v", left)
+			if !bytes.Equal(must[[]byte](t)(os.ReadFile(path)), before) {
+				t.Error("it was changed")
+			}
+			for _, one := range must[[]os.DirEntry](t)(os.ReadDir(filepath.Dir(path))) {
+				info := must[os.FileInfo](t)(one.Info())
+				// SQLite makes these to read a database that a server used, with no change in them.
+				if name := one.Name(); name != "test.db" && name != "test.db-shm" && (name != "test.db-wal" || info.Size() > 0) {
+					t.Errorf("%s of %d bytes is beside it", name, info.Size())
+				}
 			}
 		})
 	}

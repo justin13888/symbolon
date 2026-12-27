@@ -341,7 +341,7 @@ func TestHostilePeerTakesNoMemory(t *testing.T) {
 		})
 	}
 
-	at, slowest, count := &old{at: [2]string{public, public}}, time.Duration(0), 0
+	at, slowest, count := &process{public: public}, time.Duration(0), 0
 	for ctx.Err() == nil {
 		began := time.Now()
 		jar, _ := cookiejar.New(nil)

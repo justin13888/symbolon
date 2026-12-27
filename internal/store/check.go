@@ -19,13 +19,13 @@ import (
 // Errors for a database that's left as it is.
 var (
 	ErrForeign    = errors.New("this isn't a database of symbolon's, so nothing was changed. Correct the path in the configuration")
-	ErrTooOld     = errors.New("this is from before 0.3, when accounts were in a file. An upgrade would delete its passkeys and blocks, so nothing was changed. Start with a new database")
+	ErrTooOld     = errors.New("this is from 0.5 or before, so nothing was changed: go through 0.6.1 first. If it's from before 0.3, that deletes its passkeys and blocks, so start with a new one")
 	ErrTooNew     = errors.New("a newer version changed this so that this one can't use it, and nothing was changed. Start that version, or a later one")
 	ErrUnmigrated = errors.New("this is from an older version, and only `symbolon serve` upgrades it. Start that first")
 )
 
-// oldest is how many steps a database must have had. The second deletes every passkey and block, so no old one may get it.
-const oldest = 2
+// oldest is how many steps a database must have had: those of 0.6.
+const oldest = 7
 
 // metaOldest is how many steps a version must know to use the database. A step that an older version can't live with sets it. 0.6 doesn't
 // look at it.
@@ -35,7 +35,7 @@ const metaOldest = "oldest"
 var releases = []struct {
 	steps int
 	name  string
-}{{2, "0.3"}, {5, "0.4"}, {6, "0.5"}, {7, "0.6"}, {9, "0.7"}}
+}{{7, "0.6"}, {9, "0.7"}}
 
 // look returns how many steps the database at path has had, or 0 for a new one. It writes nothing, and fails for a database that this
 // version must leave alone.
