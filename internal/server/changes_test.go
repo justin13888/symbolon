@@ -579,6 +579,24 @@ func TestApproverSendsOnlyFreshChanges(t *testing.T) {
 	}
 }
 
+// docs/deployment.md says what a signing clock that's ahead does: a line's end decides, and nobody can tell when it was really signed.
+func TestLineOfAFastClock(t *testing.T) {
+	s := start(t)
+	b := newBrowser(t, s.Server)
+	for _, tt := range []struct {
+		ahead, lifetime time.Duration
+		want            int
+	}{{10 * time.Minute, time.Minute, http.StatusOK}, {2 * time.Minute, facts.MaxLifetime, http.StatusForbidden}, {-2 * time.Minute, time.Minute, http.StatusForbidden}} {
+		l, err := facts.Sign(testkit.LineKey(), facts.Line{Audience: testkit.RPID, Purpose: facts.Invite, Who: "ben"}, time.Now().Add(tt.ahead), 0, tt.lifetime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status := b.paste(l.Text); status != tt.want {
+			t.Errorf("a line for %v from a clock that's %v ahead: got %d, want %d", tt.lifetime, tt.ahead, status, tt.want)
+		}
+	}
+}
+
 // What a later version signed may be newer than what the approver is shown, so it's told. A request also goes to whoever has a
 // link, so it has no line that nobody here can read.
 func TestApproverHearsOfLaterLines(t *testing.T) {

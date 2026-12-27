@@ -74,8 +74,10 @@ A server that starts asks the others first, for up to 10 seconds. Alert on a ser
   `:9443`.
 - **Random secrets.** `symbolon keygen secret` makes one. Its hash is a plain SHA-256, which is safe only for a random secret
   of 32 bytes or more.
-- **Correct clocks, also at apps.** What an app signs is refused if it's more than 30 seconds ahead, or a proof if it's over a minute old. A line
-  signed over a minute ahead of a server's clock is refused there. Between servers, no clock decides anything.
+- **Correct clocks, also at apps.** What an app signs is refused if it's more than 30 seconds ahead, or a proof if it's over a minute old. Between
+  servers, no clock decides anything. **The clock that signs a line decides until when it can be used:** its end is that clock's time plus its lifetime, which is 30 minutes unless `symbolon line` got a shorter `--valid`. If the clock is
+  ahead, the line works for that much longer, and a server refuses it only if its end is more than 31 minutes away. So a line for 30 minutes is refused from a minute ahead on, but one for a minute works for 11 if the
+  clock is 10 minutes ahead. If the clock is behind, the line ends that much earlier.
 - **128 MiB of memory,** which is enough also under a flood from another server. symbolon sets Go's soft limit to 64 MiB for that; `GOMEMLIMIT` replaces it.
 - **A local disk.** SQLite isn't safe on a network file system. One server uses one file, except during a swap.
 - **Backups** of the database and the key files. Copy the database with a file system snapshot or SQLite's own backup, not
