@@ -406,31 +406,38 @@ func endRefused(ctx context.Context, tx *sql.Tx, fresh []facts.Refusal) error {
 
 // writeTables brings the tables from one state to another, and remembers what they hold.
 func writeTables(ctx context.Context, tx *sql.Tx, from, to facts.State) error {
-	// All that change go first, since two accounts may have swapped names.
+	// All that change go first, since two accounts may have swapped names. Each ID is there once on each side, and other servers decide
+	// how many there are.
 	same := func(a, old accounts.Account) bool {
 		x, _ := json.Marshal(a) // plain fields always marshal
 		y, _ := json.Marshal(old)
 		return string(x) == string(y) && (a.Partial || !old.Partial) // or a row would keep what a newer version signed away
 	}
+	after, kept := map[string]accounts.Account{}, map[string]bool{}
+	for _, a := range to.Accounts {
+		after[a.ID] = a
+	}
 	for _, old := range from.Accounts {
-		if !slices.ContainsFunc(to.Accounts, func(a accounts.Account) bool { return same(a, old) }) {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM accounts WHERE id = ?", old.ID); err != nil {
-				return err
-			}
+		if a, found := after[old.ID]; found && same(a, old) {
+			kept[old.ID] = true
+		} else if _, err := tx.ExecContext(ctx, "DELETE FROM accounts WHERE id = ?", old.ID); err != nil {
+			return err
 		}
 	}
 	for _, a := range to.Accounts {
-		if !slices.ContainsFunc(from.Accounts, func(old accounts.Account) bool { return same(a, old) }) {
+		if !kept[a.ID] {
 			if err := putAccount(ctx, tx, a); err != nil {
 				return err
 			}
 		}
 	}
-	alike := func(a, b facts.Passkey) bool {
-		return string(a.ID) == string(b.ID) && a.Person == b.Person && a.Credential == b.Credential && a.Created == b.Created
+	keys := map[string]facts.Passkey{}
+	for _, p := range to.Passkeys {
+		keys[string(p.ID)] = p
 	}
 	for _, old := range from.Passkeys {
-		if !slices.ContainsFunc(to.Passkeys, func(p facts.Passkey) bool { return alike(p, old) }) {
+		p, found := keys[string(old.ID)]
+		if !found || p.Person != old.Person || p.Credential != old.Credential || p.Created != old.Created {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM passkeys WHERE id = ?", old.ID); err != nil { // and its sessions
 				return err
 			}
@@ -446,12 +453,12 @@ func writeTables(ctx context.Context, tx *sql.Tx, from, to facts.State) error {
 	for _, b := range to.Blocks {
 		out = append(out, b.Account)
 	}
-	kept, _ := json.Marshal(out)
+	blocks, _ := json.Marshal(out)
 	for _, change := range []string{
 		"DELETE FROM blocks WHERE person NOT IN (SELECT value FROM json_each(?1))",
 		"INSERT INTO blocks (person, created) SELECT DISTINCT value, unixepoch() * 1000 FROM json_each(?1) WHERE true ON CONFLICT DO NOTHING",
 	} {
-		if _, err := tx.ExecContext(ctx, change, string(kept)); err != nil {
+		if _, err := tx.ExecContext(ctx, change, string(blocks)); err != nil {
 			return err
 		}
 	}
