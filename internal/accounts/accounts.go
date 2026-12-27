@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -77,8 +78,12 @@ const Anywhere = "anywhere"
 // MaxSecret is how long a new secret may work.
 const MaxSecret = 400 * 24 * time.Hour
 
-// serverName is how a server's name must look. It bounds what's shown, and says nothing of whether there's such a server.
-var serverName = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$`)
+// serverName reports whether some server's issuer could be this after "https://", going by what the configuration takes for one. It says
+// nothing of whether there's such a server.
+func serverName(text string) bool {
+	u, err := url.Parse("https://" + text)
+	return err == nil && u.Host == text && u.Hostname() != ""
+}
 
 // network reads an address or a network. It refuses what would match otherwise than it reads, or never.
 func network(text string) (netip.Prefix, error) {
@@ -132,7 +137,7 @@ func (a *Account) Check() error {
 		if raw, err := hex.DecodeString(s.Hash); err != nil || len(raw) != sha256.Size || s.Expires.IsZero() {
 			fail("each secret needs the hash and end that `symbolon keygen secret` prints")
 		}
-		if slices.ContainsFunc(s.Servers, func(name string) bool { return !serverName.MatchString(name) }) {
+		if slices.ContainsFunc(s.Servers, func(name string) bool { return !serverName(name) }) {
 			fail("a secret names each server as its issuer does, without https://")
 		}
 	}

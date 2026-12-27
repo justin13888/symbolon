@@ -179,6 +179,23 @@ redirect_uris = ["https://notes.example.com/callback"]
 	}
 }
 
+// Whatever name a server may have, a machine's secret must be able to say, or no machine could be saved for it.
+func TestSecretCanNameEveryServer(t *testing.T) {
+	c := Config{RPID: "example.com"}
+	for _, host := range []string{"example.com", "auth.example.com:9444", "my_auth.example.com", "Auth.example.com", "-a!.example.com", "\u00e9.example.com", strings.Repeat("a.", 200) + "example.com"} {
+		c.Issuer = "https://" + host
+		if err := c.checkOrigin(c.Issuer); err != nil {
+			t.Fatal(err)
+		}
+		_, secret := accounts.NewSecret(time.Now().Add(time.Hour))
+		secret.Servers = []string{c.Name()}
+		a := accounts.Account{ID: "3", Username: "backup", Name: "Backup", Machine: true, Secrets: []accounts.Secret{secret}}
+		if err := a.Check(); err != nil {
+			t.Errorf("%s: %v", host, err)
+		}
+	}
+}
+
 // A deploy's own tests have the file, but not the keys.
 func TestLoadWithoutKeys(t *testing.T) {
 	own, _ := hybrid.GenerateKey()
