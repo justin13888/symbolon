@@ -1,0 +1,34 @@
+name: scan
+
+# Flaws become known without anyone pushing. A red run sends an email to whoever last changed the schedule.
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: scan
+
+jobs:
+  known-flaws:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [master, released]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Go to the last release
+        if: matrix.version == 'released'
+        run: |
+          git fetch --depth 1 origin "refs/tags/$(sed -n 's/^RELEASE = "\(.*\)@.*/\1/p' mise.toml)"
+          git checkout FETCH_HEAD
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - run: mise run vuln

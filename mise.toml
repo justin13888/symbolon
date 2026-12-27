@@ -126,9 +126,9 @@ depends = ["ui"]
 run = "hk fix --all"
 
 [tasks.vuln]
-description = "Fail on a known vulnerability the code reaches"
+description = "Fail on a known vulnerability that the code reaches, or in a package that the pages are built with"
 depends = ["ui"]
-run = ["govulncheck ./...", "pnpm --dir ui audit --prod"]
+run = ["govulncheck ./...", "pnpm --dir ui audit"]
 
 [tasks.ci]
 description = "What CI runs"
