@@ -1,12 +1,14 @@
 package passkey
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -179,6 +181,114 @@ func TestOnlyOurAlgorithmsAreOffered(t *testing.T) {
 	}
 	if prompt.Options.Attestation != protocol.PreferNoAttestation {
 		t.Errorf("asks for attestation %q", prompt.Options.Attestation)
+	}
+}
+
+// add answers a prompt for a new passkey for person 1, after change.
+func add(t *testing.T, p *testkit.Passkey, change func(object map[string]any)) error {
+	t.Helper()
+	s := setup(t)
+	by := permit(t, s, "1")
+	prompt, err := s.Register(t.Context(), browser, "1", by, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer map[string]any
+	if err := json.Unmarshal(p.Register(t, testkit.Portal, prompt.Options), &answer); err != nil {
+		t.Fatal(err)
+	}
+	response := answer["response"].(map[string]any)
+	raw, err := base64.RawURLEncoding.DecodeString(response["attestationObject"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var object map[string]any
+	if err := webauthncbor.Unmarshal(raw, &object); err != nil {
+		t.Fatal(err)
+	}
+	change(object)
+	if raw, err = webauthncbor.Marshal(object); err != nil {
+		t.Fatal(err)
+	}
+	response["attestationObject"] = base64.RawURLEncoding.EncodeToString(raw)
+	sent, err := json.Marshal(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Add(t.Context(), browser, by, prompt.ID, "key", sent)
+	return err
+}
+
+// The library refuses each of these statements, so a passkey that's taken shows that it never saw one.
+func TestAttestationIsNeverRead(t *testing.T) {
+	for _, format := range []protocol.AttestationFormat{
+		protocol.AttestationFormatPacked, protocol.AttestationFormatTPM, protocol.AttestationFormatAndroidKey,
+		protocol.AttestationFormatAndroidSafetyNet, protocol.AttestationFormatFIDOUniversalSecondFactor, protocol.AttestationFormatApple,
+		protocol.AttestationFormatCompound, protocol.AttestationFormatNone, "made-up",
+	} {
+		for name, statement := range map[string]any{
+			"text":         "x",
+			"wrong fields": map[string]any{"alg": "x", "sig": 1, "x5c": []any{[]byte("x")}, "ver": 2, "response": "x"},
+			"a list":       []any{map[string]any{"fmt": "packed", "attStmt": map[string]any{"alg": "x"}}},
+		} {
+			t.Run(string(format)+" with "+name, func(t *testing.T) {
+				if err := add(t, testkit.NewPasskey(), func(object map[string]any) { object["fmt"], object["attStmt"] = format, statement }); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}
+}
+
+// Without its attestation, everything else about a new passkey is still checked.
+func TestAddRefuses(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// public puts another key in the place of the passkey's, which comes last.
+	public := func(replace any) func(map[string]any) {
+		return func(object map[string]any) {
+			raw, err := webauthncbor.Marshal(replace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data := object["authData"].([]byte)
+			const id = 32 + 1 + 4 + 16 + 2 + 32 // the RP ID's hash, flags, count, AAGUID, length and ID
+			object["authData"] = append(data[:id:id], raw...)
+		}
+	}
+	rs := func(algorithm webauthncose.COSEAlgorithmIdentifier, modulus []byte) any {
+		return webauthncose.RSAPublicKeyData{
+			PublicKeyData: webauthncose.PublicKeyData{KeyType: 3, Algorithm: int64(algorithm)}, Modulus: modulus, Exponent: []byte{1, 0, 1},
+		}
+	}
+	nothing := func(map[string]any) {}
+	tests := []struct {
+		name   string
+		page   map[string]any
+		change func(map[string]any)
+		ok     bool
+	}{
+		{"nothing", nil, nothing, true},
+		{"a page that isn't embedded", map[string]any{"crossOrigin": false}, nothing, true},
+		{"a page embedded in another site", map[string]any{"crossOrigin": true}, nothing, false},
+		{"a page embedded in the portal", map[string]any{"crossOrigin": true, "topOrigin": testkit.Portal}, nothing, false},
+		{"another origin", map[string]any{"origin": "https://evil.example.com"}, nothing, false},
+		{"RS256", nil, public(rs(webauthncose.AlgRS256, key.N.Bytes())), true},
+		{"PS256, which isn't offered", nil, public(rs(webauthncose.AlgPS256, key.N.Bytes())), false},
+		{"a huge key", nil, public(rs(webauthncose.AlgRS256, bytes.Repeat([]byte{255}, maxKey))), false},
+		{"no data", nil, func(object map[string]any) { delete(object, "authData") }, false},
+		{"data of another type", nil, func(object map[string]any) { object["authData"] = "x" }, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := testkit.NewPasskey()
+			p.Page = tt.page
+			if err := add(t, p, tt.change); tt.ok && err != nil || !tt.ok && !errors.Is(err, ErrRefused) {
+				t.Errorf("got %v", err)
+			}
+		})
 	}
 }
 

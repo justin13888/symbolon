@@ -23,7 +23,8 @@ published.
 
 **Passkeys are apart from all this.** The device picks their algorithm from what symbolon offers: EdDSA, ES256, which most phones
 use, and RS256, for devices that have nothing else. Passkeys of other kinds from before still sign in. ML-DSA isn't offered: there's
-no hybrid for passkeys, so they'd depend on it alone, and each further kind is one more way in.
+no hybrid for passkeys, so they'd depend on it alone, and each further kind is one more way in. What a device says about its maker
+(attestation) isn't asked for, and never read.
 
 ## Where they disagree
 

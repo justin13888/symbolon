@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/justin13888/symbolon/internal/accounts"
@@ -125,7 +126,7 @@ func (s *Service) Add(ctx context.Context, browser string, by store.Permit, id, 
 	if err != nil {
 		return "", err
 	}
-	parsed, err := protocol.ParseCredentialCreationResponseBytes(answer)
+	parsed, err := withoutAttestation(answer)
 	if err != nil {
 		return "", refused(err)
 	}
@@ -154,6 +155,27 @@ func (s *Service) Add(ctx context.Context, browser string, by store.Permit, id, 
 	return u.ID, s.store.SuggestPasskey(ctx, facts.Passkey{
 		ID: credential.ID, Person: u.ID, Name: name, Credential: string(raw),
 	}, by)
+}
+
+// withoutAttestation parses the answer to Register as if the device had sent no attestation. Nobody asked for one, but some
+// send it anyway, and the library would read it, in seven formats with certificates of their own.
+func withoutAttestation(answer []byte) (*protocol.ParsedCredentialCreationData, error) {
+	var sent protocol.CredentialCreationResponse
+	if err := json.Unmarshal(answer, &sent); err != nil {
+		return nil, err
+	}
+	var kept struct {
+		AuthData []byte `cbor:"authData"`
+	}
+	if err := webauthncbor.Unmarshal(sent.AttestationResponse.AttestationObject, &kept); err != nil {
+		return nil, err
+	}
+	object, err := webauthncbor.Marshal(map[string]any{"fmt": protocol.AttestationFormatNone, "attStmt": struct{}{}, "authData": kept.AuthData})
+	if err != nil {
+		return nil, err
+	}
+	sent.AttestationResponse.AttestationObject = object
+	return sent.Parse()
 }
 
 // knownTransports drops what the browser made up, since every server keeps it.
