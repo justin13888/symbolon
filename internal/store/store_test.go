@@ -103,9 +103,9 @@ func signIn(t *testing.T, s *Store, person, passkey string) (session, code strin
 // tables returns the hash of the accounts, passkeys and blocks.
 func tables(t *testing.T, s *Store) string {
 	t.Helper()
-	held, out, err := loadTables(t.Context(), s.read)
+	held, err := loadTables(t.Context(), s.read)
 	check(t, err, nil)
-	return hashTables(held, out)
+	return held.hash()
 }
 
 func TestLastTwoPasskeysStay(t *testing.T) {

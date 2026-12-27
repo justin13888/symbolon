@@ -62,32 +62,48 @@ func loadFacts(ctx context.Context, db queryer) (facts.Set, error) {
 	return facts.Set{Lines: lines, Refusals: refusals}, err
 }
 
-// loadTables returns the accounts and passkeys that count now, and who is blocked.
-func loadTables(ctx context.Context, db queryer) (facts.State, []string, error) {
-	people, err := query(ctx, db, scanAccount, selectAccounts+"ORDER BY id")
+// table is what the tables hold: the accounts and passkeys that count now, and who is blocked.
+type table struct {
+	facts.State
+	// stored has each account as its row does, with fields that this version doesn't know.
+	stored  []json.RawMessage
+	blocked []string
+}
+
+// loadTables reads the tables.
+func loadTables(ctx context.Context, db queryer) (held table, err error) {
+	held.stored, err = query(ctx, db, func(rows *sql.Rows, raw *json.RawMessage) error { return rows.Scan((*[]byte)(raw)) }, selectAccounts+"ORDER BY id")
 	if err != nil {
-		return facts.State{}, nil, err
+		return held, err
 	}
-	passkeys, err := query(ctx, db, func(rows *sql.Rows, p *facts.Passkey) error {
+	for _, raw := range held.stored {
+		var a accounts.Account
+		if err := json.Unmarshal(raw, &a); err != nil {
+			return held, err
+		}
+		held.Accounts = append(held.Accounts, a)
+	}
+	held.Passkeys, err = query(ctx, db, func(rows *sql.Rows, p *facts.Passkey) error {
 		return rows.Scan(&p.ID, &p.Person, &p.Name, &p.Credential, &p.Created)
 	}, "SELECT id, person, name, credential, created FROM passkeys ORDER BY id")
 	if err != nil {
-		return facts.State{}, nil, err
+		return held, err
 	}
-	out, err := blocked(ctx, db)
-	return facts.State{Accounts: people, Passkeys: passkeys}, out, err
+	held.blocked, err = blocked(ctx, db)
+	return held, err
 }
 
-// hashTables names what the tables hold, but for the names of passkeys, which an older version may change.
-func hashTables(held facts.State, blocked []string) string {
-	held.Passkeys = slices.Clone(held.Passkeys)
-	for i := range held.Passkeys {
-		held.Passkeys[i].Name = ""
+// hash names what the tables hold, but for the names of passkeys, which an older version may change. It takes accounts as they're
+// stored, so that two versions agree on one that has a field only the newer knows. 0.6 gets the same for an account without.
+func (t table) hash() string {
+	passkeys := slices.Clone(t.Passkeys)
+	for i := range passkeys {
+		passkeys[i].Name = ""
 	}
-	if len(held.Accounts)+len(held.Passkeys)+len(blocked) == 0 {
+	if len(t.stored)+len(passkeys)+len(t.blocked) == 0 {
 		return "" // as in a new database
 	}
-	raw, _ := json.Marshal([]any{held.Accounts, held.Passkeys, blocked}) // plain fields always marshal
+	raw, _ := json.Marshal([]any{t.stored, passkeys, t.blocked}) // what was parsed always marshals
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -171,9 +187,11 @@ func (s *Store) Facts(ctx context.Context) (known facts.Set, held facts.State, w
 		if known, err = loadFacts(ctx, tx); err != nil {
 			return err
 		}
-		if held, _, err = loadTables(ctx, tx); err != nil {
+		tables, err := loadTables(ctx, tx)
+		if err != nil {
 			return err
 		}
+		held = tables.State
 		wait, err = get(ctx, tx, metaWait)
 		return err
 	})
@@ -237,7 +255,7 @@ func (s *Store) change(ctx context.Context, do func(tx *sql.Tx, set *facts.Set, 
 			return err
 		}
 		before := facts.Set{Lines: slices.Clone(known.Lines), Refusals: slices.Clone(known.Refusals)}
-		held, out, err := loadTables(ctx, tx)
+		tables, err := loadTables(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -245,14 +263,15 @@ func (s *Store) change(ctx context.Context, do func(tx *sql.Tx, set *facts.Set, 
 		if err != nil {
 			return err
 		}
+		held := tables.State
 		var fresh []facts.Refusal
-		if hashTables(held, out) != written {
+		if tables.hash() != written {
 			// An older version wrote these. What it blocked becomes a fact.
 			if err := set(ctx, tx, metaWait, rand.Text()); err != nil {
 				return err
 			}
 			open := known.Blocks()
-			for _, person := range out {
+			for _, person := range tables.blocked {
 				if !slices.ContainsFunc(open, func(b facts.Refusal) bool { return b.Account == person }) {
 					fresh = append(fresh, known.Learn(nil, []facts.Refusal{{Kind: facts.Block, Account: person, ID: rand.Text()}}, held)...)
 				}
@@ -395,9 +414,9 @@ func writeTables(ctx context.Context, tx *sql.Tx, from, to facts.State) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM machine_tokens WHERE account NOT IN (SELECT id FROM accounts) OR account IN (SELECT person FROM blocks)"); err != nil {
 		return err
 	}
-	held, blocked, err := loadTables(ctx, tx)
+	tables, err := loadTables(ctx, tx)
 	if err != nil {
 		return err
 	}
-	return set(ctx, tx, metaWritten, hashTables(held, blocked))
+	return set(ctx, tx, metaWritten, tables.hash())
 }

@@ -1,6 +1,9 @@
 package store
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -458,5 +461,43 @@ func TestLearnedKeepsAccountsApart(t *testing.T) {
 	unblock(t, s, "1")
 	if got := must[[]string](t)(s.Blocked(ctx)); !slices.Equal(got, []string{"2"}) {
 		t.Errorf("blocked: %v", got)
+	}
+}
+
+// A newer version on the same database may give accounts a field that this one doesn't know.
+func TestNewAccountFieldStartsNoWait(t *testing.T) {
+	path, ctx := filepath.Join(t.TempDir(), "test.db"), t.Context()
+	s := openAt(t, path)
+	seed(t, s)
+	older(t, s, "UPDATE accounts SET data = json_set(data, '$.pronouns', 'they') WHERE id = '2'")
+	newer := must[table](t)(loadTables(ctx, s.read)).hash()
+	older(t, s, "UPDATE meta SET value = '"+newer+"' WHERE key = 'written'") // as that version leaves it
+	s = openAt(t, path)
+	enter(t, s, addPasskey("2", "a"))
+	if wait := must[string](t)(s.Wait(ctx)); wait != "" {
+		t.Error("it waits for a baseline")
+	}
+	if got := must[table](t)(loadTables(ctx, s.read)); !strings.Contains(fmt.Sprintf("%s", got.stored), "pronouns") {
+		t.Error("another change dropped the field")
+	}
+	// Someone who changes just that field, without the hash, is noticed.
+	older(t, s, "UPDATE accounts SET data = json_set(data, '$.pronouns', 'she') WHERE id = '2'")
+	check(t, s.Learn(ctx, nil, nil), nil)
+	if wait := must[string](t)(s.Wait(ctx)); wait == "" {
+		t.Error("it doesn't notice that something else wrote the field")
+	}
+}
+
+// The hash is the one that 0.6 writes, so that neither it nor this version takes the other for an older one.
+func TestHashIsThatOf06(t *testing.T) {
+	s := openSeeded(t)
+	addPasskeys(t, s, "1", "a")
+	check(t, s.Block(t.Context(), "2"), nil)
+	held := must[table](t)(loadTables(t.Context(), s.read))
+	held.Passkeys[0].Name = ""
+	raw, err := json.Marshal([]any{held.Accounts, held.Passkeys, held.blocked})
+	check(t, err, nil)
+	if sum := sha256.Sum256(raw); held.hash() != hex.EncodeToString(sum[:]) {
+		t.Error("an upgrade from 0.6 would wait for a baseline")
 	}
 }
