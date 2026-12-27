@@ -114,7 +114,7 @@ allows.
 | 3.1.2.1 | SHOULD | [x] | `prompt=select_account`: let the person choose | `TestNothingWithoutADecision` |
 | 3.1.2.1 | MUST | [x] | `max_age`: ask for the passkey again once it's older | `TestAccessAndAge`, `TestAgeIsCheckedWhenAnswered` |
 | 3.1.2.1 | OPTIONAL | [ ] | `display`, `ui_locales` and `login_hint` change the page | – |
-| 3.1.2.1 | SHOULD | [ ] | `id_token_hint`: succeed only for the person it names | – |
+| 3.1.2.1 | SHOULD | [x] | `id_token_hint`: succeed only for the person it names | `TestHintNamesThePerson` |
 | 3.1.2.2 | MUST | [x] | Check a request's parameters, and refuse it if one is missing or wrong | `TestAuthorizeRefuses` |
 | 3.1.2.2 | MUST | [ ] | Answer only for the person that a `claims` parameter names in `sub` | – |
 | 3.1.2.3 | MUST | [x] | Sign the person in before answering | `TestAuthorizeRefuses` |

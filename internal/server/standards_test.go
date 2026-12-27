@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-jose/go-jose/v4"
+
 	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
@@ -112,6 +114,41 @@ func TestVerifierHasItsForm(t *testing.T) {
 		if good && got.Access == "" || !good && got.Error != "invalid_grant" {
 			t.Errorf("%q: %+v", verifier, got)
 		}
+	}
+}
+
+// An app that names a person gets an answer only for them, whoever else is signed in.
+func TestHintNamesThePerson(t *testing.T) {
+	s, b, session := signedIn(t)
+	hint := func(who string) string {
+		return sign(t, jose.EdDSA, s.config.SigningKey(jose.EdDSA).Signer, nil, fields{"iss": testkit.Issuer, "sub": who, "aud": "notes", "exp": 1})
+	}
+	silent := func(who string) *url.URL {
+		_, next, _ := b.get(authorize("id_token_hint", hint(who), "prompt", "none"))
+		_, next, _ = b.get(testkit.Issuer + next.RequestURI())
+		if next != nil && next.Path == "/authorize/callback" {
+			_, next, _ = b.get(testkit.Issuer + next.RequestURI())
+		}
+		return next
+	}
+	b.open(b.begin("id_token_hint", hint("1")), session)
+	if next := silent("1"); next == nil || !next.Query().Has("code") {
+		t.Errorf("the person it names: %v", next)
+	}
+	if next := silent("2"); next == nil || next.Query().Get("error") != "login_required" || next.Query().Has("code") {
+		t.Errorf("without a page, someone else: %v", next)
+	}
+	request := b.begin("id_token_hint", hint("2"))
+	if status := b.post(testkit.Issuer+"/api/requests/"+request+"/continue", fields{"session": session}, nil); status == http.StatusOK {
+		t.Error("someone else continued")
+	}
+	if _, next, _ := b.get(testkit.Issuer + "/authorize/callback?id=" + request); next != nil && next.Query().Has("code") {
+		t.Errorf("someone else got a code: %v", next)
+	}
+	// Whoever makes up a hint chooses nobody.
+	_, next, _ := b.get(authorize("id_token_hint", sign(t, jose.EdDSA, key(), nil, fields{"iss": testkit.Issuer, "sub": "1", "aud": "notes", "exp": 1})))
+	if next == nil || next.Path == "/login" || next.Query().Get("error") == "" {
+		t.Errorf("a made-up hint: %v", next)
 	}
 }
 
