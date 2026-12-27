@@ -496,6 +496,9 @@ func TestFaultIsNotAnEndedSession(t *testing.T) {
 	if again := s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", got.Refresh); again.Error != "server_error" {
 		t.Errorf("renewing: %+v", again)
 	}
+	if status, told := s.post(t, "/oauth/revoke", "client_id", "backup", "client_secret", testkit.Secret, "token", "x"); status < http.StatusInternalServerError || told.Error != "server_error" {
+		t.Errorf("a machine revoking: %d %+v", status, told)
+	}
 	if again := s.token(t, testkit.Secret, "code", code); again.Error != "server_error" {
 		t.Errorf("using a code: %+v", again)
 	}
@@ -512,7 +515,7 @@ func TestFaultIsNotAnEndedSession(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	if err := s.events.Write(w, nil); err != nil || !strings.Contains(w.Body.String(), `{event="internal_error"} 6`) {
+	if err := s.events.Write(w, nil); err != nil || !strings.Contains(w.Body.String(), `{event="internal_error"} 7`) {
 		t.Errorf("not counted: %v", w.Body)
 	}
 }

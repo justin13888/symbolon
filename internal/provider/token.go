@@ -57,6 +57,8 @@ func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		machine, secret, why, bad := p.machine(r)
 		switch {
+		case IsFault(bad):
+			p.refuse(w, r, bad)
 		case bad != nil || machine.ID == "":
 			p.refuse(w, r, err)
 		case why != "":
