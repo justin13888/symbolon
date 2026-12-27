@@ -76,6 +76,16 @@ type Passkey struct {
 	// Credential is the JSON the passkey package keeps.
 	Credential string `json:"credential"`
 	Created    int64  `json:"created"`
+
+	// Partial is as in accounts.Account.
+	Partial bool `json:"-"`
+}
+
+// UnmarshalJSON sets Partial too.
+func (p *Passkey) UnmarshalJSON(raw []byte) (err error) {
+	type plain Passkey
+	p.Partial, err = accounts.Decode(raw, (*plain)(p))
+	return err
 }
 
 // Key names a passkey by its ID and its public key, so that nobody else's passkey can be taken for it.
@@ -174,7 +184,51 @@ type Line struct {
 
 	// Text is the line as it was signed.
 	Text string `json:"-"`
+	// Partial means that something in it is unknown to this version, on whatever level.
+	Partial bool `json:"-"`
 }
+
+// UnmarshalJSON sets Partial too. What's unknown in the line itself may be about any account in it.
+func (l *Line) UnmarshalJSON(raw []byte) (err error) {
+	type plain Line
+	outside, err := accounts.Decode(raw, (*plain)(l))
+	l.Partial = outside
+	l.Partial = l.Unread()
+	people, _ := l.parts()
+	for _, a := range people {
+		a.Partial = a.Partial || outside
+	}
+	return err
+}
+
+// parts returns every account and passkey in the line.
+func (l *Line) parts() (people []*accounts.Account, passkeys []*Passkey) {
+	if l.Account != nil {
+		people = append(people, l.Account)
+	}
+	if l.Passkey != nil {
+		passkeys = append(passkeys, l.Passkey)
+	}
+	if l.Baseline != nil {
+		for i := range l.Baseline.Accounts {
+			people = append(people, &l.Baseline.Accounts[i])
+		}
+		for i := range l.Baseline.Passkeys {
+			passkeys = append(passkeys, &l.Baseline.Passkeys[i])
+		}
+	}
+	return people, passkeys
+}
+
+// Unread is Partial for a line that wasn't read as one, but put together from accounts and passkeys that were.
+func (l *Line) Unread() bool {
+	people, passkeys := l.parts()
+	return l.Partial || slices.ContainsFunc(people, func(a *accounts.Account) bool { return a.Partial }) ||
+		slices.ContainsFunc(passkeys, func(p *Passkey) bool { return p.Partial })
+}
+
+// Replaces reports whether the line takes the place of all that was signed about one account.
+func (l *Line) Replaces() bool { return l.Purpose == SetAccount || l.Purpose == RemoveAccount }
 
 // About returns the ID of the account that the line is about, or nothing.
 func (l *Line) About() string {
@@ -291,10 +345,11 @@ func split(text string) (format string, payload, signature []byte, err error) {
 
 // parse reads the content of a line of our version.
 func parse(text string, payload []byte) (*Line, error) {
-	l := Line{Text: text}
+	var l Line
 	if json.Unmarshal(payload, &l) != nil || l.ID == "" || l.Time <= 0 || l.Check() != nil {
 		return nil, ErrMalformed
 	}
+	l.Text = text
 	return &l, nil
 }
 

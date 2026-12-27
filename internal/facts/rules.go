@@ -80,6 +80,16 @@ type State struct {
 	Clashes []accounts.Account `json:"clashes"`
 }
 
+// Find returns an account as it's signed now, or nil.
+func (s State) Find(id string) *accounts.Account {
+	for _, a := range slices.Concat(s.Accounts, s.Clashes) {
+		if a.ID == id {
+			return &a
+		}
+	}
+	return nil
+}
+
 // before orders lines about one account (rule 2): by time, then a removal last, then by ID.
 func before(a, b *Line) bool {
 	removal := func(l *Line) int {

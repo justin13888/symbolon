@@ -41,6 +41,9 @@ const (
 // Issuer is the sign-in server's address. The OpenID Foundation's suite needs one with a port.
 var Issuer = cmp.Or(os.Getenv("TEST_ISSUER"), "https://auth.example.com")
 
+// expires is when the machine's secret ends, the same at every call.
+var expires = time.Now().Add(24 * time.Hour).UTC()
+
 // Accounts returns an admin who may use every app, a person with no app, and a machine whose secret is Secret.
 func Accounts() []accounts.Account {
 	sum := sha256.Sum256([]byte(Secret))
@@ -52,7 +55,7 @@ func Accounts() []accounts.Account {
 		{ID: "2", Username: "ben", Name: "Ben", Email: "ben@example.com"},
 		{
 			ID: "3", Username: "backup", Name: "Backup", Machine: true, Apps: map[string][]string{"notes": {"reader"}},
-			Secrets: []accounts.Secret{{Hash: hex.EncodeToString(sum[:]), Expires: time.Now().Add(time.Hour).UTC()}},
+			Secrets: []accounts.Secret{{Hash: hex.EncodeToString(sum[:]), Expires: expires}},
 		},
 	}
 }

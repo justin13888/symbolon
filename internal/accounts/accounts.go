@@ -2,6 +2,7 @@
 package accounts
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -33,6 +34,27 @@ type Account struct {
 	Apps map[string][]string `json:"apps,omitempty" toml:"apps,omitempty"`
 	// Attributes are told to every app the account uses.
 	Attributes map[string]string `json:"attributes,omitempty" toml:"attributes,omitempty"`
+
+	// Partial means that it was read from JSON with something that this version doesn't know. Written again, it would lack that.
+	Partial bool `json:"-" toml:"-"`
+}
+
+// UnmarshalJSON sets Partial too.
+func (a *Account) UnmarshalJSON(raw []byte) (err error) {
+	type plain Account
+	a.Partial, err = Decode(raw, (*plain)(a))
+	return err
+}
+
+// Decode reads JSON, and reports whether it has a field that T doesn't. Types with an UnmarshalJSON of their own look after theirs.
+func Decode[T any](raw []byte, out *T) (partial bool, err error) {
+	strict := json.NewDecoder(bytes.NewReader(raw))
+	strict.DisallowUnknownFields()
+	if strict.Decode(out) == nil {
+		return false, nil
+	}
+	*out = *new(T) // which may be half full
+	return true, json.Unmarshal(raw, out)
 }
 
 // Secret is one of a machine's secrets. Two can overlap, to replace one without a gap.

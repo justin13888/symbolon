@@ -7,6 +7,7 @@ import (
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -73,12 +74,41 @@ func SignWith(t testing.TB, key facts.Signer, l facts.Line) facts.Line {
 // Later returns a line of a made-up later version, which nothing here can read.
 func Later(t testing.TB, key facts.Signer, content string) string {
 	t.Helper()
-	const version = "symbolon-line-v3"
+	return raw(t, key, "symbolon-line-v3", content)
+}
+
+// raw signs any content as a line of any version.
+func raw(t testing.TB, key facts.Signer, version, content string) string {
+	t.Helper()
 	signature, err := key.Sign(version, []byte(content))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return version + "." + base64.RawURLEncoding.EncodeToString([]byte(content)) + "." + base64.RawURLEncoding.EncodeToString(signature)
+}
+
+// Newer signs a line with a field that nothing here knows, after the first place where this text is in its JSON.
+func Newer(t testing.TB, l facts.Line, after string) string {
+	t.Helper()
+	content, err := json.Marshal(Sign(t, l))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(string(content), after, after+`"colour":"red",`, 1)
+	if changed == string(content) {
+		t.Fatalf("no %q in %s", after, content)
+	}
+	return raw(t, LineKey(), "symbolon-line-v2", changed)
+}
+
+// AsFeature has this version take an account's attributes for something that 0.6 can't read, until the test ends. So a peer or an
+// approver that says nothing is one that would lose them.
+func AsFeature(t testing.TB) (name string) {
+	t.Helper()
+	before := facts.Features
+	t.Cleanup(func() { facts.Features = before })
+	facts.Features = []facts.Feature{{Name: "attributes", In: func(l *facts.Line) bool { return l.Account != nil && len(l.Account.Attributes) > 0 }}}
+	return "attributes"
 }
 
 // Seed returns the lines that make Accounts.
