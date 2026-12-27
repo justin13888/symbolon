@@ -77,11 +77,13 @@ var errMessage = errors.New("the peer's message can't be read, or has too much i
 // encode returns a message as it's sent, if a peer would take it. What nobody here can read must not hold up the rest.
 func encode(m message) ([]byte, error) {
 	raw, err := json.Marshal(m)
-	if len(raw) > maxSize && len(m.Later) > 0 {
+	commas := bytes.Count(raw, []byte(","))
+	outgrown := len(raw) > maxSize || commas > maxCommas
+	if outgrown && len(m.Later) > 0 {
 		m.Later = nil
 		return encode(m)
 	}
-	if commas := bytes.Count(raw, []byte(",")); err == nil && (len(raw) > maxSize || commas > maxCommas) {
+	if err == nil && outgrown {
 		return nil, fmt.Errorf("%w: %d bytes and %d commas, and a peer takes %d and %d", errOutgrown, len(raw), commas, maxSize, maxCommas)
 	}
 	return raw, err

@@ -407,10 +407,11 @@ func TestLaterLinesDontFillUp(t *testing.T) {
 		t.Error("a block doesn't arrive")
 	}
 	// What just fits in a message still goes, without them.
-	full := message{Hash: strings.Repeat("x", maxSize-1000)}
-	full.Later = known(t, home).Later
-	if raw, err := encode(full); err != nil || len(raw) > maxSize || bytes.Contains(raw, []byte("symbolon-line")) {
-		t.Errorf("%d bytes, %v", len(raw), err)
+	for _, full := range []message{{Hash: strings.Repeat("x", maxSize-1000)}, {Hash: strings.Repeat(",", maxCommas-10)}} {
+		full.Later = known(t, home).Later
+		if raw, err := encode(full); err != nil || len(raw) > maxSize || bytes.Contains(raw, []byte("symbolon-line")) {
+			t.Errorf("%d bytes, %v", len(raw), err)
+		}
 	}
 }
 
