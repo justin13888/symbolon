@@ -1,0 +1,27 @@
+# Suggests updates, once they're a week old. Nobody merges its pull requests: docs/deployment.md says what happens to them.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { go: { patterns: ["*"] } }
+    commit-message: { prefix: chore }
+  - package-ecosystem: npm
+    directory: /ui
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { pages: { patterns: ["*"] } }
+    commit-message: { prefix: chore }
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { images: { patterns: ["*"] } }
+    commit-message: { prefix: chore }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { actions: { patterns: ["*"] } }
+    commit-message: { prefix: ci }

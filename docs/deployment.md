@@ -453,6 +453,25 @@ IMAGE=ghcr.io/justin13888/symbolon@sha256:DIGEST VERSION=VERSION mise run reprod
 It prints both hashes, and fails if they differ. `ARCH=arm64` compares the other binary. This shows that GitHub's machines added nothing to the binary. It doesn't show that the source, Go, or a package that both
 builds fetch is harmless.
 
+## Updates of what it's built from
+
+The maintainer of this repository sees to all of these. No update is merged by a machine.
+
+| Update | When |
+| --- | --- |
+| One that fixes a known vulnerability in what's released, or in what builds it | At once, with a new release if the released version has it |
+| Any other | Once it's a week old, so that others find a bad one first |
+
+- **A scan runs every day,** without a push, over `master` and the last release. It turns red for a vulnerability in Go's standard library or a Go package that the code reaches, and for any in the packages that the pages
+  use or are built with. It also turns red if it gets no answer.
+- **Dependabot suggests the rest every week** as pull requests, for Go packages, the pages' packages, base images and GitHub's actions. They're only notices: the maintainer makes the same change as a commit on `master`, with
+  `mise run ci` first, and Dependabot closes its own.
+- **By hand, once a month:** the tools in `mise.toml`, from `mise outdated --bump`. Go, Node and pnpm are in the `Containerfile` too, and Go in `go.mod`. They change together, or the second build may differ.
+
+**What the scan can't see** is a vulnerability in Node, pnpm, Go's compiler or a base image. None of those is in the released image, but each could change what's built.
+
+GitHub stops the daily scan after 60 days without a commit, and writes to the maintainer first. **For your own servers,** watch the repository for security alerts, as [`SECURITY.md`](../SECURITY.md) says, and upgrade at once when one names your version.
+
 ## Monitoring
 
 Scrape `/metrics` on the internal port. `/healthz` there says whether the database answers, and `/readyz` whether to [switch traffic](#what-the-answers-mean) to this server.

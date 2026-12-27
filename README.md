@@ -31,6 +31,8 @@ standard.
 [`docs/deployment.md`](docs/deployment.md) says what symbolon needs around it, such as a TLS proxy that limits requests,
 whom it trusts with what, how to swap versions, how to verify an image, and what to monitor. Read it first.
 
+**Found a vulnerability?** [`SECURITY.md`](SECURITY.md) says how to report it in private. [`CHANGELOG.md`](CHANGELOG.md) has what each release changes.
+
 ## Accounts
 
 An admin changes, adds or removes an account in the portal. That changes nothing yet: it waits there for 30 minutes. Then, on a
@@ -116,6 +118,7 @@ symbolon public --key link.key      # goes in the others' configurations
 | `mise run last-release` | Run the last release beside this version. Needs `gh`, and Docker or Podman |
 | `IMAGE=… VERSION=… mise run reproduce` | Build an image's binary again and compare. Needs Docker or Podman |
 | `mise run fuzz` | Search for input that breaks what strangers send, for `FUZZTIME` (10s) each |
+| `mise run vuln` | Look for known vulnerabilities. GitHub does so every day |
 | `mise run api` | Update `ui/openapi.json` after changing the API |
 | `mise run screenshot` | Retake the picture above |
 | `mise run ci` | Everything CI runs |
