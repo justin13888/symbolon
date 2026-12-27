@@ -11,7 +11,7 @@ What stands out:
 - **The key that lets people in is on no server.** Every account and passkey needs its signature, and no server can make a valid one.
 - **An admin approves what a change says, on another machine.** They fill in a form in the portal, and `symbolon approve` shows it beside what was signed before, whose signatures it checks itself, asks, and signs exactly that.
 - **Servers share people without a shared database, and without trust.** Each works alone. One that's taken over can lock people out everywhere, but lets nobody in elsewhere, [with three exceptions](docs/goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere):
-  a machine's secret that was sent to it, an admin who approves what it made up, and a new or restored server that has only its word for who was removed.
+  a machine's secret for several servers that was sent to it, an admin who approves what it made up, and a new or restored server that has only its word for who was removed.
 - **Two kinds of cryptography at the root.** Each such signature is Ed25519 and ML-DSA-65 together, so whoever forges one has broken both.
 - **FAPI 2.0 by default.** Apps prove themselves with a key, push their requests and bind their tokens to a key. One that can't needs a named exception. [Each standard is listed rule by rule](docs/standards.md): what it does, with a test that shows it, and what it doesn't.
 
@@ -75,19 +75,23 @@ symbolon line --key line.key --rp-id example.com invite ada@example.com      # l
 the server never needs.
 
 `symbolon keygen secret` makes a secret for a machine, or for an app that can't use a key, and prints the hash to configure. The server never needs
-the secret itself. Don't choose one yourself: the hash protects only a random one.
+the secret itself. Don't choose one yourself: the hash protects only a random one. Each starts with `symbolon_secret_`, so that [scanners](docs/deployment.md#finding-leaked-secrets) can find one that leaked.
 
 ## Machines
 
 A machine has an account with the hash of its secret. The machine trades it for a token that
-lasts 10 minutes and works at one app. Use one account per server: a secret works at all of them.
+lasts 10 minutes and works at one app.
+
+- **A secret names the servers it works at,** and ends within 400 days. Two can overlap while it changes over: the portal and [a gauge](docs/deployment.md#monitoring) say when each was last used. Give each server a secret of its own, since
+  each learns the ones that it's sent.
+- **The account says where the machine calls from:** its addresses or networks, or `anywhere` if that can't be said. A stolen secret is worth nothing from another address. Behind a proxy, that takes [`trusted_proxies`](docs/deployment.md#what-the-deployment-must-provide).
 
 ```sh
 curl -u backup:SECRET -d grant_type=client_credentials -d audience=notes https://auth.example.com/oauth/token
 ```
 
 The app checks the token at `/oauth/introspect` with its own ID and secret. The answer holds the account's ID,
-username, groups and attributes, or only `"active": false`.
+username, groups and attributes, and `"machine": true`, or only `"active": false`. A machine that's done early ends its token at `/oauth/revoke`, with the same ID and secret.
 
 ## Apps on people's devices
 

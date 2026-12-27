@@ -136,7 +136,7 @@ func TestNewSecretsHaveAPrefix(t *testing.T) {
 	}
 }
 
-func TestWarnings(t *testing.T) {
+func TestMachineWarnings(t *testing.T) {
 	_, soon := NewSecret(time.Now().Add(time.Hour))
 	_, late := NewSecret(time.Now().AddDate(3, 0, 0))
 	_, ended := NewSecret(time.Now().Add(-time.Hour))

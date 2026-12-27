@@ -7,7 +7,7 @@ What each release changes for whoever runs symbolon. `release.yml` publishes a v
 
 **Runs beside:** 0.6.1, on one database during a swap and as another server. Older versions go through 0.6.1 first: 0.7 refuses a database from before 0.6, and leaves it as it is.
 
-**Going back:** possible, to 0.6.1, at any time and with the same database.
+**Going back:** possible, to 0.6.1 and with the same database, until a machine's account first says where it calls from or which servers its secrets are for. 0.6.1 can't read such an account. `symbolon check` says whether there is one.
 
 [The guide](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#swapping-versions) has the steps for both, in any order of servers. Nobody signs in again, no setting changes, and no new `baseline` is needed.
 
@@ -22,6 +22,13 @@ What each release changes for whoever runs symbolon. `release.yml` publishes a v
 
 ### New
 
+- **A stolen secret of a machine's is worth less.** Machines that work today go on as they are, and are named at the start and by `symbolon check` until [their accounts are changed](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#machines-from-07-on).
+  - A secret names the servers it works at, so one that's taken over can't use it at the others.
+  - An account says where its machine calls from: addresses and networks, or `anywhere`. A new or changed one must say both, once every server has 0.7.
+  - A new secret ends within 400 days, and starts with `symbolon_secret_`, [for scanners](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#finding-leaked-secrets).
+  - The portal, a new gauge and the events say which secret was used, and when. `machine_refused` says why.
+  - A machine can revoke its token, and `/oauth/introspect` says `"machine": true`.
+- **A machine has at most 100 tokens at once** that haven't expired. `machine_tokens` changes that.
 - **`symbolon check` tries an upgrade on a copy** of the database, and says yes or no. `serve` makes a snapshot before it changes the schema, and refuses a database that isn't its own or is too new.
 - **`/readyz`** says whether to switch traffic to a server, and why not.
 - **Servers and `symbolon approve` know each other's version,** and say which one to upgrade. A mismatch never stops anyone from signing in.
@@ -43,3 +50,6 @@ What each release changes for whoever runs symbolon. `release.yml` publishes a v
 
 An app that strays from the standards in one of two small ways is now refused, and a `dpop_jkt` in another case, once ignored, now binds the code to that key.
 [The table](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#from-06-to-07) has all three.
+
+A machine that asks for more than 100 tokens within ten minutes needs a higher `machine_tokens`, or keeps each until it ends. `symbolon keygen secret --days` takes at most 400. If a machine's secrets are all for other servers,
+`symbolon_machine_secret_expires_timestamp_seconds` isn't there for it.

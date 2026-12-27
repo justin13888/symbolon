@@ -9,6 +9,9 @@ email = "ada@example.com"
 admin = true
 # Set this for a machine instead of `email` and `admin`. It signs in with a secret, below.
 # machine = true
+# Where it calls from: addresses and networks. If that can't be said, write ["anywhere"]. A stolen secret then works from anywhere too, and
+# symbolon warns of it. Behind a proxy, this needs `trusted_proxies`.
+# from = ["192.0.2.7", "2001:db8:1::/48"]
 
 # The apps it may use, each with the groups it's told. An app with `tell_apps` sees the whole list, so it may also name
 # services that don't sign in here.
@@ -19,8 +22,9 @@ notes = ["editors"]
 [attributes]
 matrix_id = "@ada:example.com"
 
-# For a machine, what `symbolon keygen secret` prints. Two can overlap while it changes over.
-# A secret works at every server, so each learns what opens the others: give a machine that uses two servers two accounts.
+# For a machine, what `symbolon keygen secret` prints. Two can overlap while it changes over. It may work for 400 days at most.
+# `servers` names where it works, each as its issuer does without https://. Each learns the secret that it's sent, so give each a secret of its own.
 # [[secrets]]
 # hash = "…"
 # expires = 2027-01-01T00:00:00Z
+# servers = ["auth.example.com"]

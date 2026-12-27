@@ -6,7 +6,7 @@ How servers for the same people share accounts, passkeys and blocks without beli
 
 - **Each server works alone.** It takes changes and signs people in while the others are gone, for any length of time.
 - **No server believes another.** One that's taken over can lock people out everywhere. It can't let anyone in at another server, or change an
-  account there, with [three exceptions](goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere): a machine's secret that was sent to it, an admin who approves what it made up, and a server that starts new, empty or
+  account there, with [three exceptions](goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere): a machine's secret for several servers that was sent to it, an admin who approves what it made up, and a server that starts new, empty or
   from a backup and has only its word for who was removed.
 - **One command approves.** It shows what would change, asks, signs and sends. The key never leaves the machine it runs on.
 
@@ -135,6 +135,7 @@ A request that's carried by hand, which whoever has a link can get too, names no
 - **"In step" means the same facts, and that both can read all of them.** One that can't is `outdated`, which is neither `refused` nor `unproven`. Facts still go both ways.
 - **A new feature waits for every server in the list.** An admin can't ask for a change that needs one before each has said that it can read it, and a signed line with it is refused. 0.6.1 says nothing, so it can't. One that lies, or
   went back to an older version, holds back that feature and nothing else, until it's upgraded or taken out of the list.
+- **So a machine's account says where it may be used only once every server has 0.7.** Until then the form leaves that out and names the servers to upgrade, and so does `approve`. From then on each new or changed one has to say it.
 - **A server that has something it can't read says that it's the outdated one.** That can happen after going back. It passes the line on whole, works from what it knows, and refuses to change or remove that account, or
   to be the source of a `baseline`: either would erase the rest.
 
@@ -142,7 +143,7 @@ A request that's carried by hand, which whoever has a link can get too, names no
 
 ### Lines of a later version
 
-A line starts with its version, now `symbolon-line-v2`. A server that meets a later one, in its database or from another server, passes over it: the line counts for nothing there,
+A line starts with its version: `symbolon-line-v2`, or since 0.7 `symbolon-line-v3` for an account that says where its machine calls from or its secrets work, and for a `baseline` that has one. A `v2` line that says either is malformed. A server that meets a later version, in its database or from another server, passes over it: the line counts for nothing there,
 and stops none of the others. It's no attack, so it raises no `peer_refused`. The log, the portal and `symbolon approve` say so, and `symbolon_later_lines` counts those it has.
 
 - **In the database, one is never deleted,** unless the line key changes and the new one didn't sign it.
@@ -151,7 +152,7 @@ and stops none of the others. It's no attack, so it raises no `peer_refused`. Th
 - **No server is in step while it holds one,** since it can't read it. Two that each hold 64 or more may hold different ones, and count as having the same: each filled up in its own order.
 - **A line of our own version with a wrong signature is refused,** as is every line after it.
 
-0.6 can do none of this: it doesn't start with one in its table `signed`, and as a peer it stops at the first. So 0.7 keeps those it's sent in another table, and sends them in another field. The two
+0.6 can do none of this: it doesn't start with one in its table `signed`, `v3` included, and as a peer it stops at the first. So the ones that it can read are sent first. 0.7 keeps those of a later version that it's sent in another table, and sends them in another field. The two
 are never in step then, which is true: 0.6 lacks something.
 
 **The rules for whoever changes the format:**
@@ -180,7 +181,7 @@ The price: while that one portal is down, nobody can change an account, add a pa
 
 - block anyone and remove any passkey, on all servers, which ends that person's sessions there, or that passkey's;
 - hold back blocks and removals from a server that starts new, empty or from a backup, and so bring people back there (below);
-- use a machine's secret that was sent to it wherever that machine may go, so give a machine one account for each server;
+- use a machine's secret that was sent to it at the other servers that the secret names, from an address that the account lists, so give each server a secret of its own;
 - read every account, public key and hash of a machine's secret, and what else the facts say;
 - sign in as anyone at the apps that use it as their issuer, and keep or change what passes through it there;
 - keep people out of those apps, and let in there those who were blocked or removed;
@@ -216,7 +217,7 @@ blocked stays.
 | It's the server chosen for a `baseline` | Add an account or passkey, if an admin says yes to a difference that they shouldn't | What another server doesn't have, or has otherwise, is asked by itself |
 | It floods the others | Use the space for 16 blocks an account, hide a real one among them, and keep a fifth of a processor busy | "And more" keeps the account blocked until an admin lifts that too. A message has at most 2 MiB and 40,000 commas, so it can't fill the memory. A server handles one call at a time from each other one, which then waits four times as long as that took, and checks no more signatures after one of our version that's wrong. It keeps 64 lines that only a later version can read, and none that the line key didn't sign |
 | It holds all the connections it can | Use its own 4 places, and otherwise what a stranger can (below) | Each server has places of its own, and a connection ends after 20 seconds |
-| It keeps a machine's secret that was sent to it | Use it wherever that machine may use an app | Nothing. Give a machine that uses two servers two accounts, each with apps of one |
+| It keeps a machine's secret that was sent to it | Use it at the other servers that the secret names, from an address that the account lists | Each server checks both, and only the line key can change them. A secret that names one server is worth nothing elsewhere. One from before 0.7 names none, and works at all until its account is changed |
 | Its pages set cookies for the whole domain, since all share it | Fill someone's browser with so many that another server refuses it, until they delete them | No cookie of ours can be set or read that way. For an admin, a browser profile that never opens the exposed server helps |
 | Its pages use the shared `rp_id` | Have a person's device replace the passkey they have for all servers, if they agree to a prompt there, or hide it, in some browsers without one | The new one counts nowhere until it's approved. Two passkeys in different places are the way back |
 | **A way to write one database** | The same as that server | The same |

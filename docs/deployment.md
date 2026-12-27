@@ -21,6 +21,7 @@ What symbolon assumes, what it needs from where it runs, and what each failure c
 | `legacy_without_pkce` | one app | A stolen code can be slipped into someone else's sign-in at that app. A `plain` challenge is refused even so |
 | `public` | one app | Any program on a person's device can claim to be the app. The person still has to press Continue, every time |
 | `allow_long_session`, for over 24h | one app, or all | A stolen session lasts as long |
+| `from = ["anywhere"]` | one machine's account | A stolen secret works from any address |
 
 An app with `keys` gets every protection unless it says otherwise. One without must say `true` or `false` for each `legacy_` setting but
 the last, so that nobody finds out later what it goes without. [`standards.md`](standards.md) lists what all this adds up to.
@@ -50,7 +51,7 @@ A server that starts asks the others first, for up to 10 seconds. Alert on a ser
 | What an attacker gets | What they can do |
 | --- | --- |
 | **The line key** | Become anyone, everywhere. Keep it off every server |
-| **One server's host** | Become anyone at that server's apps. At the others: lock people out, but let nobody in, with [three exceptions](goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere). They see any machine's secret that's sent there, so give a machine one account per server. With a portal, they can show an admin a change that nobody asked for, or their own passkey as someone's new one, so approve only what the person behind it is asking for. They can hide who was removed from a server that starts new, empty or from a backup, so take theirs out of its list first. [`peers.md`](peers.md#who-can-do-what) has the whole list |
+| **One server's host** | Become anyone at that server's apps. At the others: lock people out, but let nobody in, with [three exceptions](goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere). They see any machine's secret that's sent there, so give a machine a secret of its own for each server. With a portal, they can show an admin a change that nobody asked for, or their own passkey as someone's new one, so approve only what the person behind it is asking for. They can hide who was removed from a server that starts new, empty or from a backup, so take theirs out of its list first. [`peers.md`](peers.md#who-can-do-what) has the whole list |
 | **An admin's passkey, and what unlocks it** | Be that admin everywhere, and keep anyone out. They can only ask for a change of an account, a new passkey or the end of a block: those take the line key. [What to do](peers.md#who-can-do-what) |
 | **An admin's open portal** | Read what's in it: people, groups, sign-ins and servers. Ask for changes and cancel them. Everything that counts at once takes the passkey again, but for ending that admin's own sign-ins |
 | **A signing key** | Make ID tokens for that server's apps, until it's replaced and the apps have fetched the new keys |
@@ -60,7 +61,7 @@ A server that starts asks the others first, for up to 10 seconds. Alert on a ser
 | **A copy of the database** | Read names, emails, groups, attributes and who was signed in. Nothing in it signs anyone in: cookies, codes, tokens and secrets are hashed, and session and request IDs work only with the browser's cookie |
 | **A way to write the database** | The same as with that server's host, but for its signing keys |
 | **An app's key or secret** | Act as the app: use a code or refresh token stolen from it, and check machine tokens for it. It signs nobody in |
-| **A machine's secret** | Be that machine, at every server, until the secret ends |
+| **A machine's secret** | Be that machine until the secret ends, at the servers that it names and from the addresses that the account lists. One from before 0.7 names neither, so everywhere |
 | **This repository or GitHub's builds** | Everything. Deploy by digest, and read what you deploy |
 
 ## What the deployment must provide
@@ -70,12 +71,12 @@ A server that starts asks the others first, for up to 10 seconds. Alert on a ser
 - **A limit on requests per address**, also on any path that apps take around the proxy to `/oauth/token`. symbolon doesn't
   count attempts: secrets have 256 bits and passkeys can't be guessed, so a limit is about load.
 - **An honest `X-Forwarded-For`.** Security events log the client's address. List the proxy in `trusted_proxies`, or the
-  events show the proxy's. From a listed peer, the last address that isn't listed counts, so the proxy must add the one it
+  events show the proxy's, and a machine whose account lists its addresses is refused. From a listed peer, the last address that isn't listed counts, so the proxy must add the one it
   sees at the end or replace the header. Never list a range that others can connect from.
 - **Private ports.** The internal port (`:9090`) has no sign-in: only the monitor may reach it. Only the other servers may reach
   `:9443`.
 - **Random secrets.** `symbolon keygen secret` makes one. Its hash is a plain SHA-256, which is safe only for a random secret
-  of 32 bytes or more.
+  of 32 bytes or more. [Scan for the ones that leak](#finding-leaked-secrets).
 - **Correct clocks, also at apps.** What an app signs is refused if it's more than 30 seconds ahead, or a proof if it's over a minute old. Between
   servers, no clock decides anything. **The clock that signs a line decides until when it can be used:** its end is that clock's time plus its lifetime, which is 30 minutes unless `symbolon line` got a shorter `--valid`. If the clock is
   ahead, the line works for that much longer, and a server refuses it only if its end is more than 31 minutes away. So a line for 30 minutes is refused from a minute ahead on, but one for a minute works for 11 if the
@@ -106,10 +107,21 @@ With several servers, an empty database is better than an old one: it fills itse
 ### The snapshot before an upgrade
 
 Before `symbolon serve` changes the schema, it puts a copy of the database beside it, as `symbolon.db.snapshot`. Only the server's own user can read it, and it takes the place of the last one. If there's no room
-for it, the server stops, and nothing was changed. It's for a disk or an upgrade that goes wrong, since every other version that's supported can use the upgraded database too.
+for it, the server stops, and nothing was changed. It's for a disk or an upgrade that goes wrong, since 0.6.1 can use the upgraded database too, [with one exception](#machines-from-07-on).
 
 **Never use it to roll back.** It's a backup like any other: it brings back people who were blocked or removed since, and their sessions. If you need it, go through [After restoring a backup](#after-restoring-a-backup).
 Delete it once the upgrade has proven itself, since it has everything that the database had.
+
+### Finding leaked secrets
+
+Every secret that 0.7 or later makes, for a machine or an app, matches this, and no other text is likely to:
+
+```text
+symbolon_secret_[A-Z2-7]{52}
+```
+
+Give it to whatever scans your code and logs, such as GitHub's custom patterns or gitleaks. Older ones are 52 such letters without the prefix, and work until they end. To see which one leaked, compare the start of its hash with the names in the
+portal and the logs: `printf %s SECRET | sha256sum | cut -c1-12`.
 
 ## Swapping versions
 
@@ -235,7 +247,7 @@ server on it before any goes further.
 
 | Versions | Between servers | `approve` with a server | On one database, and back |
 | --- | --- | --- | --- |
-| 0.6.1 and 0.7 | Yes. 0.6.1 doesn't say its version, so whatever is new later waits for it | Yes, either way | Yes |
+| 0.6.1 and 0.7 | Yes. 0.6.1 doesn't say its version, so whatever is new waits for it | Yes, either way | Yes, until a machine's account says [where it may be used](#machines-from-07-on) |
 | 0.7 and 0.8 | Yes. What only 0.8 can read waits until every server has it | 0.8's with both. 0.7's too, but for what only 0.8 can read | Yes. Once something new is used, see below |
 | 0.6.1 and 0.8 | Unsupported: `outdated` | Unsupported | No: go through 0.7 |
 
@@ -265,6 +277,7 @@ Apps' `redirect_uris` don't change either: those are the apps' own, and the issu
 ### From 0.6 to 0.7
 
 Go through [the steps](#up), with the servers in any order. 0.6.1 itself has neither `/readyz` nor a `check` of the database, and the steps ask it for neither. No setting changes, nobody signs in again, and no `baseline` is needed, neither now nor after going back to 0.6.1.
+**Going back is possible until a machine's account first says where it may be used,** as below.
 
 **0.7 is the first version that can run beside a newer one with something new in it.** It passes over [lines of a later version](peers.md#lines-of-a-later-version), and an account's new field starts no
 wait. **0.6.1 can do neither:** it waits for a new `baseline` after a newer version gave an account a field that it doesn't know, and doesn't start on a database with a newer line. So upgrade every
@@ -277,6 +290,18 @@ Only an app that strays from the standards may notice something:
 | A PKCE verifier that isn't 43 to 128 letters, digits or any of `-._~` | Taken | `invalid_grant` |
 | An app with `public = true` that names another scheme, host or user on the device than in `redirect_uris` or `post_logout_redirect_uris`, such as `localhost` for `127.0.0.1` | Taken, if the path is the same | 400. Only the port may differ. Add the address it uses |
 | `DPOP_JKT`, or `dpop_jkt` in any other case | Ignored | Binds the code to that key |
+
+### Machines from 0.7 on
+
+**Machines that work today go on as they are.** Each start of a server and `symbolon check` name those whose account says neither where the machine calls from nor which servers its secrets are for, and each secret that lasts longer than a new one may.
+
+**Once every server has 0.7,** a new or changed account of a machine must say both, and the portal, `/line` and `approve` refuse one that doesn't. Before that none can, and the form and `approve` name the servers to upgrade. A new secret ends within 400 days in either case.
+
+**The first such account ends the way back to 0.6.1,** which can't read it, and doesn't start on that database. `symbolon check` then says `going back: NOT POSSIBLE`. So change machines' accounts only once you won't go back. Then, for each one that's named:
+
+1. If a proxy is in front, make sure that it's in `trusted_proxies`. The event `app_opened` has the address that the machine calls from, as symbolon sees it.
+2. Make a secret for each server that the machine uses, with `symbolon keygen secret`, and add them to the account in the portal, each with its server. Fill in where it calls from.
+3. Give the machine the new secrets. Once `symbolon_machine_secret_used_timestamp_seconds` of the old one stands still, on every server, remove that one.
 
 ## Replacing signing keys
 
@@ -399,7 +424,8 @@ Scrape `/metrics` on the internal port. `/healthz` there says whether the databa
 | `symbolon_config_info{sha256}` | The configuration it loaded. Compare it with `sha256sum config.toml` of what was deployed |
 | `symbolon_signing_key_info{kid,alg}` | Each signing key it loaded |
 | `symbolon_events_total{event}` | Security events since the start. Each is also a JSON log line with the account's ID and the client's address |
-| `symbolon_machine_secret_expires_timestamp_seconds{account}` | When the machine's last secret ends |
+| `symbolon_machine_secret_expires_timestamp_seconds{account}` | When the machine's last secret for this server ends. Not there if all its secrets are for others |
+| `symbolon_machine_secret_used_timestamp_seconds{account,secret}` | When the secret was last traded for a token at this server, or 0 if never. `secret` is its short name, the first 12 characters of its hash, as in the portal and the events |
 | `symbolon_state_info{hash}` | Names what the server was told about accounts, passkeys and blocks. Equal on every server once they're in step |
 | `symbolon_peer_in_step{peer}` | 1 if that server had the same when it last answered, and both can read all of it |
 | `symbolon_peer_info{peer,version}` | The version that server says it runs. Empty for 0.6, or if it never answered |
@@ -426,6 +452,7 @@ Alert on any increase of these events:
 | `refresh_reused` | An app's refresh token was used twice: it was copied, or the app lost an answer (see below) |
 | `code_replayed` | A code was used twice |
 | `proof_replayed` | Something an app signed, to prove itself or a key, arrived twice: it was copied, or the app sends the same one again |
+| `machine_refused` | A machine got no token. The log has the secret's short name if it's one of the account's, and the reason: `unknown`, `ended`, `for_another_server` or `from_another_address`, which are a machine that's set up wrong or a thief, or [`too_many_tokens`](#known-limits). The machine is told only the last |
 | `line_refused` | Someone tried a whole line that's expired, used, forged or out of order. Text that isn't a line counts as `line_malformed`, which needs no alert: anyone can send it |
 | `peer_refused` | Something that isn't one of the other servers talks to this one as if it were, or one of them sends what no honest one would |
 | `internal_error` | A fault of symbolon's or of its disk |
@@ -505,7 +532,9 @@ standard library has SLH-DSA: as of 1.27 it has only ML-DSA. It then comes as a 
 
 - **Signing out or blocking doesn't reach into apps.** symbolon's tokens end at once, but an app with its own session keeps it
   until it next renews. Choose apps that renew, or short sessions in them.
-- **Machines' tokens are bearer tokens,** and machines prove themselves with a secret. Whoever steals a token can use it for up to 10 minutes.
+- **Machines' tokens are bearer tokens,** and machines prove themselves with a secret. Whoever steals a token can use it for up to 10 minutes, from any address: the account's list counts when the token is made, not when an app asks about it. After a
+  change of that list, tokens from before go on until they end. A block ends them at once.
+- **A machine gets no more than 100 tokens at once,** or what `machine_tokens` says, on each server. One that asks for a token for each call should keep it for its 10 minutes, or revoke it at `/oauth/revoke`.
 - **An app that takes other apps' tokens must check their proofs itself.** `/oauth/introspect` says which key a token is bound to. A server that
   ignores that takes a stolen one.
 - **A strict app's refresh token gives no alarm.** It's worth nothing without the app's key, so it isn't replaced each time, as FAPI 2.0

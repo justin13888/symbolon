@@ -18,6 +18,7 @@ Each of these may come. [`deployment.md`](deployment.md#not-yet) has more, and w
 | What | Once |
 | --- | --- |
 | Token exchange ([RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html)): an app trades a person's token for one that works at another app | An app needs such a chain of calls |
+| Machines that sign in with a token from the platform they run on, such as Kubernetes or GitHub Actions ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523.html), section 2.1) | A machine that someone uses has such a token, and can keep no secret |
 | Telling apps at once that someone's access ended ([CAEP](https://openid.net/specs/openid-caep-1_0-final.html), a stream of such events) | An app that someone uses can receive it |
 | A table for [OAuth 2.1](https://datatracker.ietf.org/doc/draft-ietf-oauth-v2-1/) | It's an RFC. In December 2026 it's a draft, revision 18 |
 | [Device-bound sessions](https://www.w3.org/TR/dbsc/), with which a stolen cookie is worth nothing on another device | More browsers than Chromium have them. The text is a first draft from August 2025 |
