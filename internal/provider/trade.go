@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -35,6 +36,10 @@ func (p *Provider) trade(r *http.Request, grant oidc.GrantType) (*oidc.AccessTok
 	return p.renew(r, app, sent)
 }
 
+// verifier is what an app may answer its PKCE challenge with (RFC 7636 section 4.1). The browser sees the challenge, so a short
+// answer could be guessed from it.
+var verifier = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
+
 // tradeCode is trade for a code.
 func (p *Provider) tradeCode(r *http.Request, app *config.App, sent *proof) (*oidc.AccessTokenResponse, error) {
 	ctx, db := r.Context(), p.storage.store
@@ -51,9 +56,10 @@ func (p *Provider) tradeCode(r *http.Request, app *config.App, sent *proof) (*oi
 	case request.Key != "" && request.Key != sent.thumbprint():
 		return nil, because(proofWrongKey, oidc.ErrInvalidGrant().WithDescription("the code belongs to another key"))
 	}
-	// The library calls a missing verifier invalid_request, but it's as wrong an answer to the challenge as any other.
-	if request.GetCodeChallenge() != nil && r.PostFormValue("code_verifier") == "" {
-		return nil, oidc.ErrInvalidGrant().WithDescription("code_verifier required")
+	// The library calls a missing verifier invalid_request, but it's as wrong an answer to the challenge as any other. It takes
+	// one of any form.
+	if request.GetCodeChallenge() != nil && !verifier.MatchString(r.PostFormValue("code_verifier")) {
+		return nil, oidc.ErrInvalidGrant().WithDescription("code_verifier must be 43 to 128 letters, digits or any of -._~")
 	}
 	if err := op.AuthorizeCodeChallenge(r.PostFormValue("code_verifier"), request.GetCodeChallenge()); err != nil {
 		return nil, err

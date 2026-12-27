@@ -291,6 +291,7 @@ allows.
 
 | Section | Level | | Requirement | Shown by |
 | --- | --- | --- | --- | --- |
+| 4.1 | MUST | [x] | A verifier of 43 to 128 unreserved characters | `TestVerifierHasItsForm` |
 | 4.2 | MUST | [x] | S256 | `TestSignInToAnApp` |
 | 4.2 | – | [ ] | `plain` | – |
 | 4.4 | MUST | [x] | Tie the challenge to the code | `TestTokenEndpointRefuses` |

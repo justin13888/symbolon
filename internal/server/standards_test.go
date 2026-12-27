@@ -90,6 +90,31 @@ func TestHintsDontFail(t *testing.T) {
 	}
 }
 
+// A short verifier could be guessed from the challenge, which the browser sees.
+func TestVerifierHasItsForm(t *testing.T) {
+	s, b, session := signedIn(t)
+	for verifier, good := range map[string]bool{
+		strings.Repeat("x", 43):          true,
+		strings.Repeat("azAZ09-._~", 12): true,
+		strings.Repeat("x", 128):         true,
+		strings.Repeat("x", 42):          false,
+		strings.Repeat("x", 129):         false,
+		strings.Repeat("x", 43) + "+":    false,
+		strings.Repeat("x", 43) + "\n":   false,
+		strings.Repeat("x", 42) + "é":    false,
+		"x":                              false,
+		strings.Repeat("x", 43) + " ":    false,
+		strings.Repeat("x", 43) + "\x00": false,
+	} {
+		sum := sha256.Sum256([]byte(verifier))
+		code := b.open(b.begin("code_challenge", base64.RawURLEncoding.EncodeToString(sum[:])), session)
+		got := s.token(t, testkit.Secret, "code", code, "code_verifier", verifier)
+		if good && got.Access == "" || !good && got.Error != "invalid_grant" {
+			t.Errorf("%q: %+v", verifier, got)
+		}
+	}
+}
+
 func TestRenewedIDToken(t *testing.T) {
 	s, b, session := signedIn(t)
 	read := func(token string) fields {
