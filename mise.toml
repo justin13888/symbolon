@@ -104,6 +104,36 @@ echo "$targets" | while read -r package target; do
 done
 '''
 
+[tasks.conformance]
+description = "Run the OpenID Foundation's suite in containers, all of it or one MODULE, and save what it found"
+depends = ["ui"]
+# The containers share one loopback address, so the machine keeps its names and ports.
+run = '''
+set -e
+shipped=(cmd internal ui go.mod go.sum ':!*_test.go')
+commit=$(git log -1 --format=%h -- "${shipped[@]}")
+test -z "$(git status --porcelain -- "${shipped[@]}")" || commit="$commit with changes"
+podman build --tag localhost/symbolon-conformance conformance
+GOOS=linux go test -c -o bin/conformance.test ./internal/server
+pod=$(podman pod create --add-host auth.example.com:127.0.0.1)
+trap 'podman pod rm --force "$pod" >/dev/null' EXIT
+# The suite refuses MongoDB 7 and later. This is 6.0.28.
+podman run --detach --pod "$pod" docker.io/library/mongo@sha256:8b6d8f5bbedb25cb73517b65cf99f13aeb75ad5b157a56c479287a840bbad3ac --wiredTigerCacheSizeGB 0.5
+suite=$(podman run --detach --pod "$pod" localhost/symbolon-conformance --spring.mongodb.uri=mongodb://127.0.0.1:27017/test_suite --fintechlabs.devmode=true)
+test=$(podman create --pod "$pod" --env TEST_ISSUER=https://auth.example.com:9444 --env "COMMIT=$commit" --env RESULTS=/ \
+  --entrypoint /conformance.test localhost/symbolon-conformance -test.run "^TestConformance\$/${MODULE:+^$MODULE\$}" -test.v -test.timeout 55m)
+podman cp bin/conformance.test "$test:/"
+podman start --attach "$test" || failed=1
+test -z "$failed" || podman logs --tail 50 "$suite"
+if [ -z "$MODULE" ]; then
+  podman cp "$test:/results.txt" conformance/
+  podman cp "$test:/table.md" bin/conformance.md
+  cat bin/conformance.md
+fi
+exit "${failed:-0}"
+'''
+shell = "bash -c"
+
 [tasks.browser]
 description = "Run the pages in Chromium"
 depends = ["build"]

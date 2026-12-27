@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -15,7 +16,9 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,19 +38,54 @@ var outside = &http.Client{
 	Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
 }
 
-// TestConformance runs the suite's plans against this server. docs/conformance.md says how to start the suite.
+// TestConformance runs the suite's plans against this server, in the containers that "mise run conformance" starts.
 func TestConformance(t *testing.T) {
 	if os.Getenv("TEST_ISSUER") == "" {
-		t.Skip("docs/conformance.md says how to run it")
+		t.Skip("mise run conformance runs it")
 	}
 	s := start(t)
 	basic, strict := s.suiteApps(t)
 	serveSuite(t, s.Public)
-	s.plan(t, "fapi2-security-profile-final-test-plan", strict, fields{
+	awaitSuite(t)
+	var r report
+	r.plan(t, s, "fapi2-security-profile-final-test-plan", strict, fields{
 		"client_auth_type": "private_key_jwt", "sender_constrain": "dpop", "openid": "openid_connect", "fapi_profile": "plain_fapi",
 	})
-	s.plan(t, "oidcc-basic-certification-test-plan", basic, fields{"server_metadata": "discovery", "client_registration": "static_client"})
-	s.plan(t, "oidcc-config-certification-test-plan", basic, nil)
+	r.plan(t, s, "oidcc-basic-certification-test-plan", basic, fields{"server_metadata": "discovery", "client_registration": "static_client"})
+	r.plan(t, s, "oidcc-config-certification-test-plan", basic, nil)
+	r.write(t)
+}
+
+// awaitSuite returns once the suite answers, which takes it about half a minute.
+func awaitSuite(t *testing.T) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(time.Second) {
+		if response, err := outside.Get(suite + "/api/runner/available"); err == nil {
+			_ = response.Body.Close()
+			if response.StatusCode == http.StatusOK {
+				return
+			}
+		}
+	}
+	t.Fatal("the suite doesn't answer")
+}
+
+// report is what a run found: a line for each module, the same in each run that finds the same, and a table that counts them.
+type report struct{ modules, table, version string }
+
+// outcomes are the columns of the table after the first two. What isn't one of them counts as the last.
+var outcomes = []string{"PASSED", "WARNING", "SKIPPED", "REVIEW", "FAILED"}
+
+// write saves the report in the directory RESULTS.
+func (r *report) write(t *testing.T) {
+	t.Helper()
+	table := fmt.Sprintf("Suite v%s on %s, %s.\n\n", r.version, os.Getenv("COMMIT"), time.Now().UTC().Format(time.DateOnly)) +
+		"| Plan | Modules | Passed | Warnings | Skipped | For review | Failed |\n| --- | --- | --- | --- | --- | --- | --- |\n" + r.table
+	for name, text := range map[string]string{"results.txt": r.modules, "table.md": table} {
+		if err := os.WriteFile(filepath.Join(os.Getenv("RESULTS"), name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // suiteApps adds the suite's apps, and returns what it must know of them: two like "notes", and two like "ledger".
@@ -147,8 +185,8 @@ func ask(t *testing.T, method, path, contentType string, body, out any) {
 	}
 }
 
-// plan runs each module of one of the suite's plans.
-func (s *site) plan(t *testing.T, name string, about, variant fields) {
+// plan runs each module of one of the suite's plans, and adds them to the report.
+func (r *report) plan(t *testing.T, s *site, name string, about, variant fields) {
 	t.Helper()
 	const asJSON = "application/json"
 	text := func(v fields) string {
@@ -168,13 +206,31 @@ func (s *site) plan(t *testing.T, name string, about, variant fields) {
 	}
 	ask(t, "POST", "/api/plan?"+query.Encode(), asJSON, about, &made)
 	_, key := s.member(t, "ada@example.com")
+	counts := make([]int, len(outcomes))
+	r.modules += "# " + name + "\n"
 	for _, module := range made.Modules {
 		t.Run(module.TestModule, func(t *testing.T) {
 			query := url.Values{"test": {module.TestModule}, "plan": {made.ID}, "variant": {text(module.Variant)}}
 			var test struct{ ID string }
 			ask(t, "POST", "/api/runner?"+query.Encode(), asJSON, nil, &test)
 			p := &visitor{browser: newBrowser(t, s.Server), key: key, module: module.TestModule}
-			var info struct{ Status, Result string }
+			var info struct{ Status, Result, Version string }
+			var why []string // the suite's checks that failed or warned
+			defer func() {
+				outcome := info.Result
+				if info.Status != "FINISHED" {
+					outcome = "STOPPED"
+				}
+				at := slices.Index(outcomes, outcome)
+				if at < 0 {
+					at = len(outcomes) - 1
+				}
+				counts[at]++
+				slices.Sort(why)
+				line := outcome + " " + strings.TrimPrefix(t.Name(), "TestConformance/") + " " + strings.Join(slices.Compact(why), " ")
+				r.modules += strings.TrimSpace(line) + "\n"
+				r.version = info.Version
+			}()
 			// A pushed request that must have expired takes the longest, over 5 minutes.
 			for idle, end := 0, time.Now().Add(9*time.Minute); time.Now().Before(end); time.Sleep(300 * time.Millisecond) {
 				ask(t, "GET", "/api/info/"+test.ID, asJSON, nil, &info)
@@ -216,10 +272,17 @@ func (s *site) plan(t *testing.T, name string, about, variant fields) {
 			for _, entry := range log {
 				if entry.Result == "FAILURE" || entry.Result == "WARNING" {
 					t.Logf("%s %s: %.300s", entry.Result, entry.Src, entry.Msg)
+					why = append(why, entry.Src)
 				}
 			}
 		})
 	}
+	total, row := 0, ""
+	for _, count := range counts {
+		total += count
+		row += fmt.Sprintf(" %d |", count)
+	}
+	r.table += fmt.Sprintf("| `%s` | %d |%s\n", name, total, row)
 }
 
 // blank is a picture of nothing.
