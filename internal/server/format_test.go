@@ -106,7 +106,8 @@ func TestLaterLineInADatabase(t *testing.T) {
 	}
 }
 
-// TestAnotherScheme replaces the line key by one of another scheme, on one server after the other, as docs/deployment.md says.
+// TestAnotherScheme replaces the line key by one of another scheme, on one server after the other, as docs/deployment.md says. The
+// signatures have the size that symbolon-line-v2 fixes: a real scheme comes with a version of its own, which says its size.
 func TestAnotherScheme(t *testing.T) {
 	first, second := pair(t)
 	keys := people(t, first)

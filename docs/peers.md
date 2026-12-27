@@ -113,11 +113,13 @@ new `baseline`** then, which drops every earlier line but an `unblock`.
 ### Lines of a later version
 
 A line starts with its version, now `symbolon-line-v2`. A server that meets a later one, in its database or from another server, passes over it: the line counts for nothing there,
-and stops none of the others. It's no attack, so it raises no `peer_refused`. The log says so, and `symbolon_later_lines` counts those it has.
+and stops none of the others. It's no attack, so it raises no `peer_refused`. The log and `symbolon approve` say so, and `symbolon_later_lines` counts those it has.
 
 - **In the database, one is never deleted,** unless the line key changes and the new one didn't sign it.
 - **From another server, it's kept if the line key signed it,** which can be checked without understanding it. There's room for 64 of at most 16 KiB each, and they're
   passed on if they fit in the message. The rest is only passed over, and comes again after an upgrade.
+- **Two servers that each hold 64 or more show as in step, even if they hold different ones.** Each filled up in its own order, and would otherwise never be in step again.
+  So while `symbolon_later_lines` is 64 or more, "in step" says nothing about those lines: upgrade.
 - **A line of our own version with a wrong signature is refused,** as is every line after it.
 
 0.6 can do none of this: it doesn't start with one in its table `signed`, and as a peer it stops at the first. So 0.7 keeps those it's sent in another table, and sends them in another field. The two

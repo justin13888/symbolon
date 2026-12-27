@@ -274,13 +274,15 @@ the database from before, and know who your admins are without asking a server.
 **The line key is stolen.** The thief can make anyone an admin, with a passkey of their own, at any server they can reach:
 
 1. Make a new key with `symbolon keygen hybrid`, on a machine that the thief never had.
-2. Stop every server. One that goes on with the old key can still be told anything.
-3. Put the public half in each one's `line_key`, and run `symbolon end-sessions --config FILE` on each, which ends the thief's sessions. Start them where only you can reach them. Each
+2. **If `symbolon_clashes` isn't 0, settle that first,** while the old key still counts. Have the proxies answer nobody at the portals but you. There, ask for another username and email for one of
+   each two accounts, or for the removal of the thief's, and approve it with the old key. With the new key, neither account nor its passkeys are left, and only a [backup](#after-restoring-a-backup) has them.
+3. Stop every server. One that goes on with the old key can still be told anything.
+4. Put the public half in each one's `line_key`, and run `symbolon end-sessions --config FILE` on each, which ends the thief's sessions. Start them where only you can reach them. Each
    forgets what the old key signed, goes on with the accounts and passkeys it has, and waits.
-4. **Those are also the thief's.** Go through them at a portal, and block each account that you don't know, or that has a passkey its owner doesn't. If too much is wrong, stop, and take a
+5. **Those are also the thief's.** Go through them at a portal, and block each account that you don't know, or that has a passkey its owner doesn't. If too much is wrong, stop, and take a
    [backup](#after-restoring-a-backup) from before the theft in place of all this, with the new `line_key`.
-5. Run `symbolon approve --baseline` with the new key, and read the whole list: groups, emails and who is an admin. Say no to what's wrong where it asks. What it lists counts from then on.
-6. Correct what the thief changed, and remove the accounts that are the thief's. Someone with a passkey that isn't theirs starts over with a new one, which ends all their others. Unblock those
+6. Run `symbolon approve --baseline` with the new key, and read the whole list: groups, emails and who is an admin. Say no to what's wrong where it asks. What it lists counts from then on.
+7. Correct what the thief changed, and remove the accounts that are the thief's. Someone with a passkey that isn't theirs starts over with a new one, which ends all their others. Unblock those
    who are blocked again because the old key had lifted it. Then let everyone in.
 
 **A link key is stolen.** Its thief can pose as that server to the others. They can keep people out, and let nobody in:
@@ -290,7 +292,8 @@ the database from before, and know who your admins are without asking a server.
 3. Undo what the thief did: unblock people, and `start-over` for those whose passkeys were removed, since those never come back. Replace the secrets of machines that signed in at that server, if
    it was taken over: their hashes alone are worth nothing.
 
-A test replaces the line key by one of a made-up scheme, one server after the other: `TestAnotherScheme` in `internal/server/format_test.go`.
+A test replaces the line key by one of a made-up scheme, one server after the other: `TestAnotherScheme` in `internal/server/format_test.go`. It covers the steps and what stays, not
+a signature of another size or a new version of lines, which the release with the real scheme brings and must test.
 
 ## Verifying an image
 
