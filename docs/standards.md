@@ -30,8 +30,8 @@ no hybrid for passkeys, so they'd depend on it alone, and each further kind is o
 
 - **RS256 for ID tokens.** Core 15.1 requires it and FAPI 5.4.1 forbids it. symbolon signs with EdDSA, and with RS256 for an app with
   `id_token_algorithm = "RS256"`.
-- **An assertion's audience.** RFC 9126 section 2 also allows an endpoint's URL, and FAPI 5.3.2.1 only the issuer. symbolon takes only
-  the issuer.
+- **An assertion's audience.** Core 9 suggests the token endpoint's URL. FAPI 5.3.2.1 takes only the issuer, and since November 2026 so do
+  RFC 7523 and RFC 9126, as [RFC 10070](#rfc-10070-the-audience-of-an-apps-proof) changed them. symbolon takes only the issuer.
 - **`token_type`.** Core 3.1.3.3 says `Bearer`, and RFC 9449 section 5 `DPoP`. symbolon says `DPoP` for a bound token.
 
 ## FAPI 2.0 Security Profile
@@ -278,7 +278,7 @@ no hybrid for passkeys, so they'd depend on it alone, and each further kind is o
 | 2.1 | – | [ ] | JWTs as grants | – |
 | 2.2 | MUST | [x] | JWTs as client authentication | `TestAssertionsAreChecked` |
 | 3 (1, 2) | MUST | [x] | `iss` and `sub` are the app | `TestAssertionsAreChecked` |
-| 3 (3) | MUST | [x] | `aud` is this server | `TestAssertionsAreChecked` |
+| 3 (3) | MUST | [x] | `aud` is this server's issuer alone, as [RFC 10070](#rfc-10070-the-audience-of-an-apps-proof) has it now | `TestAssertionsAreChecked` |
 | 3 (4) | MUST | [x] | `exp` is there and hasn't passed | `TestAssertionsAreChecked` |
 | 3 (4) | MAY | [x] | Refuse an `exp` far away | `TestAssertionsAreChecked` |
 | 3 (5) | MUST | [x] | `nbf` has passed | `TestAssertionsAreChecked` |
@@ -335,8 +335,7 @@ no hybrid for passkeys, so they'd depend on it alone, and each further kind is o
 | Section | Level | | Requirement | Shown by |
 | --- | --- | --- | --- | --- |
 | 2 | SHOULD | [x] | Publish the endpoint | `TestOnlyWhatIsNeededIsServed` |
-| 2 | MUST | [ ] | Take the token or PAR endpoint's URL as an assertion's audience, beside the issuer | – |
-| 2 | MUST | [x] | Take the issuer as the audience | `TestAssertionsAreChecked` |
+| 2 | MUST | [x] | Take only the issuer as an assertion's audience, as [RFC 10070](#rfc-10070-the-audience-of-an-apps-proof) has it now | `TestAssertionsAreChecked` |
 | 2.1 | MUST | [x] | Authenticate the app as at the token endpoint | `TestPushRefuses` |
 | 2.1 | MUST | [x] | Refuse `request_uri` in a pushed request | `TestPushRefuses` |
 | 2.1 | MUST | [x] | Check the request as the authorization endpoint would | `TestPushRefuses` |
@@ -420,3 +419,16 @@ no hybrid for passkeys, so they'd depend on it alone, and each further kind is o
 | 4.14.2 | SHOULD | [ ] | Refresh tokens expire when unused | – |
 | 4.15.1 | SHOULD | [x] | An app can't choose an ID that looks like a person's: it can't choose one at all | `TestOnlyWhatIsNeededIsServed` |
 | 4.16 | MUST | [x] | Refuse to be framed, by a content security policy | `TestPagesKeepToThemselves` |
+
+## RFC 10070: The audience of an app's proof
+
+[Text](standards/rfc10070.txt). November 2026. It updates RFC 7523 section 3 and RFC 9126 section 2, so that nobody can have an app sign something for one
+server that another takes.
+
+| Section | Level | | Requirement | Shown by |
+| --- | --- | --- | --- | --- |
+| 4 | MUST | [x] | Refuse an assertion whose `aud` isn't this server's issuer alone | `TestAssertionsAreChecked` |
+| 4 | MUST NOT | [x] | Don't take the token endpoint's URL | `TestAssertionsAreChecked` |
+| 4 | NOT RECOMMENDED | [x] | Don't refuse an assertion for having no `typ` | `TestAssertionsAreChecked` |
+| 4 | SHOULD | [x] | Take one with the `typ` that apps should now give it, `client-authentication+jwt` | `TestAssertionsAreChecked` |
+| 5 | MUST | [x] | The same at the PAR endpoint, whose URL isn't taken either | `TestAssertionsAreChecked`, `TestPushRefuses` |

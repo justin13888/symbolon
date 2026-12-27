@@ -19,6 +19,7 @@ Copies of the texts that this server follows, byte for byte. `docs/standards_tes
 | `rfc9207.txt` | <https://www.rfc-editor.org/rfc/rfc9207.txt> | 2026-12-24 | `c9c17b9824315aca9bda5c0b5e3627cb24aa28d54324292f3761006209b705fd` |
 | `rfc9449.txt` | <https://www.rfc-editor.org/rfc/rfc9449.txt> | 2026-12-24 | `3842c58e1f6043389416023b9bb8d765048266024982fbbd90640e05943f4e13` |
 | `rfc9700.txt` | <https://www.rfc-editor.org/rfc/rfc9700.txt> | 2026-12-24 | `9919d061d40a97886ca866b51c69389b6c81c65cd4b979056c14fdbebfcf622a` |
+| `rfc10070.txt` | <https://www.rfc-editor.org/rfc/rfc10070.txt> | 2026-12-27 | `bca193c44b10f864396706e29192a091256d9c15a66c1549b01e75866165e163` |
 
 **They aren't under this repository's license.**
 
