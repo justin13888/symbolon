@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -8,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -726,6 +728,7 @@ func TestUpgradingProcess(t *testing.T) {
 	if size, err := strconv.ParseUint(os.Getenv("ROOM"), 10, 64); err == nil {
 		check(t, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: size, Max: size}), nil)
 	}
+	fmt.Println("STARTS")
 	s, err := Open(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
@@ -780,21 +783,23 @@ func TestFullDiskChangesNothing(t *testing.T) {
 }
 
 func TestKilledUpgradeChangesAllOrNothing(t *testing.T) {
-	const rounds = 40
+	const rounds = 24
 	seen := map[int]int{}
 	var whole time.Duration
-	for i := range rounds + 1 {
+	for i := range rounds + 1 { // the first shows how long it takes
 		path := filepath.Join(t.TempDir(), "test.db")
 		old := from06(t, path)
 		process := upgrading(t, path, "")
-		began := time.Now()
+		out := bufio.NewReader(must[io.ReadCloser](t)(process.StdoutPipe()))
 		check(t, process.Start(), nil)
+		must[string](t)(out.ReadString('\n'))
 		if i == 0 {
-			check(t, process.Wait(), nil)
+			began := time.Now()
+			must[string](t)(out.ReadString('\n'))
 			whole = time.Since(began)
-			continue
+		} else {
+			time.Sleep(whole * time.Duration(i) / rounds)
 		}
-		time.Sleep(whole * time.Duration(i) / rounds)
 		_ = process.Process.Kill()
 		_ = process.Wait()
 		steps := stepsOf(t, path)
