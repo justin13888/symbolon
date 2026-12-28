@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -68,15 +67,28 @@ func apart(t *testing.T, c *config.Config, peer string) (public, link string, pe
 	if err := os.WriteFile(path, fmt.Appendf(nil, "listen = %q\ninternal_listen = %q\n%s", public, host+":9090", text), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	log, err := os.Create(filepath.Join(filepath.Dir(path), "apart.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := func() string { text, _ := os.ReadFile(log.Name()); return string(text) }
 	args := append(strings.Fields(os.Getenv("LIMIT_WITH")), os.Args[0], "-test.run=^TestServe$", "-test.timeout=5m")
 	server := exec.Command(args[0], args[1:]...)
 	server.Env = append(os.Environ(), "SERVE_CONFIG="+path)
+	server.Stdout, server.Stderr = log, log
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
 	ended := make(chan struct{})
 	go func() { _ = server.Wait(); close(ended) }()
-	t.Cleanup(func() { _ = server.Process.Kill(); <-ended })
+	t.Cleanup(func() {
+		_ = server.Process.Kill()
+		<-ended
+		if _ = log.Close(); t.Failed() {
+			lines := slices.DeleteFunc(strings.SplitAfter(said(), "\n"), func(line string) bool { return strings.Contains(line, "too many links") })
+			t.Logf("the server said, but for the thousands of links it refused:\n%s", strings.Join(lines, ""))
+		}
+	})
 	peak = &atomic.Int64{}
 	used := regexp.MustCompile(`RssAnon:\s+(\d+)`) // what the kernel can't take back
 	go func() {
@@ -95,13 +107,8 @@ func apart(t *testing.T, c *config.Config, peer string) (public, link string, pe
 			}
 		}
 	}()
-	wait(t, func() bool {
-		conn, err := net.Dial("tcp", public)
-		if err == nil {
-			_ = conn.Close()
-		}
-		return err == nil
-	})
+	// Another program may answer at any of the three ports, so only the server can say that it has them.
+	wait(t, func() bool { return strings.Count(said(), "listening") == 3 })
 	return public, link, peak
 }
 
