@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -26,7 +27,7 @@ type audit struct {
 	Device  string    `placeholder:"ID" help:"Only what was done on this device, or to it."`
 	Passkey string    `placeholder:"HASH" help:"Only what was done with this passkey, or to it."`
 	Session string    `placeholder:"ID" help:"Only what was done in this session, or to it. The ID that an app has in its log, sid, does too."`
-	Address string    `placeholder:"IP" help:"Only what came from this address."`
+	Address string    `placeholder:"IP" help:"Only what came from this address, or may have, if only its network is known."`
 	Since   time.Time `placeholder:"TIME" help:"Only from this time on, such as 2026-10-01T00:00:00Z."`
 	Until   time.Time `placeholder:"TIME" help:"Only up to this time."`
 }
@@ -41,9 +42,13 @@ func (c *audit) fits(e trail.Entry) bool {
 		{c.Device, []string{e.Device, e.Target}},
 		{c.Passkey, []string{e.Passkey, e.Target}},
 		{c.Session, []string{e.Session, e.SID, e.Target}},
-		{c.Address, []string{e.Client}},
 	} {
 		if f.want != "" && !slices.Contains(f.in, f.want) {
+			return false
+		}
+	}
+	if from, err := netip.ParsePrefix(e.Client); c.Address != "" && c.Address != e.Client {
+		if at, bad := netip.ParseAddr(c.Address); err != nil || bad != nil || !from.Contains(at) {
 			return false
 		}
 	}

@@ -151,9 +151,10 @@ func named(action, target string) string {
 	return target
 }
 
-// confirm checks that this person just used a passkey for exactly this action, and returns its ID.
+// confirm checks that this person just used a passkey for exactly this action, and returns its ID. Only then does the trail name the target:
+// before that it can be made up, again and again, until a real one is only counted.
 func (s *Server) confirm(ctx context.Context, me *account, action, target string, in Answered) ([]byte, error) {
-	telemetry.Note(ctx, "purpose", action, "target", named(action, target))
+	telemetry.Note(ctx, "purpose", action)
 	person, key, err := s.Passkeys.Check(ctx, browser(ctx), action+" "+target, in.ID, in.Answer)
 	if err != nil {
 		return nil, err
@@ -161,6 +162,7 @@ func (s *Server) confirm(ctx context.Context, me *account, action, target string
 	if person.ID != me.ID {
 		return nil, problem{http.StatusForbidden, "That passkey belongs to another account."}
 	}
+	telemetry.Note(ctx, "target", named(action, target))
 	return key, nil
 }
 
@@ -179,7 +181,6 @@ type Confirmation struct {
 
 // ask prompts for a passkey to confirm exactly one action on one target.
 func (s *Server) ask(ctx context.Context, me *account, in Confirmation) (*passkey.Question, error) {
-	telemetry.Note(ctx, "target", named(in.Action, in.Target))
 	return s.Passkeys.Ask(ctx, browser(ctx), me.ID, in.Action+" "+in.Target)
 }
 

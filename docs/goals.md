@@ -106,11 +106,12 @@ Each server has [a trail](trail.md) of its own, in which a change shows. It neve
 **Except:**
 
 - Whoever owns a server can write its whole trail again. Only an older copy shows that, until the servers [watch each other's](https://github.com/justin13888/symbolon/issues/23).
-- Someone who floods a server hides which attempts strangers made, but not how many, nor what anyone did once signed in.
-- A crash loses the last second, and how often things were repeated in the last hour. A disk that fails or a full trail loses more, and an entry says how much.
+- Someone who floods a server hides which attempts strangers made, but not how many. Someone signed in who does the same hundreds of times within an hour [hides details of that](trail.md#how-much-is-kept), but no other app, session, device, address
+  or target, unless they come from hundreds of networks, or sign in hundreds of times.
+- A crash loses the last second, and how often things were repeated in the last hour, or for tokens the last day. A disk that fails or a full trail loses more, and an entry says how much.
 - What an older version did [is mostly unknown](trail.md#beside-an-older-version), but that it ran isn't.
 
-**Tried by:** `TestTamperingShows`, `TestExpiredIsNotMissing`, `TestTrailShowsTampering`, `TestAudit`, `TestTrailOfAStolenPasskey`, `TestTrailOfAStolenDevice`, `TestTrailOfACopiedCookie`, `TestTrailOfWhatWasTried`, `TestTrailOfWhatWasChanged`, `TestTrailFromAnAppsLog`, `TestTrailOfReplays`, `TestTrailHoldsNoSecret`, `TestHistoryInThePortal`, `TestEveryEndIsNoted`, `TestTrailKeepsNobodyOut`, `TestNoRequestWaitsForTheTrail`, `TestFullTrailSaysSo`, `TestFloodIsCounted`, `TestCrowdedTrailCountsStrangers`, `TestMemoryIsBounded`, `TestOlderVersionIsAGap`, `TestOlderVersionIsNoted`, `TestTrailBesideTheRealThing`
+**Tried by:** `TestTamperingShows`, `TestExpiredIsNotMissing`, `TestTrailShowsTampering`, `TestAudit`, `TestTrailOfAStolenPasskey`, `TestTrailOfAStolenDevice`, `TestTrailOfACopiedCookie`, `TestTrailOfWhatWasTried`, `TestTrailOfWhatWasChanged`, `TestTrailFromAnAppsLog`, `TestTrailOfReplays`, `TestTrailHoldsNoSecret`, `TestHistoryInThePortal`, `TestEveryEndIsNoted`, `TestTrailKeepsNobodyOut`, `TestNoRequestWaitsForTheTrail`, `TestFullTrailSaysSo`, `TestFloodIsCounted`, `TestFloodHidesNothingNew`, `TestTrailOfAFlood`, `TestTokensAreCountedForADay`, `TestYearHasRoom`, `TestMissedCountsAll`, `TestCrowdedTrailCountsStrangers`, `TestMemoryIsBounded`, `TestOlderVersionIsAGap`, `TestOlderVersionIsNoted`, `TestTrailBesideTheRealThing`
 
 ## 9. Any algorithm can be replaced without new passkeys
 

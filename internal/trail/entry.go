@@ -45,7 +45,7 @@ type Entry struct {
 	// Secret and Key are the names of a machine's, as in the logs.
 	Secret string `json:"secret,omitempty"`
 	Key    string `json:"key,omitempty"`
-	// Client is the address it came from, and Agent what the program there calls itself.
+	// Client is the address it came from, or if Times is set maybe its network, and Agent what the program there calls itself.
 	Client string `json:"client,omitempty"`
 	Agent  string `json:"agent,omitempty"`
 	Peer   string `json:"peer,omitempty"`
@@ -62,7 +62,8 @@ type Entry struct {
 	Older   bool   `json:"older,omitempty"`
 	Version string `json:"version,omitempty"`
 
-	// Times is set if this stands for more than one, from First to Last. Those didn't get their own.
+	// Times is set if this stands for that many more, from First to Last, which didn't get their own. They're alike in all that it has, and Cause
+	// was the first of them.
 	Times int       `json:"times,omitempty"`
 	First time.Time `json:"first,omitzero"`
 	Last  time.Time `json:"last,omitzero"`

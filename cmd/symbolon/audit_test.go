@@ -26,7 +26,7 @@ func TestAudit(t *testing.T) {
 		{ID: "b", Time: day(2), Event: "app_opened", Person: "1", Session: "s1", Device: "d1", Passkey: "p1", App: "notes", SID: "x1", Client: "192.0.2.1"},
 		{ID: "c", Time: day(3), Event: "signed_in", Person: "2", Session: "s2", Device: "d2", Passkey: "p2", Client: "192.0.2.2"},
 		{ID: "d", Time: day(4), Event: "session_ended", Person: "2", By: "1", Session: "s1", Device: "d1", Target: "s2"},
-		{ID: "e", Time: day(9), Event: "token_used", Person: "2", Session: "s2", Times: 7, First: day(5), Last: day(9)},
+		{ID: "e", Time: day(9), Event: "token_used", Person: "2", Session: "s2", Times: 7, First: day(5), Last: day(9), Client: "2001:db8:1::/48"},
 	}, 1000); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestAudit(t *testing.T) {
 		"cde":   {"--account", "2"},
 		"ab d":  {"--device", "d1"}, "ab": {"--passkey", "p1"},
 		"cd e": {"--session", "s2"}, "b": {"--session", "x1"},
-		"c":  {"--address", "192.0.2.2"},
+		"c": {"--address", "192.0.2.2"}, " e": {"--address", "2001:db8:1:2::3"}, "  ": {"--address", "2001:db8:2::3"},
 		"de": {"--since", "2026-10-04T00:00:00Z", "--until", "2026-10-08T00:00:00Z"}, "": {"--account", "3"},
 	} {
 		got := ""

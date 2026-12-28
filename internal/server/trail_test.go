@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -327,6 +328,50 @@ func (s *site) approveOverLink(t *testing.T) {
 	}
 	for _, p := range pending {
 		s.use(t, p.Line)
+	}
+}
+
+// Someone with a copied cookie opens one app over and over, so that the next thing they do is only counted. Each thing that's new is listed all
+// the same. They can make up neither a target nor whose history they read.
+func TestTrailOfAFlood(t *testing.T) {
+	s := start(t)
+	b, key := s.admin(t)
+	_, session := b.signIn(testkit.Issuer, key)
+	b.signIn(testkit.Portal, key)
+	b.move(thief, stolen)
+	from := s.next(t)
+	for range 120 {
+		b.open(b.begin(), session)
+		b.get(testkit.Portal + "/api/history?of=" + rand.Text())
+		b.post(testkit.Portal+"/api/confirm/ask", fields{"action": "invite", "target": rand.Text()}, nil)
+	}
+	s.ledger(t, b, session)
+	elsewhere := s.elsewhere(t, owner, "Owner/1.0")
+	elsewhere.client.Jar = b.client.Jar
+	elsewhere.open(elsewhere.begin(), session)
+	_, later := b.signIn(testkit.Issuer, key)
+	b.open(b.begin(), later)
+	b.get(testkit.Portal + "/api/history?of=1")
+	all := s.trail(t, from)
+	if e := find(t, all, "app_opened", func(e trail.Entry) bool { return e.App == "ledger" }); e.Session != session || e.Device == "" || e.Client != thief || e.Agent != stolen || e.SID == "" || e.Request == "" {
+		t.Errorf("another app: %+v", e)
+	}
+	find(t, all, "app_opened", func(e trail.Entry) bool { return e.Client == owner && e.Session == session })
+	find(t, all, "app_opened", func(e trail.Entry) bool { return e.Session == later })
+	find(t, all, "portal_used", func(e trail.Entry) bool { return e.Purpose == "history" && e.Target == "1" })
+	for _, e := range all {
+		if e.Event == "passkey_asked" && e.Purpose == "invite" && e.Target != "" || e.Event == "portal_used" && e.Target != "" && e.Target != "1" {
+			t.Errorf("a target that's made up: %+v", e)
+		}
+	}
+	opened := 0
+	for _, e := range all {
+		if e.Event == "app_opened" {
+			opened += max(e.Times, 1)
+		}
+	}
+	if opened != 123 {
+		t.Errorf("%d of 123 openings are counted", opened)
 	}
 }
 

@@ -1,11 +1,14 @@
 package trail
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -94,17 +97,23 @@ func at(event, person, session, agent string) Entry {
 }
 
 // TestFloodIsCounted has a stranger and then a member do the same thing in ever new ways. Each stays within a bound, nothing goes uncounted,
-// and what others do in the meantime is still listed.
+// and what others do in the meantime is still listed. What's beyond the bound is listed once.
 func TestFloodIsCounted(t *testing.T) {
 	const flood = 50_000
 	for name, one := range map[string]struct {
 		make func(i int) Entry
 		most int
 	}{
-		"strangers":           {func(i int) Entry { return at("sign_in_failed", "", "", fmt.Sprint(i)) }, perStranger},
-		"naming people":       {func(i int) Entry { return at("sign_in_failed", fmt.Sprint(i), "", "") }, perStranger},
-		"naming machines":     {func(i int) Entry { return at("machine_refused", fmt.Sprint(i), "", "") }, perStranger},
-		"someone's session":   {func(i int) Entry { return at("app_opened", "2", "s", fmt.Sprint(i)) }, perPerson},
+		"strangers":         {func(i int) Entry { return at("sign_in_failed", "", "", fmt.Sprint(i)) }, perStranger + 1},
+		"naming people":     {func(i int) Entry { return at("sign_in_failed", fmt.Sprint(i), "", "") }, perStranger + 1},
+		"naming machines":   {func(i int) Entry { return at("machine_refused", fmt.Sprint(i), "", "") }, perStranger + 1},
+		"someone's session": {func(i int) Entry { return at("app_opened", "2", "s", fmt.Sprint(i)) }, perPerson + 1},
+		"ever new sessions": {func(i int) Entry { return at("signed_in", "2", fmt.Sprint(i), "") }, perPerson + perPlace + 1},
+		"ever new people": {func(i int) Entry {
+			e := at("change_asked", fmt.Sprint(i), "s", "")
+			e.By = "2"
+			return e
+		}, perPerson + perPlace + 1},
 		"the same every time": {func(int) Entry { return at("token_used", "2", "s", "same") }, 1},
 	} {
 		var l Log
@@ -155,7 +164,143 @@ func TestRepeatsNameTheFirst(t *testing.T) {
 	}
 }
 
-// Once the trail is half full, a stranger can add no more than one entry of each event an hour, and people as many as before.
+// Someone with a stolen session does one thing again and again, so that what they do next is only counted. Whatever is new in that is listed all
+// the same, whole, whether it's another app, session, device, address or target.
+func TestFloodHidesNothingNew(t *testing.T) {
+	next := func(event string) Entry {
+		e := at(event, "2", "s1", rand.Text())
+		e.Device, e.App, e.SID, e.Target, e.Request, e.Redirect, e.Change, e.Was, e.Is = "d1", "notes", "x1", "t1", rand.Text(), rand.Text(), rand.Text(), rand.Text(), rand.Text()
+		e.ID = e.Request
+		return e
+	}
+	for name, change := range map[string]func(*Entry){
+		"app":         func(e *Entry) { e.App, e.SID = "ledger", "x2" },
+		"session":     func(e *Entry) { e.Session, e.SID = "s2", "x2" },
+		"device":      func(e *Entry) { e.Device = "d2" },
+		"address":     func(e *Entry) { e.Client = "192.0.2.2" },
+		"network":     func(e *Entry) { e.Client = "2001:db8:2::1" },
+		"target":      func(e *Entry) { e.Target = "t2" },
+		"person":      func(e *Entry) { e.Person, e.By = "3", "2" },
+		"passkey":     func(e *Entry) { e.Passkey = "p2" },
+		"other event": func(e *Entry) { e.Event = "session_ended" },
+	} {
+		var l Log
+		has := func(want Entry) bool {
+			return slices.ContainsFunc(l.Take(false), func(e Entry) bool { e.Server = ""; return e == want })
+		}
+		for i := range 5000 {
+			e := next("app_opened")
+			if name == "network" { // most have as many addresses as they like in their own
+				e.Client = fmt.Sprintf("2001:db8:1:%x::%x", i, i)
+			}
+			l.Add(e)
+		}
+		if same := next("app_opened"); name != "network" && (l.Add(same) == same.ID || has(same)) {
+			t.Errorf("%s: the flood is still listed", name)
+		}
+		e := next("app_opened")
+		change(&e)
+		if id := l.Add(e); id != e.ID || !has(e) {
+			t.Errorf("a new %s isn't listed", name)
+		}
+		if again := l.Add(e); again != e.ID {
+			t.Errorf("a new %s again goes to %q", name, again)
+		}
+		if more := l.Take(true); !slices.ContainsFunc(more, func(s Entry) bool {
+			return s.Cause == e.ID && s.Times == 1 && s.App == e.App && s.Session == e.Session && s.Device == e.Device && s.Target == e.Target
+		}) {
+			t.Errorf("a new %s again isn't counted: %+v", name, more)
+		}
+	}
+
+	// With a passkey they can sign in as often as they like. Even that doesn't hide an app.
+	var l Log
+	for range 20_000 {
+		e := next("app_opened")
+		e.Session, e.Device = rand.Text(), rand.Text()
+		l.Add(e)
+	}
+	e := next("app_opened")
+	if e.App = "ledger"; l.Add(e) != e.ID {
+		t.Error("ever new sessions hide an app")
+	}
+	if other := at("signed_in", "3", "s3", ""); l.Add(other) != other.ID {
+		t.Error("they hide what others do")
+	}
+}
+
+// Apps ask about tokens all day, so that's counted for a day. When someone ends the session after a theft, its last use is there at once.
+func TestTokensAreCountedForADay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var l Log
+		for _, session := range []string{"stolen", "other"} {
+			l.Add(at("token_used", "1", session, ""))
+			l.Add(at("app_opened", "1", session, ""))
+		}
+		l.Take(false)
+		for range 5 * 60 {
+			time.Sleep(time.Minute)
+			l.Add(at("token_used", "1", "stolen", ""))
+			l.Add(at("token_used", "1", "other", ""))
+		}
+		used := time.Now()
+		if got := l.Take(false); len(got) != 0 {
+			t.Errorf("got %+v", got)
+		}
+		time.Sleep(time.Minute)
+		l.Add(at("session_closed", "1", "stolen", ""))
+		got := l.Take(false)
+		if len(got) != 2 || got[0].Event != "token_used" || got[0].Session != "stolen" || got[0].Times != 300 || !got[0].Last.Equal(used) || !got[0].First.Before(used) {
+			t.Errorf("got %+v", got)
+		}
+		time.Sleep(19 * time.Hour)
+		if got = l.Take(false); len(got) != 1 || got[0].Session != "other" || got[0].Times != 300 || !got[0].Last.Equal(used) {
+			t.Errorf("got %+v", got)
+		}
+	})
+}
+
+// A year has room for as many people as trail.md says: with two devices, on each of which five apps are opened in the morning, and renew and ask
+// every five minutes until evening.
+func TestYearHasRoom(t *testing.T) {
+	const days = 28
+	entries := 0
+	synctest.Test(t, func(t *testing.T) {
+		var l Log
+		for day := range days {
+			for minute := range 24 * 60 / 5 {
+				for device := range 2 {
+					session := fmt.Sprint(day, "-", device)
+					if minute == 0 {
+						l.Add(at("passkey_asked", "", "", fmt.Sprint(device)))
+						l.Add(at("signed_in", "1", session, ""))
+					}
+					for app := range 5 {
+						events := []string{"token_renewed", "token_used"}
+						if minute == 0 {
+							events = []string{"app_opened", "token_issued", "token_used"}
+						} else if minute > 12*60/5 {
+							events = nil
+						}
+						for _, event := range events {
+							e := at(event, "1", session, "")
+							e.App = fmt.Sprint(app)
+							l.Add(e)
+						}
+					}
+				}
+				entries += len(l.Take(false))
+				time.Sleep(5 * time.Minute)
+			}
+		}
+	})
+	people := 500_000 * days / 365 / entries
+	if text, err := os.ReadFile("../../docs/trail.md"); err != nil || !strings.Contains(string(text), fmt.Sprintf("enough for about %d people", people/5*5)) {
+		t.Errorf("trail.md doesn't say %d people, who make %d entries in %d days each: %v", people, entries, days, err)
+	}
+}
+
+// Once the trail is half full, only the first of what strangers do is listed, and people's as before.
 func TestCrowdedTrailCountsStrangers(t *testing.T) {
 	var l Log
 	l.Crowded(true)
@@ -164,12 +309,54 @@ func TestCrowdedTrailCountsStrangers(t *testing.T) {
 	}
 	l.Add(at("signed_in", "1", "s", ""))
 	l.Add(Entry{Event: "server_started"})
-	if got := l.Take(false); len(got) != 2 {
+	if got := l.Take(false); len(got) != 3 {
 		t.Errorf("%d entries: %+v", len(got), got)
 	}
-	if got := l.Take(true); len(got) != 1 || got[0].Times != 100 {
+	if got := l.Take(true); len(got) != 1 || got[0].Times != 99 {
 		t.Errorf("got %+v", got)
 	}
+}
+
+// However much is repeated, all of it is counted.
+func TestMissedCountsAll(t *testing.T) {
+	var l Log
+	const most = 3000
+	total := 0
+	written := func(entries []Entry) {
+		if len(entries) > maxWaiting {
+			t.Errorf("%d at once", len(entries))
+		}
+		for _, e := range entries {
+			if total += max(e.Times, 1); e.Event == Missed {
+				t.Errorf("%d were missed", e.Times)
+			}
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		for range 7 { // more is repeated than may wait at once, but that alone loses nothing
+			for i := range most {
+				l.Add(at("app_opened", fmt.Sprint(i), "s", ""))
+				if i%500 == 0 {
+					written(l.Take(false))
+				}
+			}
+		}
+		time.Sleep(time.Hour)
+		for range most / maxWaiting {
+			written(l.Take(false))
+		}
+		if total != 7*most {
+			t.Errorf("%d of %d are there", total, 7*most)
+		}
+		// Those that can't be written count for as many as they stand for.
+		for range 4 {
+			l.Add(at("app_opened", "1", "s", ""))
+		}
+		l.Return(l.Take(true), false)
+		if got := l.Take(false); len(got) != 1 || got[0].Event != Missed || got[0].Times != 4 {
+			t.Errorf("got %+v", got)
+		}
+	})
 }
 
 // If nothing can be written, memory has a bound, and an entry says how many were lost.
