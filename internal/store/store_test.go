@@ -669,7 +669,7 @@ func TestStepsAreUnchanged(t *testing.T) {
 		"43ec3b45dd0199a0253137776ff3a010cd1bc8636e795424034b62feb5f4c332",
 		"0f0ab1662fbe0ec719be142efcbdc19a44949b7d2720133393aabaa4546f4f40",
 		"a28b06298885ef5675518eeb9ff20d08b4cf547c123d744d71e0812e26280a1b",
-		"f2fcc26ddb3b8b1a00ddb367e1c8a82f25542b54592524ea43543295c63ead86",
+		"f2c9409c802b1275958fcf1740c83ef7a81eced8a2d18aeeda1605cf0b638627",
 	}
 	if len(pinned) != len(migrations) || releases[len(releases)-1].steps != latest {
 		t.Fatalf("%d steps, of which %d are pinned, and %d are in releases", len(migrations), len(pinned), releases[len(releases)-1].steps)
@@ -974,7 +974,7 @@ func TestTryChangesNothing(t *testing.T) {
 	old := from06(t, path)
 	before := must[[]byte](t)(os.ReadFile(path + "-wal"))
 	got := try(key)
-	if got.From != "0.6" || got.Back != "0.6" || got.Lost != "" || !got.Waits || !slices.Equal(got.Gains, []string{"cookies.browser", "cookies.shared", "devices.created", "devices.expires", "devices.id", "devices.name", "devices.person", "devices.shared", "later.text", "logouts.app", "logouts.expires", "logouts.next", "logouts.person", "logouts.session", "logouts.tries", "machine_tokens.key", "noted.number", "noted.text", "peers.reads", "peers.version", "secret_uses.account", "secret_uses.secret", "secret_uses.used", "sessions.address", "sessions.device", "trail.number", "trail.text", "trail.time", "visits.app", "visits.person", "visits.session"}) {
+	if got.From != "0.6" || got.Back != "0.6" || got.Lost != "" || !got.Waits || !slices.Equal(got.Gains, []string{"cookies.browser", "cookies.shared", "devices.created", "devices.expires", "devices.id", "devices.name", "devices.person", "devices.shared", "later.text", "logouts.app", "logouts.expires", "logouts.next", "logouts.person", "logouts.session", "logouts.tries", "machine_tokens.key", "noted.more", "noted.number", "noted.text", "peers.reads", "peers.version", "secret_uses.account", "secret_uses.secret", "secret_uses.used", "sessions.address", "sessions.device", "trail.number", "trail.text", "trail.time", "visits.app", "visits.person", "visits.session"}) {
 		t.Errorf("one from 0.6, with a passkey that nobody signed: %+v", got)
 	}
 	if steps := stepsOf(t, path); steps != 7 || !bytes.Equal(must[[]byte](t)(os.ReadFile(path+"-wal")), before) {

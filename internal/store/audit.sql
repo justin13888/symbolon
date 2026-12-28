@@ -11,12 +11,16 @@ CREATE TRIGGER trail_stays BEFORE UPDATE ON trail BEGIN
   SELECT raise(ABORT, 'the trail only grows');
 END;
 
--- What the triggers below saw, until a server puts it in the trail. A version that knows nothing of it can't, so there's a bound.
+-- What the triggers below saw, until a server puts it in the trail. A version that knows nothing of it can't, so there's a bound for
+-- each person. `more` counts what's beyond, in the last of theirs.
 CREATE TABLE noted (
   number INTEGER PRIMARY KEY,
-  text   TEXT NOT NULL
+  text   TEXT NOT NULL,
+  more   INTEGER NOT NULL DEFAULT 0
 ) STRICT;
-CREATE TRIGGER noted_bound BEFORE INSERT ON noted WHEN (SELECT max(number) FROM noted) - (SELECT min(number) FROM noted) >= 9999 BEGIN
+CREATE INDEX noted_person ON noted (text ->> 'person');
+CREATE TRIGGER noted_bound BEFORE INSERT ON noted WHEN (SELECT count(*) FROM noted WHERE text ->> 'person' IS NEW.text ->> 'person') >= 1000 BEGIN
+  UPDATE noted SET more = more + 1 WHERE number = (SELECT max(number) FROM noted WHERE text ->> 'person' IS NEW.text ->> 'person');
   SELECT raise(IGNORE);
 END;
 

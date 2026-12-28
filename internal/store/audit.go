@@ -138,27 +138,29 @@ func (s *Store) Shorten(ctx context.Context, server string, before time.Time) er
 	})
 }
 
-// Noted returns, once, what the database noted by itself: which sessions ended, and that a version without a trail ran. It returns the oldest
-// 500, since only so many entries can wait to be written. The rest is for the next time.
-func (s *Store) Noted(ctx context.Context) ([]trail.Entry, error) {
-	var count int // or each look would wait for the disk
-	if err := s.read.QueryRowContext(ctx, "SELECT count(*) FROM noted").Scan(&count); err != nil || count == 0 {
+// Noted returns, once, what the database noted by itself: which sessions ended, that a version without a trail ran, and how much more there was.
+// It returns the oldest 500, so that nothing else waits long. The rest is for the next time.
+func (s *Store) Noted(ctx context.Context) (all []trail.Entry, err error) {
+	var some bool // or each look would wait for the disk
+	if err := s.read.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM noted)").Scan(&some); err != nil || !some {
 		return nil, err
 	}
-	all, err := query(ctx, s.db, func(rows *sql.Rows, e *trail.Entry) error {
+	_, err = query(ctx, s.db, func(rows *sql.Rows, _ *struct{}) error {
 		var raw []byte
-		if err := errors.Join(rows.Scan(&raw), json.Unmarshal(raw, e)); err != nil {
+		var more int
+		e := trail.Entry{ID: rand.Text()}
+		if err := errors.Join(rows.Scan(&raw, &more), json.Unmarshal(raw, &e)); err != nil {
 			return err
 		}
 		id, err := hex.DecodeString(e.Passkey)
-		if e.ID = rand.Text(); len(id) > 0 {
+		if len(id) > 0 {
 			e.Passkey = PasskeyHash(id)
 		}
+		if all = append(all, e); more > 0 {
+			all = append(all, trail.Entry{ID: rand.Text(), Event: trail.Missed, Person: e.Person, Time: e.Time, Times: more})
+		}
 		return err
-	}, "DELETE FROM noted WHERE number IN (SELECT number FROM noted ORDER BY number LIMIT 500) RETURNING text")
-	if err == nil && count >= 10_000 { // noted_bound let no more in
-		all = append(all, trail.Entry{ID: rand.Text(), Event: trail.Missed, Time: all[len(all)-1].Time})
-	}
+	}, "DELETE FROM noted WHERE number IN (SELECT number FROM noted ORDER BY number LIMIT 500) RETURNING text, more")
 	return all, err
 }
 

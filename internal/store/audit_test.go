@@ -242,32 +242,39 @@ func TestEveryEndIsNoted(t *testing.T) {
 	}
 }
 
-// A version that never reads what was noted, after going back, can't fill the disk with it. That more is missing shows, and sessions still end.
+// A version that never reads what was noted, after going back, can't fill the disk with it. How much is missing shows, and whose, sessions still
+// end, and nobody's are missing for what others do.
 func TestNotedIsBounded(t *testing.T) {
 	s := openSeeded(t)
 	addPasskeys(t, s, "1", "a")
 	session, _ := signIn(t, s, "1", "a")
-	run(t, s.db, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 12000) INSERT INTO noted (text) SELECT '{\"event\":\"older_version\",\"time\":\"2026-10-01T00:00:00.000Z\"}' FROM n")
+	for _, person := range []string{"'2'", "NULL"} {
+		run(t, s.db, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 12000)
+			INSERT INTO noted (text) SELECT json_object('event', 'session_closed', 'person', `+person+`) FROM n`)
+	}
 	check(t, s.EndSession(t.Context(), "1", session), nil)
 	if left := must[[]Session](t)(s.Sessions(t.Context())); len(left) > 0 {
 		t.Errorf("a session goes on: %+v", left)
 	}
-	got := must[[]trail.Entry](t)(s.Noted(t.Context()))
-	if len(got) != 501 || got[500].Event != trail.Missed {
-		t.Errorf("%d entries, up to %+v", len(got), got[len(got)-1])
-	}
-	all := 500
+	had, missed := map[string]int{}, map[string]int{}
 	for {
-		more := must[[]trail.Entry](t)(s.Noted(t.Context()))
-		if len(more) == 0 {
+		all := must[[]trail.Entry](t)(s.Noted(t.Context()))
+		if len(all) == 0 {
 			break
 		}
-		if all += len(more); len(more) > 500 {
-			t.Fatalf("%d at once", len(more))
+		if len(all) > 502 {
+			t.Fatalf("%d at once", len(all))
+		}
+		for _, e := range all {
+			if e.Event == trail.Missed {
+				missed[e.Person] += e.Times
+			} else {
+				had[e.Person]++
+			}
 		}
 	}
-	if all != 10_000 {
-		t.Errorf("%d in all", all)
+	if fmt.Sprint(had, missed) != "map[:1000 1:1 2:1000] map[:11000 2:11000]" {
+		t.Errorf("there were %v, and %v were missed", had, missed)
 	}
 }
 
