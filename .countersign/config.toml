@@ -1,0 +1,9 @@
+# What a person has to have read before a release. CONTRIBUTING.md has the steps, and what a signature means.
+base = "origin/master"
+
+# These say when they change, and hold nothing up.
+warn = ["go.sum", "mise.lock", "ui/pnpm-lock.yaml"]
+
+# One for each package whose reading has started, with its tests, since a weakened test is how a rule is lost quietly.
+[scope.hybrid]
+paths = ["internal/hybrid/**"]

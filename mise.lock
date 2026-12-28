@@ -49,6 +49,35 @@ url = "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_
 url_api = "https://api.github.com/repos/rhysd/actionlint/releases/assets/384924919"
 provenance = "github-attestations"
 
+[[tools."github:getkono/countersign"]]
+version = "0.1.0-rc.3"
+backend = "github:getkono/countersign"
+specifiers = ["0.1.0-rc.3"]
+
+[tools."github:getkono/countersign"."platforms.linux-arm64"]
+checksum = "sha256:15942b974ec8c4ad3570422fbecce39bcb7c0c342ae5fe30638bc6e9bf4b5bc2"
+url = "https://github.com/getkono/countersign/releases/download/v0.1.0-rc.3/countersign-aarch64-unknown-linux-musl.tgz"
+url_api = "https://api.github.com/repos/getkono/countersign/releases/assets/955499711"
+provenance = "github-attestations"
+
+[tools."github:getkono/countersign"."platforms.linux-arm64-musl"]
+checksum = "sha256:15942b974ec8c4ad3570422fbecce39bcb7c0c342ae5fe30638bc6e9bf4b5bc2"
+url = "https://github.com/getkono/countersign/releases/download/v0.1.0-rc.3/countersign-aarch64-unknown-linux-musl.tgz"
+url_api = "https://api.github.com/repos/getkono/countersign/releases/assets/955499711"
+provenance = "github-attestations"
+
+[tools."github:getkono/countersign"."platforms.linux-x64"]
+checksum = "sha256:ffec2a2d79783059d3d57b71a6da792caa0c54140788e63c9de54bf3c5faea1c"
+url = "https://github.com/getkono/countersign/releases/download/v0.1.0-rc.3/countersign-x86_64-unknown-linux-musl.tgz"
+url_api = "https://api.github.com/repos/getkono/countersign/releases/assets/955499702"
+provenance = "github-attestations"
+
+[tools."github:getkono/countersign"."platforms.linux-x64-musl"]
+checksum = "sha256:ffec2a2d79783059d3d57b71a6da792caa0c54140788e63c9de54bf3c5faea1c"
+url = "https://github.com/getkono/countersign/releases/download/v0.1.0-rc.3/countersign-x86_64-unknown-linux-musl.tgz"
+url_api = "https://api.github.com/repos/getkono/countersign/releases/assets/955499702"
+provenance = "github-attestations"
+
 [[tools.go]]
 version = "1.27.5"
 backend = "core:go"
@@ -138,6 +167,7 @@ provenance = "github-attestations"
 version = "2.16.0"
 backend = "packslip:github.com/jdx/hk"
 specifiers = ["2.16.0"]
+unsupported_platforms = ["macos-x64"]
 
 [tools.hk."platforms.linux-arm64"]
 checksum = "sha256:9085cf9a8eaaf9b29044490c61f496042fda8d154520c738e169d98b1f04bdd1"
@@ -212,6 +242,7 @@ url = "https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip"
 version = "0.33.1"
 backend = "aqua:apple/pkl"
 specifiers = ["0.33.1"]
+unsupported_platforms = ["macos-x64"]
 
 [tools.pkl."platforms.linux-arm64"]
 checksum = "sha256:4a752096dab13d7432e1f0a4f1219833df95e1e36ce0b8d424b0edb2cd5436f9"
