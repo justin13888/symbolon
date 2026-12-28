@@ -112,12 +112,14 @@ legacy_without_pkce = true
 const serve = (path: string) => spawn(binary, ["serve", "--config", path], { stdio: ["ignore", "ignore", "inherit"] });
 const server = serve(config);
 const other = serve(second);
+for (const one of [server, other]) one.unref(); // or they'd keep this script from ending
 // However this ends, also if Chromium doesn't start. A server that goes on, or takes its time to stop, holds the ports of the next run.
 process.on("exit", () => {
   server.kill("SIGKILL");
   other.kill("SIGKILL");
   rmSync(dir, { recursive: true });
 });
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(1)); // or neither gets there
 const browser = await chromium.launch();
 try {
   for (let tries = 0; !(await fetch("http://127.0.0.1:28090/healthz").catch(() => null))?.ok; tries++) {
