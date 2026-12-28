@@ -480,6 +480,32 @@ try {
   await desk.waitFor({ state: "detached" });
   await page.click("li:has-text('Desk') >> text=Notes");
 
+  // Sessions from before the servers knew devices have a row each, however alike. What another server says is its own is never joined with
+  // one from elsewhere, though it has the same ID, and ending it asks no other.
+  const where = "auth2.demo.localhost:28081";
+  await page.route(known, async (route) => {
+    const response = await route.fetch();
+    const { portal } = await response.json() as { portal: { sessions: { device?: object }[] } };
+    const { device, ...alike } = { ...portal.sessions[0], current: false };
+    const sessions = [{ ...alike, id: "one" }, { ...alike, id: "two" }, { ...alike, id: "one", where }, { ...alike, id: "three", device }, { ...alike, id: "four", device, where }];
+    await route.fulfill({ response, json: { portal: { ...portal, sessions } } });
+  });
+  await page.reload();
+  await mine.nth(4).waitFor();
+  assert.deepEqual([await mine.count(), await mine.locator("summary").count()], [5, 0]);
+  assert.equal(await mine.nth(0).locator(".who").textContent(), await mine.nth(1).locator(".who").textContent());
+  for (const [row, path, named] of [[1, "sessions", "two"], [2, "sessions", "one"], [4, "devices", ""]] as const) {
+    await page.route(`**/api/${path}/end`, (route) => route.fulfill({ json: {} }), { times: 1 });
+    const asked = page.waitForRequest(`**/api/${path}/end`);
+    const drawn = page.waitForResponse(known);
+    await mine.nth(row).locator("text=End").click();
+    const said = (await asked).postDataJSON() as { session?: string; where: string };
+    assert.deepEqual([said.session ?? "", said.where === where], [named, row > 1]);
+    await drawn;
+  }
+  await page.unroute(known);
+  await page.reload();
+
   // Leaving: the app's device from the portal, then the portal, then the sign-in page's own list.
   await page.click("li:has-text('Notes') >> text=End");
   await page.waitForSelector("li:has-text('Notes')", { state: "detached" });
