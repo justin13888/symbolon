@@ -205,25 +205,42 @@ func (p *Provider) Cancel(ctx context.Context, r *Request, app *config.App) (str
 	return p.reply(r, url.Values{"error": {accessDenied}, "error_description": {"The authorization request was denied."}}), nil
 }
 
-// Silent answers a request that allows no page. Only a session that already opened the app will do, if pages have shown all that the app asks
-// for now, and never for a public app: another program could be asking in its name, so a person must see it (RFC 8252 section 8.6).
+// silentTries is how many of a person's sign-ins that opened the app Silent looks at, since each costs a read of all that it gave out.
+const silentTries = 5
+
+// Silent answers a request that allows no page. Only a session that already opened the app will do, if its own pages have shown all that the
+// app asks for now. The newest that opened the app says whose sign-ins count, so that the app never gets someone else because their page
+// showed more. No session will do for a public app: another program could be asking in its name, so a person must see it (RFC 8252 section 8.6).
 func (p *Provider) Silent(w http.ResponseWriter, req *http.Request, r *Request, app *config.App, sessions []store.Session) {
 	ctx := req.Context()
 	if app.Public {
 		sessions = nil
 	}
+	person, tried := "", 0
 	for _, s := range p.Usable(r, app, sessions) {
-		granted, err := p.store.Granted(ctx, s.ID, app.ID)
-		if err != nil || len(granted) == 0 {
+		if tried == silentTries {
+			break
+		}
+		if person != "" && s.Person != person {
 			continue
 		}
+		granted, err := p.store.Granted(ctx, s.ID, app.ID)
+		if err != nil {
+			break // it may have been the one that says whose sign-ins count
+		}
+		if len(granted) == 0 {
+			continue
+		}
+		person = s.Person
+		tried++
 		if slices.ContainsFunc(r.Scopes, func(scope string) bool { return slices.Contains(telling, scope) && !slices.Contains(granted, scope) }) {
-			break // or the app might get someone else, whose page showed more
+			continue
 		}
 		if next, err := p.Continue(ctx, r, app, s); err == nil {
 			http.Redirect(w, req, next, http.StatusSeeOther)
 			return
 		}
+		break // what refused this one, such as no access to the app, isn't about the sign-in
 	}
 	p.tellApp(w, req, r, refusal(loginRequired, ""))
 }

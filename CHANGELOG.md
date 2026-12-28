@@ -57,9 +57,10 @@ Going back to 0.7.0-rc.1 is always possible, but it lets in no machine that has 
   - `symbolon_app_refusals_total` counts a few refusals of pushed requests as `invalid_request` instead of `other`, and a sign-in that failed because of this server the other way round.
 - **The sign-in page shows what the app learns** about whoever continues, such as their email and groups, and what other apps learn through it (`audience`), each time it's shown. It says so if the app also hears of changes later (`offline_access`).
   Continuing takes no more clicks than before.
-- **An app that signs someone in without a page (`prompt=none`) gets no more than pages have shown them.** If it asks for a scope that it hadn't asked for since they last used their passkey, such as `email`, it gets `login_required`, and its usual sign-in
-  then shows the page. Before, it got everything. Sign-ins from 0.6.1 and 0.7.0-rc.1 count, so after the upgrade nobody sees a page for what their app already has. An app that always asks for more this way than on the page needs that page once
-  for each new sign-in. It avoids that by asking for all of it at first.
+- **An app that signs someone in without a page (`prompt=none`) gets no more than pages have shown them.** One of their sign-ins in that browser must already have opened the app for every scope that it asks for, such as `email`. Otherwise it gets
+  `login_required`, and its usual sign-in then shows the page. Before, it got everything. What counts is the newest five sign-ins that opened the app, of the person who opened it with the newest of all, so the app never gets someone else instead.
+  Sign-ins from 0.6.1 and 0.7.0-rc.1 count. An app that always asks for more this way than on the page needs that page again once the sign-in that showed it has ended, or is no longer among those five. It avoids that by asking for all of it
+  at first.
 - **Every redirect on the public hosts is a 303,** as FAPI 2.0 and RFC 9700 advise, and no longer a 302. Browsers do the same with both. A script that compares the number needs the new one.
 - **Releases** need an approval, and an image is signed only if a second build gives the same binary. Their notes say how many lines there are to audit.
 - **The OpenID Foundation's test suite** ran on this version, and anyone can [repeat that with one command](https://github.com/justin13888/symbolon/blob/master/docs/conformance.md#running-it).

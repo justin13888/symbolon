@@ -373,7 +373,7 @@ Only an app that strays from the standards, or asks for more without a page than
 | A PKCE verifier that isn't 43 to 128 letters, digits or any of `-._~` | Taken | `invalid_grant` |
 | An app with `public = true` that names another scheme, host or user on the device than in `redirect_uris` or `post_logout_redirect_uris`, such as `localhost` for `127.0.0.1` | Taken, if the path is the same | 400. Only the port may differ. Add the address it uses |
 | `DPOP_JKT`, or `dpop_jkt` in any other case | Ignored | Binds the code to that key |
-| `prompt=none` with a scope, such as `email`, that the app hadn't asked for since the person last used their passkey | Everything it asks for | `login_required`, and the app's usual sign-in shows the page. Sign-ins from before the upgrade count |
+| `prompt=none` with a scope, such as `email`, when none of the person's newest five sign-ins that opened the app in that browser had opened it for all that it now asks for | Everything it asks for | `login_required`, and the app's usual sign-in shows the page. Sign-ins from before the upgrade count |
 
 ### Machines from 0.7 on
 

@@ -365,6 +365,83 @@ func TestAccessAndAge(t *testing.T) {
 	t.Run("a huge max_age", func(t *testing.T) { ada.open(ada.begin("max_age", "18446744073709551615"), session) })
 }
 
+// The newest sign-in that opened the app says whom it may hear of without a page. That person's older ones may answer too, but nobody else's.
+func TestSilentGoesBackForOnePerson(t *testing.T) {
+	s := start(t)
+	_, adaKey := s.member(t, "ada@example.com")
+	_, benKey := s.member(t, "ben@example.com")
+	ada, ben := testkit.Accounts()[0], testkit.Accounts()[1]
+	ben.Apps = map[string][]string{"notes": nil}
+	s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &ben})
+
+	const page = "login_required"
+	// signIn is a sign-in, and the scopes that the app then asked for with a page, if it was opened.
+	type signIn struct {
+		key    *testkit.Passkey
+		scopes string
+	}
+	// silent makes the sign-ins in a new browser, oldest first, and returns whom the app then hears of without a page, or its error.
+	silent := func(t *testing.T, signIns []signIn, before func(), asked string) string {
+		t.Helper()
+		b := newBrowser(t, s.Server)
+		for _, in := range signIns {
+			status, session := b.signIn(testkit.Issuer, in.key)
+			if status != http.StatusOK {
+				t.Fatalf("signing in: %d", status)
+			}
+			if in.scopes != "" {
+				b.open(b.begin("scope", in.scopes), session)
+			}
+		}
+		before()
+		_, next, _ := b.get(testkit.Issuer + "/login?request=" + b.begin("prompt", "none", "scope", asked))
+		if next.Path == "/authorize/callback" {
+			_, next, _ = b.get(testkit.Issuer + next.RequestURI())
+		}
+		if !next.Query().Has("code") {
+			return next.Query().Get("error")
+		}
+		_, _, claims := s.tell(t, next.Query().Get("code"))
+		return claims["sub"].(string)
+	}
+
+	// older is one sign-in that was shown the email, and then n that weren't.
+	older := func(n int) []signIn {
+		return append([]signIn{{adaKey, "openid email"}}, slices.Repeat([]signIn{{adaKey, "openid"}}, n)...)
+	}
+	for name, tt := range map[string]struct {
+		signIns []signIn
+		want    string
+	}{
+		"an older one covers it":           {older(1), "1"},
+		"one between never opened the app": {[]signIn{{adaKey, "openid email"}, {adaKey, ""}, {adaKey, "openid"}}, "1"},
+		"someone else's is between":        {[]signIn{{adaKey, "openid email"}, {benKey, "openid email"}, {adaKey, "openid"}}, "1"},
+		"only someone else's covers it":    {[]signIn{{benKey, "openid email"}, {adaKey, "openid"}}, page},
+		"someone else's, behind two":       {[]signIn{{benKey, "openid email"}, {adaKey, "openid"}, {adaKey, "openid"}}, page},
+		"the last that's looked at":        {older(4), "1"},
+		"too many before it":               {older(5), page},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := silent(t, tt.signIns, func() {}, "openid email"); got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	t.Run("two cover it only together", func(t *testing.T) {
+		if got := silent(t, []signIn{{adaKey, "openid email"}, {adaKey, "openid profile"}}, func() {}, "openid profile email"); got != page {
+			t.Errorf("got %q, want %q", got, page)
+		}
+	})
+	t.Run("the newest one's person lost the app", func(t *testing.T) {
+		ada.Apps = map[string][]string{"short": nil}
+		lose := func() { s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &ada}) }
+		if got := silent(t, []signIn{{benKey, "openid email"}, {adaKey, "openid email"}}, lose, "openid email"); got != page {
+			t.Errorf("got %q, want %q", got, page)
+		}
+	})
+}
+
 func TestAgeIsCheckedWhenAnswered(t *testing.T) {
 	s := start(t)
 	ada, key := s.member(t, "ada@example.com")
