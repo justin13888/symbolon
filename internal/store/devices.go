@@ -25,19 +25,22 @@ func (s *Store) Shared(ctx context.Context, browser string) (string, error) {
 	return shared, err
 }
 
-// useDevice returns a person's device for a sign-in, and since when they've had it, which is now for a new one.
-func useDevice(ctx context.Context, tx *sql.Tx, in SignIn, at int64) (id string, since int64, err error) {
+// useDevice sets a person's device for a sign-in, since when they've had it, which is then for a new one, and whether it's new. Times don't
+// say that: two sign-ins may be from one millisecond.
+func useDevice(ctx context.Context, tx *sql.Tx, in SignIn, made *Session) error {
 	if _, err := tx.ExecContext(ctx, "INSERT INTO cookies (browser, shared) VALUES (?, ?) ON CONFLICT DO NOTHING", hash(in.Browser), in.Shared); err != nil {
-		return "", 0, err
+		return err
 	}
+	id := rand.Text()
 	if err := tx.QueryRowContext(ctx, `INSERT INTO devices (id, person, shared, created, expires) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT (shared, person) DO UPDATE SET expires = excluded.expires RETURNING id, created`,
-		rand.Text(), in.Person, in.Shared, at, at+CookieLifetime.Milliseconds()).Scan(&id, &since); err != nil {
-		return "", 0, err
+		id, in.Person, in.Shared, made.Created, made.Created+CookieLifetime.Milliseconds()).Scan(&made.Device, &made.Since); err != nil {
+		return err
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM devices WHERE id IN
+	made.New = made.Device == id
+	_, err := tx.ExecContext(ctx, `DELETE FROM devices WHERE id IN
 		(SELECT id FROM devices WHERE person = ? ORDER BY expires DESC, rowid DESC LIMIT -1 OFFSET ?)`, in.Person, maxDevices)
-	return id, since, err
+	return err
 }
 
 // RenameDevice sets what a person calls one of their devices.

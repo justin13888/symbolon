@@ -117,7 +117,7 @@ func (s *Server) startSession(ctx context.Context, in SignInAnswer, agent string
 	if err != nil {
 		return nil, err
 	}
-	s.Events.Record(ctx, telemetry.SignedIn, "person", person.ID, "portal", portal, "device", made.Device, "new_device", made.Since == made.Created)
+	s.Events.Record(ctx, telemetry.SignedIn, "person", person.ID, "portal", portal, "device", made.Device, "new_device", made.New)
 	return &Opened{made.ID}, nil
 }
 

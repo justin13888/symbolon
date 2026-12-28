@@ -31,6 +31,8 @@ type Session struct {
 	// session, which then belongs to no device.
 	Device string `json:"device,omitempty"`
 	Since  int64  `json:"since,omitempty"`
+	// New says that this sign-in was the first there. Only CreateSession sets it.
+	New bool `json:"-"`
 	// Name is what they call the device, for them alone.
 	Name string `json:"-"`
 	// Address is where the sign-in came from. It stays on this server.
@@ -71,7 +73,7 @@ type SignIn struct {
 	Length         time.Duration
 }
 
-// CreateSession starts a session. Only ID, Created, Device and Since are set in what it returns.
+// CreateSession starts a session. Only ID, Created, Device, Since and New are set in what it returns.
 func (s *Store) CreateSession(ctx context.Context, in SignIn) (made Session, err error) {
 	made.ID, made.Created = rand.Text(), now()
 	expires := made.Created + in.Length.Milliseconds()
@@ -80,12 +82,11 @@ func (s *Store) CreateSession(ctx context.Context, in SignIn) (made Session, err
 		if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE browser = ? AND portal AND ?", hash(in.Browser), in.Portal); err != nil {
 			return err
 		}
-		var err error
-		if made.Device, made.Since, err = useDevice(ctx, tx, in, made.Created); err != nil {
+		if err := useDevice(ctx, tx, in, &made); err != nil {
 			return err
 		}
 		// Elsewhere, signing in again replaces nothing: apps keep the older session.
-		err = one(tx.ExecContext(ctx, `INSERT INTO sessions
+		err := one(tx.ExecContext(ctx, `INSERT INTO sessions
 			(id, browser, portal, person, passkey, agent, created, used, reusable, expires, request, device, address) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 			WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE person = ?)`,
 			made.ID, hash(in.Browser), in.Portal, in.Person, in.Passkey, in.Agent, made.Created, made.Created, expires, expires, in.Request, made.Device, in.Address, in.Person))
@@ -125,13 +126,13 @@ func scanSession(rows *sql.Rows, s *Session) error {
 
 // BrowserSessions returns the sessions a browser can still use, newest first.
 func (s *Store) BrowserSessions(ctx context.Context, browser string, portal bool) ([]Session, error) {
-	return query(ctx, s.read, scanSession, selectSessions+"WHERE browser = ? AND portal = ? AND reusable > ? ORDER BY s.created DESC",
+	return query(ctx, s.read, scanSession, selectSessions+"WHERE browser = ? AND portal = ? AND reusable > ? ORDER BY s.created DESC, s.rowid DESC",
 		hash(browser), portal, now())
 }
 
 // Sessions returns every session that hasn't ended, newest first.
 func (s *Store) Sessions(ctx context.Context) ([]Session, error) {
-	return query(ctx, s.read, scanSession, selectSessions+"WHERE s.expires > ? ORDER BY s.created DESC", now())
+	return query(ctx, s.read, scanSession, selectSessions+"WHERE s.expires > ? ORDER BY s.created DESC, s.rowid DESC", now())
 }
 
 // usedEvery is how often a session's use is written down, since every write waits for the disk.

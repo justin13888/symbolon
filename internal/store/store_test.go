@@ -1170,13 +1170,13 @@ func TestDeviceIsNeverGuessed(t *testing.T) {
 	addPasskeys(t, s, "2", "b")
 	second, first := arrives(t, s, "first", "1", "a")
 	third, again := arrives(t, s, second, "1", "a")
-	if first.Device == "" || again.Device != first.Device || first.Since != first.Created || again.Since != first.Since {
+	if first.Device == "" || again.Device != first.Device || first.Since != first.Created || again.Since != first.Since || !first.New || again.New {
 		t.Errorf("one browser: %+v and %+v", first, again)
 	}
 	seen := map[string]string{first.Device: "itself"}
 	other := func(what string, one Session) {
 		t.Helper()
-		if was, known := seen[one.Device]; known || one.Device == "" || one.Since != one.Created {
+		if was, known := seen[one.Device]; known || one.Device == "" || one.Since != one.Created || !one.New {
 			t.Errorf("%s has the device of %q: %+v", what, was, one)
 		}
 		seen[one.Device] = what
@@ -1207,6 +1207,33 @@ func TestDeviceIsNeverGuessed(t *testing.T) {
 		}
 	}
 	check(t, s.EndDevice(ctx, "1", ""), ErrNotFound) // or it would end all of those
+}
+
+// A quick browser signs in twice within a millisecond. The device is new only once, and the later sign-in still comes first.
+func TestSignInsOfOneMillisecond(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	first, second := Session{Created: 1}, Session{Created: 1}
+	for _, made := range []*Session{&first, &second} {
+		check(t, s.tx(ctx, func(tx *sql.Tx) error {
+			return useDevice(ctx, tx, SignIn{Browser: "b", Shared: "shared", Person: "1"}, made)
+		}), nil)
+	}
+	if second.Device != first.Device || !first.New || second.New {
+		t.Errorf("got %+v and %+v", first, second)
+	}
+
+	var ids []string
+	for range 3 {
+		ids = append([]string{must[Session](t)(s.CreateSession(ctx, SignIn{Browser: "b", Shared: "shared", Person: "1", Passkey: []byte("a"), Length: hour})).ID}, ids...)
+	}
+	_, err := s.db.ExecContext(ctx, "UPDATE sessions SET created = 1")
+	check(t, err, nil)
+	for name, got := range map[string][]Session{"all": must[[]Session](t)(s.Sessions(ctx)), "the browser's": must[[]Session](t)(s.BrowserSessions(ctx, "b", false))} {
+		if !slices.EqualFunc(got, ids, func(one Session, id string) bool { return one.ID == id }) {
+			t.Errorf("%s: got %+v, not in the order %v", name, got, ids)
+		}
+	}
 }
 
 // Both tabs' answers were checked before either renewed the cookie. The browser keeps whichever cookie came last.
