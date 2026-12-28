@@ -500,7 +500,7 @@ func TestHostileServerJoinsNothing(t *testing.T) {
 		}
 	}
 	// Its peers do tell it of certificates. It says that all of its own sign-ins are with Ada's.
-	hostile.write(t, "ATTACH '"+first.config.Database+"' AS first; REPLACE INTO joins SELECT id, '', 0, (SELECT mark FROM first.joins WHERE server = '') FROM devices")
+	hostile.write(t, "ATTACH '"+first.config.Database+"' AS first; REPLACE INTO joins SELECT id, '', expires - 400 * 86400000, (SELECT mark FROM first.joins WHERE server = '') FROM devices")
 	talk()
 	if after, _ := json.Marshal(honest()); string(after) != string(before) {
 		t.Errorf("what others recorded was\n%s\nand is\n%s", before, after)
@@ -535,7 +535,7 @@ func TestClaimOfBothLinksJoinsNoOthers(t *testing.T) {
 	ada.signIn(testkit.Other, key)
 	other.signIn(testkit.Third, key)
 	ada.joins(auth2, key)
-	hostile.write(t, "ATTACH '"+sites[2].config.Database+"' AS third; REPLACE INTO joins SELECT id, '', 0, (SELECT mark FROM third.joins WHERE mark <> '') FROM devices")
+	hostile.write(t, "ATTACH '"+sites[2].config.Database+"' AS third; REPLACE INTO joins SELECT id, '', expires - 400 * 86400000, (SELECT mark FROM third.joins WHERE mark <> '') FROM devices")
 	talk()
 	if got := browsers(ada.portal().Sessions); !slices.Equal(got, []string{"account.example.com auth2.example.com?", "auth3.example.com?"}) {
 		t.Errorf("the portal shows %q", got)
@@ -656,6 +656,38 @@ func TestJoinsAreOffByDefault(t *testing.T) {
 	b.signIn(testkit.Portal, passkey)
 	if all, err := s.store.Joins(t.Context(), true, true); err != nil || len(all) != 0 {
 		t.Errorf("kept %+v, %v", all, err)
+	}
+}
+
+// Someone signs in with another certificate, which the database refuses. They're in, and no longer shown on the device of the one before.
+func TestUnsavedCertificateEndsTheLast(t *testing.T) {
+	sites, talk := linked(t, 2, nil)
+	first := sites[0]
+	_, key := first.member(t, "ada@example.com")
+	talk()
+	ada := newBrowser(t, first.Server)
+	ada.client.Transport = everywhere(sites, proxy, strings.Repeat("11", 32))
+	for _, origin := range []string{testkit.Portal, testkit.Issuer, testkit.Other} {
+		ada.signIn(origin, key)
+	}
+	talk()
+	if got := browsers(ada.portal().Sessions); !slices.Equal(got, []string{"account.example.com auth.example.com auth2.example.com?"}) {
+		t.Fatalf("at first: %q", got)
+	}
+	for _, s := range sites {
+		s.write(t, "CREATE TRIGGER a BEFORE INSERT ON joins BEGIN SELECT RAISE(ABORT, 'no'); END; CREATE TRIGGER b BEFORE DELETE ON joins BEGIN SELECT RAISE(ABORT, 'no'); END")
+	}
+	ada.client.Transport = everywhere(sites, proxy, strings.Repeat("22", 32))
+	for _, origin := range []string{testkit.Issuer, testkit.Other} {
+		if status, _ := ada.signIn(origin, key); status != http.StatusOK {
+			t.Errorf("signing in at %s: %d", origin, status)
+		}
+	}
+	talk()
+	for _, places := range browsers(ada.portal().Sessions) {
+		if strings.Contains(places, " auth") {
+			t.Errorf("one browser at %s", places)
+		}
 	}
 }
 

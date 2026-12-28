@@ -140,3 +140,44 @@ func TestCertificateIsTheLastOne(t *testing.T) {
 		}
 	}
 }
+
+// A certificate that couldn't be saved leaves none, not the one from the sign-in before, and neither does one that's saved too late.
+func TestCertificateIsFromTheLastSignIn(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	cookie, one := arrives(t, s, "one", "1", "a")
+	check(t, s.SaveJoin(ctx, one.ID, Join{Mark: "first"}), nil)
+	check(t, s.SaveJoin(ctx, one.ID, Join{Server: "auth2.example.com", Mark: "join"}), nil)
+	counts := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, j := range must[[]Join](t)(s.Joins(ctx, true, true)) {
+			got = append(got, j.Mark)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("got %q, not %q", got, want)
+		}
+	}
+	counts("first", "join")
+
+	for now() == one.Created { // times are in milliseconds
+	}
+	_, two := arrives(t, s, cookie, "1", "a")
+	if two.Device != one.Device {
+		t.Fatal("another device")
+	}
+	_, err := s.db.ExecContext(ctx, `CREATE TRIGGER a BEFORE INSERT ON joins BEGIN SELECT RAISE(ABORT, 'no'); END;
+		CREATE TRIGGER b BEFORE DELETE ON joins BEGIN SELECT RAISE(ABORT, 'no'); END`)
+	check(t, err, nil)
+	if s.SaveJoin(ctx, two.ID, Join{Mark: "second"}) == nil {
+		t.Fatal("the database took it")
+	}
+	counts("join")
+	_, err = s.db.ExecContext(ctx, "DROP TRIGGER a; DROP TRIGGER b")
+	check(t, err, nil)
+	check(t, s.SaveJoin(ctx, one.ID, Join{Mark: "late"}), nil)
+	counts("join")
+	check(t, s.SaveJoin(ctx, two.ID, Join{Mark: "second"}), nil)
+	counts("join", "second")
+}
