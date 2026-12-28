@@ -122,6 +122,41 @@ func TestFullTrailSaysSo(t *testing.T) {
 	}
 }
 
+// Once full, it stays so until a hundredth has expired, however many days that takes, and says so once.
+func TestFullTrailWaitsForRoom(t *testing.T) {
+	s, ctx := open(t), t.Context()
+	const limit, aDay = 1000, 4 // of which each day's shortening takes one
+	day := func(n int) time.Time { return time.Now().Add(time.Duration(n-100) * 24 * time.Hour) }
+	for n := range 30 {
+		must[int](t)(s.Record(ctx, happened(aDay, time.Since(day(n))), limit))
+	}
+	_, err := s.Record(ctx, happened(limit, 0), limit)
+	check(t, err, ErrTrailFull)
+	for n := 1; ; n++ {
+		check(t, s.Shorten(ctx, "", day(n).Add(time.Hour)), nil)
+		room := limit - must[int64](t)(s.TrailSize(ctx))
+		took, err := s.Record(ctx, happened(1, 0), limit)
+		if room > limit/100 {
+			if check(t, err, nil); took != 1 || n < 3 {
+				t.Errorf("on day %d, with room for %d, it took %d", n, room, took)
+			}
+			break
+		}
+		if check(t, err, ErrTrailFull); took != 0 {
+			t.Fatalf("on day %d, with room for %d, it took %d", n, room, took)
+		}
+	}
+	full := 0
+	for _, e := range whole(t, s) {
+		if e.Event == trail.Full {
+			full++
+		}
+	}
+	if full != 1 {
+		t.Errorf("it said %d times that it's full", full)
+	}
+}
+
 func TestTrailExpires(t *testing.T) {
 	s, ctx := open(t), t.Context()
 	keep := time.Now().Add(-100 * hour)

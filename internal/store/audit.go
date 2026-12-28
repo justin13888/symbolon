@@ -24,8 +24,6 @@ var ErrTrailFull = errors.New("the audit trail is full")
 type trailEnds struct {
 	// first is 0 if there's no entry.
 	first, last int64
-	// text is the last entry's.
-	text string
 	// hash is what the next entry must say of the last.
 	hash string
 }
@@ -40,12 +38,13 @@ func (e trailEnds) size() int64 {
 
 // ends returns where the trail begins and ends. If someone deleted the last entries, their numbers stay missing.
 func ends(ctx context.Context, db queryer) (e trailEnds, err error) {
-	if _, err := query(ctx, db, func(rows *sql.Rows, _ *struct{}) error { return rows.Scan(&e.first, &e.last, &e.text) },
+	var text string
+	if _, err := query(ctx, db, func(rows *sql.Rows, _ *struct{}) error { return rows.Scan(&e.first, &e.last, &text) },
 		"SELECT (SELECT min(number) FROM trail), number, text FROM trail ORDER BY number DESC LIMIT 1"); err != nil {
 		return e, err
 	}
 	if e.first > 0 {
-		e.hash = trail.Hash(e.text)
+		e.hash = trail.Hash(text)
 	}
 	said, err := get(ctx, db, metaTrail)
 	var number int64
@@ -72,6 +71,12 @@ func chain(ctx context.Context, tx *sql.Tx, end *trailEnds, entries ...trail.Ent
 	return set(ctx, tx, metaTrail, trail.End(end.last, end.hash))
 }
 
+// wasFull reports whether the trail said that it's full, and took nothing since but that some of it expired.
+func wasFull(ctx context.Context, tx *sql.Tx) (bool, error) {
+	last, err := query(ctx, tx, scanText, "SELECT text ->> 'event' FROM trail WHERE text ->> 'event' <> ? ORDER BY number DESC LIMIT 1", trail.Shortened)
+	return len(last) > 0 && last[0] == trail.Full, err
+}
+
 // Record adds entries to the trail, which may have as many as limit, and returns how many it took. The last one that fits says that it's
 // full. After that it takes none until there's room for a hundredth, or each that expired would make another gap.
 func (s *Store) Record(ctx context.Context, entries []trail.Entry, limit int64) (took int, err error) {
@@ -81,14 +86,16 @@ func (s *Store) Record(ctx context.Context, entries []trail.Entry, limit int64) 
 		if err != nil {
 			return err
 		}
-		var last trail.Entry
-		_ = json.Unmarshal([]byte(end.text), &last) // if someone changed it, that's for the check to say
+		was, err := wasFull(ctx, tx)
+		if err != nil {
+			return err
+		}
 		room := limit - end.size()
-		if took = len(entries); room > int64(took) && (last.Event != trail.Full || room > limit/100) {
+		if took = len(entries); room > int64(took) && (!was || room > limit/100) {
 			return chain(ctx, tx, &end, entries...)
 		}
 		took, full = 0, true
-		if room < 1 || last.Event == trail.Full {
+		if room < 1 || was {
 			return nil
 		}
 		took = int(room) - 1
