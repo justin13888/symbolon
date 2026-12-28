@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/justin13888/symbolon/internal/config"
@@ -27,6 +28,8 @@ const (
 	auth  = "auth.example.com"
 	auth2 = "auth2.example.com"
 	auth3 = "auth3.example.com"
+	// endless begins a query that never ends, of n's i.
+	endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT "
 )
 
 // linked starts servers that reach each other, with all that's beta on. Only the first has accounts so far. change may change a configuration.
@@ -660,9 +663,11 @@ func TestJoinsAreOffByDefault(t *testing.T) {
 	}
 }
 
-// A server that starts with a part off forgets what it and others recorded for that, and nothing else. If its database refuses, the rest goes on.
+// A server that starts with a part off forgets what it and others recorded for that, and nothing else. If its database refuses or never
+// finishes that, people are kept out all the same.
 func TestPartThatIsOffLeavesNothing(t *testing.T) {
 	const refuse = "CREATE TRIGGER a BEFORE DELETE ON joins BEGIN SELECT RAISE(ABORT, 'no'); END"
+	const forever = " BEGIN INSERT INTO more SELECT count(*) FROM (" + endless + "i FROM n); END; "
 	header, join := config.Beta{DeviceHeader: shown}, config.Beta{DeviceJoin: true}
 	for name, tt := range map[string]struct {
 		change            string
@@ -670,11 +675,12 @@ func TestPartThatIsOffLeavesNothing(t *testing.T) {
 		own               int // of a certificate at the portal and at the sign-in page, and of a join
 		certificate, join bool
 	}{
-		"both on":      {"", config.Beta{DeviceHeader: shown, DeviceJoin: true}, 3, true, true},
-		"no join":      {"", header, 2, true, false},
-		"no header":    {"", join, 1, false, true},
-		"both off":     {"", config.Beta{}, 0, false, false},
-		"it's refused": {refuse, config.Beta{}, 3, false, false},
+		"both on":       {"", config.Beta{DeviceHeader: shown, DeviceJoin: true}, 3, true, true},
+		"no join":       {"", header, 2, true, false},
+		"no header":     {"", join, 1, false, true},
+		"both off":      {"", config.Beta{}, 0, false, false},
+		"it's refused":  {refuse, config.Beta{}, 3, false, false},
+		"it never ends": {"CREATE TABLE more (i); CREATE TRIGGER a BEFORE DELETE ON joins" + forever + "CREATE TRIGGER b BEFORE UPDATE ON peers" + forever, config.Beta{}, 3, true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sites, talk := linked(t, 2, nil)
@@ -708,7 +714,8 @@ func TestPartThatIsOffLeavesNothing(t *testing.T) {
 
 			first.config.Beta = tt.beta
 			again := &site{run(t, first.config), first.config} // on the same database
-			running, stop := context.WithCancel(t.Context())
+			// The limit ends what the server itself doesn't.
+			running, stop := context.WithTimeout(t.Context(), 20*time.Second)
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
@@ -718,8 +725,6 @@ func TestPartThatIsOffLeavesNothing(t *testing.T) {
 				own, told := kept()
 				return own == tt.own && (told.Certificate != "") == tt.certificate && (told.Joined != "") == tt.join
 			})
-			stop()
-			<-done
 			_, after := kept()
 			after.Certificate, after.Joined = before.Certificate, before.Joined
 			if was, is := fmt.Sprintf("%+v", before), fmt.Sprintf("%+v", after); was != is {
@@ -736,8 +741,38 @@ func TestPartThatIsOffLeavesNothing(t *testing.T) {
 			if status, _ := ben.signIn(testkit.Issuer, key); status != http.StatusForbidden {
 				t.Errorf("signing in: %d", status)
 			}
+			if running.Err() != nil {
+				t.Error("all that waited for the purge")
+			}
+			stop()
+			<-done
 		})
 	}
+}
+
+// During an upgrade that turns the beta off, the server that has it on goes on recording. The one with it off forgets that too, within a minute.
+func TestPartThatIsOffIsForgottenAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) { // where a minute takes no time
+		c := testkit.Servers(t, 1)[0]
+		c.TrustedProxies, c.Beta = []netip.Prefix{netip.MustParsePrefix("10.0.0.1/32")}, config.Beta{DeviceHeader: shown}
+		on := &site{run(t, c), c}
+		on.seed(t)
+		ada, key := on.member(t, "ada@example.com")
+		ada.client.Transport = everywhere([]*site{on}, proxy, strings.Repeat("11", 32))
+		without := *c
+		without.Beta = config.Beta{}
+		go run(t, &without).purge(t.Context())
+		synctest.Wait() // for the first time
+
+		ada.signIn(testkit.Portal, key)
+		for _, want := range []int{1, 0} {
+			if all, err := on.store.Joins(t.Context(), true, true); err != nil || len(all) != want {
+				t.Errorf("%d are left, not %d: %v", len(all), want, err)
+			}
+			time.Sleep(time.Minute)
+			synctest.Wait()
+		}
+	})
 }
 
 // Someone signs in with another certificate, which the database refuses. They're in, and no longer shown on the device of the one before.
@@ -774,7 +809,6 @@ func TestUnsavedCertificateEndsTheLast(t *testing.T) {
 
 // Whatever is wrong with the beta, on whichever side, people sign in, the portal opens, and a block there ends everything at both servers.
 func TestBrokenJoinsStopNoBlock(t *testing.T) {
-	const endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT "
 	on := config.Beta{DeviceHeader: shown, DeviceJoin: true}
 	for name, tt := range map[string]struct {
 		change string
