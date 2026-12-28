@@ -104,10 +104,10 @@ In HAProxy it's `http-request set-header X-Client-Cert-SHA256 %[ssl_c_der,sha2(2
 - A join lasts as long as both devices do. Joining the same two places again replaces it. Cleared cookies end it.
 - **A join counts before a certificate.** A server that you join moves to the portal's device, away from others with the same certificate, unless the portal's device has that one too. Join those as well. Otherwise a server could claim both, and so join two devices that others saw.
 - The event `device_joined` comes from each end by itself. The portal's says that someone came back with an answer, not that the other server confirms it. Only the portal's page shows that.
+- Two portals can't be joined with each other, but a certificate is recognised at both.
 
 **A certificate tells servers a little about people.** Each server with a portal and `device_header` hears a hash of the person's ID and the certificate with each sign-in at the others, and nobody is asked first. A server that has seen a certificate itself can make that hash for
 anyone, so it can find out who else uses the same one elsewhere, such as two people at one computer. Leave `device_header` out where that matters. `device_join` tells nothing of the kind. A server that has a setting off is told nothing for it, and keeps nothing: what's there from before goes when it starts.
-- Two portals can't be joined with each other, but a certificate is recognised at both.
 
 **To turn it off,** take `[beta]` out. The portal then shows each place on its own again, and the server empties the table `joins`. Leave the table itself in the database: the server doesn't start without it.
 
