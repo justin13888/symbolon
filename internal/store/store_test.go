@@ -640,7 +640,7 @@ func TestStepsAreUnchanged(t *testing.T) {
 		"091143e08a85e6614040d19a5bf25060df91a35e472a107033d852727f04a0ba",
 		"92978e61ff648c98aafc9709451a287668c5b26262a2a9e11f8a3410cb700b96",
 		"42ed64897078b1fabb48f40fd6174509666534327b71367be653b3ad24e6a1ad",
-		"a29338fe55fbc7914907e5e9ca293c4614717bfd9373ecdc2a4b3f9000ef1129",
+		"43ec3b45dd0199a0253137776ff3a010cd1bc8636e795424034b62feb5f4c332",
 	}
 	if len(pinned) != len(migrations) || releases[len(releases)-1].steps != latest {
 		t.Fatalf("%d steps, of which %d are pinned, and %d are in releases", len(migrations), len(pinned), releases[len(releases)-1].steps)
@@ -1022,6 +1022,10 @@ func TestWhatAppsAreTold(t *testing.T) {
 		}, false, false},
 		"given up by the app": {end(func(s *Store, _ string) error { return s.EndGrant(ctx, grantOf(t, s)) }), false, false},
 		"expired":             {end(func(s *Store, _ string) error { run(t, s.db, "UPDATE sessions SET expires = 1"); return s.Purge(ctx) }), false, false},
+		"expired just now": {end(func(s *Store, _ string) error {
+			run(t, s.db, fmt.Sprintf("UPDATE sessions SET expires = %d", now()-1))
+			return s.Purge(ctx)
+		}), false, false},
 		"given up, then signed out": {end(func(s *Store, id string) error {
 			return errors.Join(s.EndGrant(ctx, grantOf(t, s)), s.EndSession(ctx, "1", id))
 		}), false, true},

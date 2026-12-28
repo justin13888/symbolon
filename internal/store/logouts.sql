@@ -30,7 +30,7 @@ END;
 -- One that expired by itself was as long as the app was meant to have it.
 CREATE TRIGGER sessions_end BEFORE DELETE ON sessions BEGIN
   INSERT INTO logouts (person, app, session, expires)
-    SELECT person, app, session, (unixepoch() + 3 * 86400) * 1000 FROM visits WHERE session = OLD.id AND OLD.expires > unixepoch() * 1000
+    SELECT person, app, session, (unixepoch() + 3 * 86400) * 1000 FROM visits WHERE session = OLD.id AND OLD.expires / 1000.0 > unixepoch('subsec')
     ON CONFLICT DO NOTHING;
   DELETE FROM visits WHERE session = OLD.id;
   -- Those of apps that can't be told. A server deletes the others, and says so.
