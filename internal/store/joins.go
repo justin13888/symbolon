@@ -39,7 +39,7 @@ func (s *Store) StartJoin(ctx context.Context, session, server string) (string, 
 // EndJoin joins what StartJoin began, if the same session is back in time, and returns the other server's name. own is this one's, and
 // answer what the other one's page gave the browser. Only the right answer gives the mark that the other end has.
 func (s *Store) EndJoin(ctx context.Context, session, own, answer string) (server string, err error) {
-	return server, s.tx(ctx, func(tx *sql.Tx) error {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
 		var device, person, joining string
 		if err := tx.QueryRowContext(ctx, "SELECT device, person, joining FROM sessions WHERE id = ? AND joining <> '' AND joining_until > ?",
 			session, now()).Scan(&device, &person, &joining); err != nil {
@@ -52,6 +52,7 @@ func (s *Store) EndJoin(ctx context.Context, session, own, answer string) (serve
 		server, value, _ = strings.Cut(joining, " ")
 		return saveJoin(ctx, tx, Join{Device: device, Server: server, Portal: true, Mark: Mark(person, own, server, value, answer)})
 	})
+	return server, err
 }
 
 // AnswerJoin keeps the end of a device at a sign-in page, and returns the answer for the portal of the server that's named.
