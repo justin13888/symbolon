@@ -542,6 +542,30 @@ try {
   await page.unroute(known);
   await page.reload();
 
+  // What happened is there within a second or so, a page at a time.
+  const history = page.locator("dialog.history");
+  await page.click("text=Show yours");
+  await history.locator("li:has-text('App opened') >> text=app notes").first().waitFor();
+  if (shots) await page.screenshot({ path: join(shots, "history.png") });
+  await page.setViewportSize({ width: 390, height: 780 });
+  await fits("the history");
+  if (shots) await page.screenshot({ path: join(shots, "history-phone.png") });
+  await page.setViewportSize({ width: 760, height: 720 });
+  await history.locator("text='Close'").click();
+  await history.waitFor({ state: "detached" });
+  await page.click("text=Show everyone's");
+  await history.locator("li").first().waitFor();
+  const older = history.locator("text=Show older");
+  while (await older.isVisible()) {
+    const before = await history.locator("li").count();
+    await older.click();
+    await history.locator("li").nth(before).waitFor();
+  }
+  assert.equal(await history.locator("li:has-text('Server started')").count(), 1);
+  assert.match(await history.locator("li:has-text('Account saved'):has-text('person Ada Lovelace')").last().textContent() ?? "", /Is: name: "Ada/);
+  await history.locator("text='Close'").click();
+  await history.waitFor({ state: "detached" });
+
   // Leaving: the app's device from the portal, then the portal, then the sign-in page's own list.
   await page.click("li:has-text('Notes') >> text=End");
   await page.waitForSelector("li:has-text('Notes')", { state: "detached" });

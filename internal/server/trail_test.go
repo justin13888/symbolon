@@ -17,6 +17,7 @@ import (
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
 	"github.com/justin13888/symbolon/internal/trail"
+	"github.com/justin13888/symbolon/internal/web"
 )
 
 // trail writes what waits, checks the chain, and returns every entry from the number on.
@@ -561,6 +562,78 @@ func TestOlderVersionIsAGap(t *testing.T) {
 	again := &site{run(t, s.config), s.config}
 	if all := again.trail(t, from); slices.ContainsFunc(all, func(e trail.Entry) bool { return e.Older }) {
 		t.Errorf("got %s", shown(all))
+	}
+}
+
+// People see their own history, admins everyone's, and nobody learns where an admin was.
+func TestHistoryInThePortal(t *testing.T) {
+	s := start(t)
+	b, ada := s.admin(t)
+	other, ben := s.member(t, "ben@example.com")
+	other.move(owner, "Owner/1.0")
+	b.move(thief, "Admin/1.0")
+	b.signIn(testkit.Portal, ada)
+	_, session := other.signIn(testkit.Issuer, ben)
+	other.signIn(testkit.Portal, ben)
+	end := b.prove(testkit.Portal, "end-session", "auth.example.com "+session, ada)
+	end["session"], end["where"] = session, "auth.example.com"
+	if status := b.post(testkit.Portal+"/api/sessions/end", end, nil); status != http.StatusOK {
+		t.Fatalf("ending ben's session: %d", status)
+	}
+	s.Server.write(t.Context(), true)
+	read := func(b *browser, query string) (int, web.History) {
+		t.Helper()
+		var out web.History
+		status, _, body := b.get(testkit.Portal + "/api/history" + query)
+		_ = json.Unmarshal([]byte(body), &out)
+		return status, out
+	}
+	_, own := read(other, "")
+	if ended := find(t, own.Entries, "session_ended", always); ended.By != "an admin" || ended.Client != "" || ended.Agent != "" || ended.Session != "" || ended.Device != "" || ended.Passkey != "" || ended.Target != session {
+		t.Errorf("ben sees %+v", ended)
+	}
+	for _, e := range own.Entries {
+		if e.Person != "2" {
+			t.Errorf("ben sees %+v", e)
+		}
+	}
+	if raw := shown(own.Entries); strings.Contains(raw, thief) || strings.Contains(raw, "Admin/1.0") {
+		t.Errorf("ben sees where the admin was: %s", raw)
+	}
+	for _, query := range []string{"?of=1", "?all=true", "?of=2"} {
+		if status, got := read(other, query); status != http.StatusForbidden || len(got.Entries) > 0 {
+			t.Errorf("ben gets %s: %d", query, status)
+		}
+		if status, got := read(b, query); status != http.StatusOK || len(got.Entries) == 0 {
+			t.Errorf("an admin doesn't get %s: %d", query, status)
+		}
+	}
+	if status, _ := read(newBrowser(t, s.Server), ""); status != http.StatusUnauthorized {
+		t.Errorf("nobody gets %d", status)
+	}
+	// That an admin read it is in it too.
+	if e := find(t, s.trail(t, 0), "portal_used", func(e trail.Entry) bool { return e.Purpose == "history" && e.Target == "1" }); e.Person != "1" {
+		t.Errorf("got %+v", e)
+	}
+
+	if _, err := s.store.Record(t.Context(), slices.Repeat([]trail.Entry{{ID: "x", Event: "signed_in", Person: "2"}}, 250), 1000); err != nil {
+		t.Fatal(err)
+	}
+	seen, before := map[int64]bool{}, int64(0)
+	for range 10 {
+		_, page := read(other, fmt.Sprint("?before=", before))
+		for _, e := range page.Entries {
+			if seen[e.Number] {
+				t.Errorf("entry %d comes twice", e.Number)
+			}
+			seen[e.Number] = true
+		}
+		if before = page.Before; before == 0 {
+			break
+		}
+	}
+	if len(seen) < 250+len(own.Entries) || before != 0 {
+		t.Errorf("%d entries, and more before %d", len(seen), before)
 	}
 }
 

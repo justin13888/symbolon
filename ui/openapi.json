@@ -335,6 +335,133 @@
         "additionalProperties": false,
         "type": "object"
       },
+      "Entry": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "app": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string"
+          },
+          "client": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "first": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "last": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "new_device": {
+            "type": "boolean"
+          },
+          "number": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "older": {
+            "type": "boolean"
+          },
+          "passkey": {
+            "type": "string"
+          },
+          "peer": {
+            "type": "string"
+          },
+          "person": {
+            "type": "string"
+          },
+          "portal": {
+            "type": "boolean"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "redirect": {
+            "type": "string"
+          },
+          "request": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string"
+          },
+          "sid": {
+            "type": "string"
+          },
+          "synced": {
+            "type": "boolean"
+          },
+          "target": {
+            "type": "string"
+          },
+          "time": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "times": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          },
+          "was": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "before",
+          "id",
+          "time",
+          "server",
+          "event"
+        ],
+        "type": "object"
+      },
       "ErrorDetail": {
         "additionalProperties": false,
         "properties": {
@@ -418,6 +545,27 @@
         },
         "required": [
           "salt1"
+        ],
+        "type": "object"
+      },
+      "History": {
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "description": "Asks for the entries before these. Absent if there are none.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "entries": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/Entry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
         ],
         "type": "object"
       },
@@ -1622,6 +1770,64 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Empty"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/api/history": {
+      "get": {
+        "operationId": "history",
+        "parameters": [
+          {
+            "description": "The ID of someone else's account, for admins only.",
+            "explode": false,
+            "in": "query",
+            "name": "of",
+            "schema": {
+              "description": "The ID of someone else's account, for admins only.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Everyone's, and what's about nobody. For admins only.",
+            "explode": false,
+            "in": "query",
+            "name": "all",
+            "schema": {
+              "description": "Everyone's, and what's about nobody. For admins only.",
+              "type": "boolean"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/History"
                 }
               }
             },
