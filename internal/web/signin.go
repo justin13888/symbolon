@@ -133,7 +133,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 // SignInRequest is an app waiting for someone to sign in.
 type SignInRequest struct {
 	App string `json:"app"`
-	// Stays means that the app hears of changes too, for as long as the person is signed in.
+	// Stays means that the app, and those that learn through it, hear of changes too, for as long as the person is signed in.
 	Stays bool `json:"stays"`
 	// Accounts can continue without another passkey prompt.
 	Accounts []Choice `json:"accounts"`
