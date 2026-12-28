@@ -166,6 +166,9 @@ symbolon public --key link.key      # goes in the others' configurations
 | `mise run screenshot` | Retake the picture above |
 | `mise run ci` | Everything CI runs |
 
+**`master` isn't a release:** a schema step may change until a release has it, and a start on a database that had the old one is then refused with "this isn't a database of symbolon's", so go back to
+[the snapshot from before that upgrade](docs/deployment.md#the-snapshot-before-an-upgrade), with the steps for [a restored backup](docs/deployment.md#after-restoring-a-backup).
+
 | Package | Holds |
 | --- | --- |
 | `accounts` | What an account is |
