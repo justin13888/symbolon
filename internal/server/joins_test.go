@@ -819,7 +819,18 @@ func TestJoinsBesideTheRealThing(t *testing.T) {
 	}
 	enter()
 	ada.joins(auth, key)
-	ada.joins(auth2, key)
+	left, there := 0, ""
+	wait(t, func() bool { // the last release's servers may have talked last, or do so before the join: then the portal knows none that joins
+		ada.get(testkit.Portal + "/api/status")
+		if slices.Contains(ada.portal().Joinable, auth2) {
+			left, there = ada.leaves(testkit.Portal, auth2, key)
+		}
+		return left == http.StatusOK
+	})
+	said, back := ada.says(there, key)
+	if came := ada.returns(back); said != http.StatusOK || came != http.StatusOK {
+		t.Fatalf("joining %s: %d, %d", auth2, said, came)
+	}
 	const one = "account.example.com auth.example.com auth2.example.com?"
 	wait(t, func() bool {
 		ada.get(testkit.Portal + "/api/status") // asks the other server again
