@@ -150,7 +150,7 @@ no hybrid for passkeys, so they'd depend on it alone, and each further kind is o
 | 3.1.2.1 | MUST | [x] | `scope` holds `openid` | `TestAuthorizeRefuses` |
 | 3.1.2.1 | SHOULD | [x] | Ignore unknown scopes | `TestHintsDontFail` |
 | 3.1.2.1 | MUST | [x] | `redirect_uri` equals a registered one exactly | `TestAuthorizeRefuses` |
-| 3.1.2.1 | OPTIONAL | [x] | `prompt=none`: an error rather than a page | `TestAuthorizeRefuses` |
+| 3.1.2.1 | OPTIONAL | [x] | `prompt=none`: an error rather than a page, also for more than a page has shown | `TestAuthorizeRefuses`, `TestAccessAndAge` |
 | 3.1.2.1 | SHOULD | [x] | `prompt=login`: ask for the passkey again | `TestAccessAndAge` |
 | 3.1.2.1 | SHOULD | [x] | `prompt=consent`: ask before answering the app | `TestNothingWithoutADecision` |
 | 3.1.2.1 | SHOULD | [x] | `prompt=select_account`: let the person choose | `TestNothingWithoutADecision` |

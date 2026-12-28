@@ -87,7 +87,7 @@ func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 		"pushed_authorization_request_endpoint": issuer + pushing,
 		"require_pushed_authorization_requests": !slices.ContainsFunc(p.config.Apps, func(app *config.App) bool { return !app.MustPush() }),
 
-		"scopes_supported":         []string{scopeOpenID, scopeProfile, scopeEmail, scopeOffline},
+		"scopes_supported":         telling,
 		"claims_supported":         []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "amr", "name", "preferred_username", "email", "email_verified", "groups", "attributes", "apps", "sid"},
 		"response_types_supported": []string{"code"},
 		"response_modes_supported": []string{"query"},
@@ -205,16 +205,20 @@ func (p *Provider) Cancel(ctx context.Context, r *Request, app *config.App) (str
 	return p.reply(r, url.Values{"error": {accessDenied}, "error_description": {"The authorization request was denied."}}), nil
 }
 
-// Silent answers a request that allows no page. Only a session that already opened the app will do, and never for a public
-// app: another program could be asking in its name, so a person must see it (RFC 8252 section 8.6).
+// Silent answers a request that allows no page. Only a session that already opened the app will do, if pages have shown all that the app asks
+// for now, and never for a public app: another program could be asking in its name, so a person must see it (RFC 8252 section 8.6).
 func (p *Provider) Silent(w http.ResponseWriter, req *http.Request, r *Request, app *config.App, sessions []store.Session) {
 	ctx := req.Context()
 	if app.Public {
 		sessions = nil
 	}
 	for _, s := range p.Usable(r, app, sessions) {
-		if opened, err := p.store.HasGrant(ctx, s.ID, app.ID); err != nil || !opened {
+		granted, err := p.store.Granted(ctx, s.ID, app.ID)
+		if err != nil || len(granted) == 0 {
 			continue
+		}
+		if slices.ContainsFunc(r.Scopes, func(scope string) bool { return slices.Contains(telling, scope) && !slices.Contains(granted, scope) }) {
+			break // or the app might get someone else, whose page showed more
 		}
 		if next, err := p.Continue(ctx, r, app, s); err == nil {
 			http.Redirect(w, req, next, http.StatusSeeOther)

@@ -133,11 +133,12 @@ func (s *Store) grant(ctx context.Context, where string, args ...any) (*Grant, e
 	return &g, notFound(err)
 }
 
-// HasGrant reports whether a session already signed in to the app.
-func (s *Store) HasGrant(ctx context.Context, session, app string) (has bool, err error) {
-	err = s.read.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM grants WHERE session = ? AND app = ? AND expires > ?)",
-		session, app, now()).Scan(&has)
-	return has, err
+// Granted returns every scope that a session already signed in to the app with, some more than once.
+func (s *Store) Granted(ctx context.Context, session, app string) ([]string, error) {
+	var scopes string
+	err := s.read.QueryRowContext(ctx, "SELECT coalesce(group_concat(scopes, ' '), '') FROM grants WHERE session = ? AND app = ? AND expires > ?",
+		session, app, now()).Scan(&scopes)
+	return strings.Fields(scopes), err
 }
 
 // refreshes returns the two ways a refresh token may be stored: its hash, and what 0.6 writes for one that needs a key, which has a byte in

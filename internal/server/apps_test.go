@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
@@ -309,6 +310,56 @@ func TestAccessAndAge(t *testing.T) {
 		_, next, _ := ada.get(testkit.Issuer + "/login?request=" + ada.begin("prompt", "none"))
 		if next == nil || next.Path != "/authorize/callback" {
 			t.Errorf("got %v", next)
+		}
+	})
+	t.Run("silent for more than was shown", func(t *testing.T) {
+		b, session := newBrowser(t, s.Server), ""
+		if _, session = b.signIn(testkit.Issuer, key); session == "" {
+			t.Fatal("no session")
+		}
+		silent := func(scope string) string {
+			_, next, _ := b.get(testkit.Issuer + "/login?request=" + b.begin("prompt", "none", "scope", scope))
+			if next.Path == "/authorize/callback" {
+				_, next, _ = b.get(testkit.Issuer + next.RequestURI())
+			}
+			if next.Query().Has("code") {
+				return "a code"
+			}
+			return next.Query().Get("error")
+		}
+		for _, step := range []struct{ shown, asked, want string }{
+			{"openid", "openid", "a code"},
+			{"", "openid phone address anything", "a code"}, // which tell nothing
+			{"", "openid email", "login_required"},
+			{"", "openid profile", "login_required"},
+			{"", "openid offline_access", "login_required"},
+			{"openid email", "email openid", "a code"},
+			{"", "openid profile email", "login_required"},
+			{"openid profile", "openid profile email", "a code"}, // one page showed the one, and another the other
+			{"", "openid profile email offline_access", "login_required"},
+			{"openid profile email offline_access", "openid profile email offline_access", "a code"},
+		} {
+			if step.shown != "" {
+				b.open(b.begin("scope", step.shown), session)
+			}
+			if got := silent(step.asked); got != step.want {
+				t.Errorf("%q: got %q, want %q", step.asked, got, step.want)
+			}
+		}
+	})
+	t.Run("silent for more, with someone else signed in", func(t *testing.T) {
+		account := testkit.Accounts()[1]
+		account.Apps = map[string][]string{"notes": nil}
+		s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &account})
+		b := newBrowser(t, s.Server)
+		_, other := b.signIn(testkit.Issuer, benKey)
+		b.open(b.begin(), other)
+		time.Sleep(2 * time.Millisecond)
+		_, session := b.signIn(testkit.Issuer, key)
+		b.open(b.begin("scope", "openid"), session)
+		_, next, _ := b.get(testkit.Issuer + "/login?request=" + b.begin("prompt", "none"))
+		if next.Query().Get("error") != "login_required" {
+			t.Errorf("the app got another person without a page: %v", next)
 		}
 	})
 	t.Run("a huge max_age", func(t *testing.T) { ada.open(ada.begin("max_age", "18446744073709551615"), session) })

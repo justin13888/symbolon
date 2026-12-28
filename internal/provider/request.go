@@ -68,6 +68,9 @@ const (
 	scopeOffline = "offline_access"
 )
 
+// telling is the scopes by which an app learns something. "openid" is one, since the groups go with it.
+var telling = []string{scopeOpenID, scopeProfile, scopeEmail, scopeOffline}
+
 // read returns the sign-in request that an app sent, whether by the browser or pushed. If it returns none, the app's address is
 // missing or wrong, or the request can't be read, so only the person may be told why. The app may be told of any other error.
 func (p *Provider) read(app *config.App, sent url.Values) (*Request, error) {
@@ -103,7 +106,7 @@ func (p *Provider) check(app *config.App, sent url.Values, request *Request) err
 		request.MaxAge = new(uint)
 	}
 	for _, scope := range strings.Split(sent.Get("scope"), " ") {
-		if slices.Contains([]string{scopeOpenID, scopeProfile, scopeEmail, scopeOffline, "phone", "address"}, scope) {
+		if slices.Contains(append([]string{"phone", "address"}, telling...), scope) {
 			request.Scopes = append(request.Scopes, scope)
 		}
 	}

@@ -298,6 +298,11 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 				t.Fatalf("%s, a bound refresh token gets %v", when, bound)
 			}
 			app.client.Transport = p
+			// The first time, only the old one has shown a page.
+			_, step, _ := app.get(testkit.Issuer + "/login?request=" + app.begin("prompt", "none"))
+			if _, step, _ = app.get(testkit.Issuer + step.RequestURI()); step == nil || !step.Query().Has("code") {
+				t.Errorf("%s, a silent sign-in for no more than before leads to %v", when, step)
+			}
 			app.open(app.begin(), session)
 		}
 	}
