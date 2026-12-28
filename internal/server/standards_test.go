@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -461,6 +462,55 @@ func TestSignOutRequests(t *testing.T) {
 	_, _, body := b.get(testkit.Issuer + "/.well-known/openid-configuration")
 	if err := json.Unmarshal([]byte(body), &metadata); err != nil || metadata["end_session_endpoint"] != testkit.Issuer+"/end_session" {
 		t.Errorf("published %v, %v", metadata["end_session_endpoint"], err)
+	}
+}
+
+// The page shows someone all that the app then learns, and nothing that the app or a link says of itself.
+func TestPageShowsWhatTheAppLearns(t *testing.T) {
+	s, b, session := signedIn(t)
+	shown := func(request string) (learns fields, body string) {
+		t.Helper()
+		var answer struct {
+			App      string
+			Accounts []struct {
+				Session string
+				Learns  fields
+			}
+		}
+		_, _, body = b.get(testkit.Issuer + "/api/requests/" + request)
+		if err := json.Unmarshal([]byte(body), &answer); err != nil || len(answer.Accounts) != 1 || answer.Accounts[0].Session != session {
+			t.Fatalf("%v: %s", err, body)
+		}
+		return answer.Accounts[0].Learns, body
+	}
+	protocol := []string{"iss", "aud", "azp", "client_id", "amr", "iat", "exp", "auth_time", "at_hash", "c_hash", "nonce", "sid"} // of the sign-in, not the person
+	for scope, want := range map[string][]string{
+		"openid":                      {"groups", "sub"},
+		"openid email":                {"email", "email_verified", "groups", "sub"},
+		"openid profile <b>Anything":  {"attributes", "groups", "name", "preferred_username", "sub"},
+		"openid profile email groups": {"attributes", "email", "email_verified", "groups", "name", "preferred_username", "sub"},
+	} {
+		request := b.begin("scope", scope, "claims", "Anything", "login_hint", "Anything", "ui_locales", "Anything")
+		learns, body := shown(request)
+		if got := slices.Sorted(maps.Keys(learns)); !slices.Equal(got, want) {
+			t.Errorf("%s: shows %v", scope, got)
+		}
+		if strings.Contains(body, "Anything") || strings.Contains(body, callback) {
+			t.Errorf("%s: the app's own words: %s", scope, body)
+		}
+		answer, _, told := s.tell(t, b.open(request, session))
+		for _, name := range protocol {
+			delete(told, name)
+		}
+		if !reflect.DeepEqual(told, learns) {
+			t.Errorf("%s: shows %v, and tells %v", scope, learns, told)
+		}
+		if _, told := s.userinfo(t, answer["access_token"].(string)); !reflect.DeepEqual(told, learns) {
+			t.Errorf("%s: shows %v, and /userinfo tells %v", scope, learns, told)
+		}
+	}
+	if learns, _ := shown(b.begin(phone...)); learns["apps"] == nil || learns["groups"] != nil {
+		t.Errorf("an app that's told of the others: shows %v", learns)
 	}
 }
 

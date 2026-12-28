@@ -111,7 +111,7 @@ no hybrid for passkeys, so they'd depend on it alone, and each further kind is o
 | 5.3.2.2 | shall | [x] | Never redirect what was posted with 307 | `TestRedirectsDropWhatWasPosted` |
 | 5.3.2.2 | should | [x] | Always redirect with 303 | `TestRedirectsDropWhatWasPosted` |
 | 5.3.2.2 | shall | [x] | `request_uri` expires in less than 600 seconds | `TestStrictApp`, `TestPushedRequestExpires` |
-| 5.3.2.2 | should | [ ] | Show the person the app and the scope | – |
+| 5.3.2.2 | should | [x] | Show the person the app and the scope, as what it learns about them | `TestPageShowsWhatTheAppLearns` |
 | 5.3.2.2 | shall | [x] | Take a `nonce` of 64 characters | `TestStrictApp` |
 | 5.3.4 | shall | [x] | `/userinfo` takes the token in the header | `TestStrictApp` |
 | 5.3.4 | shall | [x] | `/userinfo` refuses the token in the address | `TestNonsenseIsNotAFault` |

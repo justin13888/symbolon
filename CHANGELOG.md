@@ -55,6 +55,7 @@ Going back to 0.7.0-rc.1 is always possible, but it lets in no machine that has 
   - The answer to a revocation, which is empty, no longer has a `Content-Type`.
   - A public app at `http://NAME.localhost`, which the configuration always accepted, can now sign in.
   - `symbolon_app_refusals_total` counts a few refusals of pushed requests as `invalid_request` instead of `other`, and a sign-in that failed because of this server the other way round.
+- **The sign-in page shows what the app learns** about whoever continues, such as their email and groups, each time it's shown. Continuing takes no more clicks than before.
 - **Every redirect is a 303,** as FAPI 2.0 and RFC 9700 advise, and no longer a 302. Browsers do the same with both. A script that compares the number needs the new one.
 - **Releases** need an approval, and an image is signed only if a second build gives the same binary. Their notes say how many lines there are to audit.
 - **The OpenID Foundation's test suite** ran on this version, and anyone can [repeat that with one command](https://github.com/justin13888/symbolon/blob/master/docs/conformance.md#running-it).

@@ -134,10 +134,18 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 type SignInRequest struct {
 	App string `json:"app"`
 	// Accounts can continue without another passkey prompt.
-	Accounts []Account `json:"accounts"`
+	Accounts []Choice `json:"accounts"`
 }
 
-// describeRequest returns the app that waits, and who may continue to it.
+// Choice is an account to continue to an app with.
+type Choice struct {
+	Account
+	// Learns is what the app is told about the person if they continue, by claim.
+	Learns map[string]any `json:"learns"`
+}
+
+// describeRequest returns the app that waits, who may continue to it, and what it then learns. Nothing else that the app sent is shown,
+// so none of its words can pass for this server's.
 func (s *Server) describeRequest(ctx context.Context, in *struct {
 	ID string `path:"id"`
 },
@@ -151,7 +159,11 @@ func (s *Server) describeRequest(ctx context.Context, in *struct {
 		return nil, err
 	}
 	list, err := s.accounts(ctx, s.Provider.Usable(request, app, sessions))
-	return &SignInRequest{app.Name, views(list)}, err
+	choices := make([]Choice, len(list))
+	for i, a := range list {
+		choices[i] = Choice{a.view(), provider.Learns(a.Account, app, request.Scopes)}
+	}
+	return &SignInRequest{app.Name, choices}, err
 }
 
 // signInFor is the purpose of a prompt for one app's request, or for none if it's empty.

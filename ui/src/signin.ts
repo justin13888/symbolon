@@ -22,6 +22,16 @@ export const avatar = (name: string) => h("span", { className: "avatar", ariaHid
 export const who = ({ name, email }: { name: string; email: string }) =>
   h("span", { className: "who" }, h("strong", {}, name), h("small", {}, email));
 
+/** What people call the claims that an app may learn. One that isn't here is shown by its own name. */
+const words: Record<string, string> = { sub: "ID", name: "Name", preferred_username: "Username", email: "Email", groups: "Groups", attributes: "Attributes", apps: "Your apps" };
+
+/** Shows all that an app is told about someone who goes on to it. Each value is an element of its own, so that none passes for two. */
+const learned = (app: string, claims: Schemas["Choice"]["learns"]) => h("div", { className: "learned" }, h("p", {}, `${app} learns:`),
+  h("dl", {}, ...Object.entries(claims).flatMap(([claim, value]) => claim === "email_verified" ? [] : [ // it's always true, and says nothing about them
+    h("dt", {}, words[claim] ?? claim),
+    ...(Array.isArray(value) ? value : value instanceof Object ? Object.entries(value).map((pair) => pair.join(": ")) : [value]).map((one) => h("dd", {}, String(one))),
+  ])));
+
 /** The page an app sends people to. */
 export async function loginPage() {
   const id = new URLSearchParams(location.search).get("request") ?? "";
@@ -53,15 +63,16 @@ export async function loginPage() {
     if (chosen) {
       const go = button(`Continue to ${app}`, "primary", () => proceed(chosen));
       go.autofocus = true;
-      await showCard(`Continue as ${chosen.name}`, "joined", to, h("p", { className: "chosen" }, avatar(chosen.name), who(chosen)), go, another, cancel);
+      await showCard(`Continue as ${chosen.name}`, "joined", to, h("p", { className: "chosen" }, avatar(chosen.name), who(chosen)),
+        learned(app, chosen.learns), go, another, cancel);
     } else if (accounts.length) {
       const list = accounts.map((account) => h("li", {}, button("", "", () => proceed(account),
-        avatar(account.name), who(account), h("span", { className: "arrow", ariaHidden: "true" }, "→"))));
+        avatar(account.name), who(account), h("span", { className: "arrow", ariaHidden: "true" }, "→")), learned(app, account.learns)));
       await showCard("Choose an account", "", to, h("ul", { className: "accounts" }, ...list), another, cancel);
     } else {
       const use = button("Use your passkey", "primary", usePasskeyThenShow);
       use.autofocus = true;
-      await showCard("Sign in", "", to, use, cancel);
+      await showCard("Sign in", "", to, use, h("small", {}, "You see what it learns before you continue."), cancel);
     }
   }
   await show();

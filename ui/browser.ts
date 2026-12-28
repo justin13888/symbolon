@@ -25,7 +25,7 @@ const file = (name: string, text: string) => {
 };
 const lineKey = file("line.key", symbolon("keygen", "hybrid"));
 const accounts = [
-  { file: "ada.toml", text: `id = "1"\nusername = "ada"\nname = "Ada Lovelace"\nemail = "ada@example.com"\nadmin = true\napps = { notes = [] }\n` },
+  { file: "ada.toml", text: `id = "1"\nusername = "ada"\nname = "Ada Lovelace"\nemail = "ada@example.com"\nadmin = true\napps = { notes = ["editors", "on call"] }\nattributes = { team = "engines" }\n` },
   { file: "grace.toml", text: `id = "2"\nusername = "grace"\nname = "Grace Hopper"\nemail = "grace@example.com"\napps = { wiki = [], notes = [], lab = [] }\n` },
 ];
 const line = (...args: string[]) => symbolon("line", "--key", lineKey, "--rp-id", "demo.localhost", ...args);
@@ -173,7 +173,7 @@ try {
   const fits = async (what: string) => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${what} is too wide`);
   /** Makes the address at which an app asks a server for a sign-in. */
   const asks = (issuer: string, id: string) =>
-    `${issuer}/authorize?${new URLSearchParams({ client_id: id, redirect_uri: app, response_type: "code", scope: "openid", state: "s" })}`;
+    `${issuer}/authorize?${new URLSearchParams({ client_id: id, redirect_uri: app, response_type: "code", scope: "openid profile email", state: "s" })}`;
   const request = asks(auth, "notes");
   const arrived = (at = page) => at.waitForURL((url) => url.href.startsWith(app) && url.searchParams.has("code"));
 
@@ -438,17 +438,30 @@ try {
 
   // An app: not after all, then with a passkey, then with the account it left signed in.
   await page.goto(request);
+  await page.waitForSelector("text=You see what it learns before you continue.");
+  if (shots) await page.screenshot({ path: join(shots, "sign-in.png") });
   await page.click("text=Cancel");
   await page.waitForURL((url) => url.href.startsWith(app) && url.searchParams.get("error") === "access_denied" && url.searchParams.get("state") === "s");
   await page.goto(request);
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Continue as Ada Lovelace");
+  const learned = ["Notes learns:", "Attributesteam: engines", "Emailada@example.com", "Groupseditorson call", "NameAda Lovelace", "Usernameada", "ID1"].join("");
+  assert.equal(await page.locator(".learned").textContent(), learned);
+  assert.equal(await page.locator(".learned dd:text-is('on call')").count(), 1);
   const signIn = await shoot(page);
+  if (shots) await page.screenshot({ path: join(shots, "continue.png"), fullPage: true });
+  await page.setViewportSize({ width: 360, height: 720 });
+  await fits("what an app learns");
+  if (shots) await page.screenshot({ path: join(shots, "continue-phone.png"), fullPage: true });
+  await page.setViewportSize({ width: 760, height: 720 });
   await page.click("text=Continue to Notes");
   await arrived();
   await page.goto(request);
   await page.waitForSelector("text=Choose an account");
-  await page.click("li >> text=Ada Lovelace");
+  assert.equal(await page.locator("li .learned").textContent(), learned); // since the next click goes on at once
+  if (shots) await page.waitForTimeout(800);
+  if (shots) await page.screenshot({ path: join(shots, "choose.png"), fullPage: true });
+  await page.click("li button >> text=Ada Lovelace");
   await arrived();
   await page.goto(`${auth}/login`);
   await page.waitForSelector("text=No app is waiting");
@@ -615,7 +628,7 @@ try {
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Continue as Ada Lovelace");
   await page.reload();
-  await page.click("li >> text=Ada Lovelace");
+  await page.click("li button >> text=Ada Lovelace");
   await arrived();
   await page.goto(`${auth}/`);
   await page.click("text=Sign out");
