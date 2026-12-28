@@ -55,7 +55,8 @@ Going back to 0.7.0-rc.1 is always possible, but it lets in no machine that has 
   - The answer to a revocation, which is empty, no longer has a `Content-Type`.
   - A public app at `http://NAME.localhost`, which the configuration always accepted, can now sign in.
   - `symbolon_app_refusals_total` counts a few refusals of pushed requests as `invalid_request` instead of `other`, and a sign-in that failed because of this server the other way round.
-- **The sign-in page shows what the app learns** about whoever continues, such as their email and groups, each time it's shown. Continuing takes no more clicks than before.
+- **The sign-in page shows what the app learns** about whoever continues, such as their email and groups, and what other apps learn through it (`audience`), each time it's shown. It says so if the app also hears of changes later (`offline_access`).
+  Continuing takes no more clicks than before.
 - **An app that signs someone in without a page (`prompt=none`) gets no more than pages have shown them.** If it asks for a scope that it hadn't asked for since they last used their passkey, such as `email`, it gets `login_required`, and its usual sign-in
   then shows the page. Before, it got everything. Sign-ins from 0.6.1 and 0.7.0-rc.1 count, so after the upgrade nobody sees a page for what their app already has. An app that always asks for more this way than on the page needs that page once
   for each new sign-in. It avoids that by asking for all of it at first.

@@ -74,7 +74,7 @@ func (p *Provider) tradeCode(r *http.Request, app *config.App, sent *proof) (*to
 		return nil, p.ended(ctx, err)
 	}
 	next := ""
-	if slices.Contains(request.Scopes, scopeOffline) {
+	if request.Stays() {
 		// An app that proves itself needs its own key or secret to renew, so it may change the key its tokens are bound to. A
 		// public app has nothing else (RFC 9449 section 5).
 		key := ""

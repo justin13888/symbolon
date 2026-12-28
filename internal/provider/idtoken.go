@@ -43,8 +43,35 @@ func claims(person *accounts.Account, app *config.App, scopes []string) map[stri
 	return all
 }
 
-// Learns returns all that an app is told about someone, in the ID token and at /userinfo. The page shows it before they continue.
-func Learns(person *accounts.Account, app *config.App, scopes []string) map[string]any {
+// Learned is what continuing to an app tells it about someone, and other apps through it. Both are empty for someone without access.
+type Learned struct {
+	// Learns is what the app's ID token says, by claim. No answer at /userinfo says more.
+	Learns map[string]any `json:"learns,omitempty"`
+	// Through is what the apps in its audience are told when they ask about its access tokens.
+	Through []Through `json:"through,omitempty"`
+}
+
+// Through is an app that takes another's access tokens.
+type Through struct {
+	App    string `json:"app"`
+	Learns Told   `json:"learns"`
+}
+
+// Learned returns what the page shows someone before they continue, from the functions that tell the apps.
+func (p *Provider) Learned(person *accounts.Account, app *config.App, scopes []string) (all Learned) {
+	if person.CanUse(app.ID) {
+		all.Learns = learns(person, app, scopes)
+	}
+	for _, id := range app.Audience {
+		if told := tells(person, app, id, scopes); told != nil {
+			all.Through = append(all.Through, Through{p.config.App(id).Name, *told})
+		}
+	}
+	return all
+}
+
+// learns returns what an ID token tells an app about someone.
+func learns(person *accounts.Account, app *config.App, scopes []string) map[string]any {
 	all := claims(person, app, scopes)
 	if app.TellApps { // not at /userinfo, whose answer anyone with an access token can read
 		all["apps"] = slices.Sorted(maps.Keys(person.Apps))
@@ -56,7 +83,7 @@ func Learns(person *accounts.Account, app *config.App, scopes []string) map[stri
 // that. code and nonce are empty when the app renews.
 func (p *Provider) idToken(app *config.App, g *store.Grant, person *accounts.Account, access, code, nonce string) (string, error) {
 	algorithm, now := app.Algorithm(), time.Now()
-	all := Learns(person, app, g.Scopes)
+	all := learns(person, app, g.Scopes)
 	maps.Copy(all, map[string]any{
 		"iss": p.config.Issuer, "aud": []string{app.ID}, "azp": app.ID, "client_id": app.ID, "amr": methods,
 		"iat": now.Unix(), "exp": now.Add(tokenLifetime).Unix(), "auth_time": g.Created / 1000, // when the passkey was used
