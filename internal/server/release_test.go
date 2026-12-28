@@ -618,3 +618,78 @@ func TestBackFromTheNextVersionByTheRealThing(t *testing.T) {
 	coloured("up again")
 	everyone(t, "up again", keys, "ada ben", servers[0], servers[1])
 }
+
+// TestMachineKeysBesideTheRealThing has the last release share a database with this version while a machine has a key, and then go on alone. It
+// can't read the key, so it gives that machine nothing, and says that its token is worth nothing, not that it works for whoever holds it.
+func TestMachineKeysBesideTheRealThing(t *testing.T) {
+	released, this := versions(t)
+	if strings.HasPrefix(os.Getenv("RELEASE"), "v0.6.") {
+		t.Skip("0.6 doesn't start once an account says where its machine calls from, which one with a key has to")
+	}
+	t.Parallel()
+	a, b := testkit.Configs(t)
+	now := launch(t, [2]string{this, this}, a, b)
+	keys := map[string]*testkit.Passkey{"ada": join(t, this, now, "1", "ada"), "ben": join(t, this, now, "2", "ben")}
+	agree(t, now)
+	secret := backup(func(a *accounts.Account) { a.ID, a.Username = "4", "other" })
+	for _, l := range []facts.Line{signing(func(*accounts.Account) {}), secret} {
+		if status := now[0].browse().paste(testkit.Sign(t, l).Text); status != http.StatusOK {
+			t.Fatalf("a machine: %d", status)
+		}
+	}
+	agree(t, now)
+	mine := key()
+	proof := func() []string { return []string{prove(t, mine, "POST", "/oauth/token")} }
+	active := func(at *process, token any) bool {
+		t.Helper()
+		status, about := postForm(t, at, "/oauth/introspect", nil, "client_id", "notes", "client_secret", testkit.Secret, "token", fmt.Sprint(token))
+		if status != http.StatusOK {
+			t.Fatalf("asking about a token: %d %v", status, about)
+		}
+		return about["active"] == true
+	}
+	_, bound := asks(t, now[0], proof(), asserting(t, machineKey)...)
+	bearer := trade(t, now[0], testkit.Secret, "grant_type", "client_credentials", "client", "other", "audience", "notes").Access
+	if !active(now[0], bound["access_token"]) || !active(now[0], bearer) {
+		t.Fatalf("got %v and %q", bound, bearer)
+	}
+	// holds fails unless the last release lets in whom it can, and only them.
+	holds := func(when string, old [2]*process) {
+		t.Helper()
+		atEase(t, old)
+		if active(old[0], bound["access_token"]) {
+			t.Errorf("%s, it takes a bound token for one that works for whoever holds it", when)
+		}
+		if !active(old[0], bearer) {
+			t.Errorf("%s, a token for a secret doesn't work", when)
+		}
+		for name, pairs := range map[string][]string{"its key": asserting(t, machineKey), "a secret": {"client_id", "backup", "client_secret", testkit.Secret}} {
+			if status, got := asks(t, old[0], proof(), pairs...); got["access_token"] != nil {
+				t.Errorf("%s, the machine gets in with %s: %d", when, name, status)
+			}
+		}
+	}
+	old := launch(t, [2]string{released, released}, a, b)
+	holds("beside this version", old)
+	ada := old[0].browse()
+	ada.signIn(testkit.Portal, keys["ada"])
+	ada.block(testkit.Portal, "2", keys["ada"]) // which has it write the accounts
+	now[0].stop()
+	now[1].stop()
+	old[0].stop()
+	old[1].stop()
+
+	old = launch(t, [2]string{released, released}, a, b)
+	holds("alone", old)
+	everyone(t, "after going back", keys, "ada", old[0], old[1])
+	old[0].stop()
+	old[1].stop()
+	now = launch(t, [2]string{this, this}, a, b)
+	agree(t, now)
+	if !active(now[0], bound["access_token"]) {
+		t.Error("the bound token is gone after going back and up again")
+	}
+	if status, got := asks(t, now[0], proof(), asserting(t, machineKey)...); status != http.StatusOK {
+		t.Errorf("the key is gone: %d %v", status, got)
+	}
+}
