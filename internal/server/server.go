@@ -306,7 +306,7 @@ func (s *Server) write(ctx context.Context, last bool) {
 		}
 		err = errors.Join(err, failed)
 		if size, failed := s.store.TrailSize(ctx); failed == nil {
-			log.Crowded(size > s.config.Trail.Entries/2)
+			log.Crowded.Store(size > s.config.Trail.Entries/2)
 		}
 	}
 	if ctx.Err() != nil {

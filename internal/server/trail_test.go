@@ -526,6 +526,112 @@ func TestFloodBetweenTwoWrites(t *testing.T) {
 	}
 }
 
+// TestNobodyHidesAnother has people do all that they can at once, while the trail is written as always: ten members who sign in again and again and
+// end each session by its ID, one with a single session, an admin who makes up accounts, and strangers. Meanwhile ordinary people sign in, someone
+// copies the cookie of each, and then opens an app that they hadn't. All of that must be there, in every one's own history.
+func TestNobodyHidesAnother(t *testing.T) {
+	const flooders, signIns, ordinary = 10, 100, 20
+	s := start(t)
+	type member struct {
+		*browser
+		key    *testkit.Passkey
+		floods bool
+	}
+	joined := map[string]member{}
+	for i := range flooders + ordinary {
+		id := fmt.Sprint(100 + i)
+		s.learn(t, facts.Line{Purpose: facts.SetAccount, Account: &accounts.Account{
+			ID: id, Username: "u" + id, Name: "U" + id, Email: "u" + id + "@example.com", Apps: map[string][]string{"notes": {}, "ledger": {}},
+		}})
+		b, key := s.member(t, "u"+id+"@example.com")
+		joined[id] = member{b, key, i < flooders}
+	}
+	admin, _ := s.admin(t)
+	ctx, stop := context.WithCancel(t.Context())
+	var writer, burst sync.WaitGroup
+	turn := make(chan struct{}, 7) // since only eight may wait for a prompt, and one is for the others
+	from := s.next(t)
+	flood := func(as *browser, times int, do func(b *browser)) {
+		burst.Go(func() {
+			for i := range times {
+				one := newBrowser(t, s.Server)
+				one.client.Jar = as.client.Jar
+				one.move(fmt.Sprintf("2001:db8:%x::1", i), rand.Text())
+				do(one)
+			}
+		})
+	}
+	for i := range flooders {
+		b := joined[fmt.Sprint(100+i)]
+		_, session := b.signIn(testkit.Issuer, b.key)
+		b.signIn(testkit.Portal, b.key)
+		times := signIns
+		if i == 0 {
+			times *= 10
+		}
+		if i == 1 {
+			flood(b.browser, times, func(b *browser) { b.open(b.begin(), session) })
+			continue
+		}
+		flood(b.browser, times, func(*browser) {
+			turn <- struct{}{}
+			_, session := newBrowser(t, s.Server).signIn(testkit.Issuer, b.key)
+			<-turn
+			if status := b.post(testkit.Portal+"/api/sessions/end", fields{"session": session, "where": "auth.example.com"}, nil); status != http.StatusOK {
+				t.Errorf("ending a session: %d", status)
+			}
+		})
+	}
+	flood(admin, signIns, func(b *browser) {
+		b.suggest(fields{"remove": "x" + rand.Text()[:8]})
+		b.portal()
+	})
+	flood(newBrowser(t, s.Server), signIns, func(b *browser) {
+		b.post(testkit.Portal+"/api/lines/use", fields{"line": rand.Text()}, nil)
+		b.post(testkit.Issuer+"/api/sign-in", fields{"id": rand.Text(), "answer": fields{}}, nil)
+	})
+	writer.Go(func() { s.record(ctx) })
+	did := map[string]string{}
+	for i := range ordinary {
+		id := fmt.Sprint(100 + flooders + i)
+		b, key := joined[id].browser, joined[id].key
+		b.move(owner, "Owner/1.0")
+		_, did[id] = b.signIn(testkit.Issuer, key)
+		b.open(b.begin(), did[id])
+		copied := s.elsewhere(t, thief, stolen)
+		copied.client.Jar = b.client.Jar
+		copied.open(copied.begin(), did[id])
+		s.ledger(t, copied, did[id])
+		_, ended := b.signIn(testkit.Issuer, key)
+		b.post(testkit.Issuer+"/api/sign-out", fields{"session": ended}, nil)
+	}
+	burst.Wait()
+	stop()
+	writer.Wait()
+	all := s.trail(t, from)
+	for id, session := range did {
+		own := slices.DeleteFunc(slices.Clone(all), func(e trail.Entry) bool { return e.Person != id })
+		find(t, own, "app_opened", func(e trail.Entry) bool { return e.App == "notes" && e.Client == owner && e.Session == session })
+		find(t, own, "app_opened", func(e trail.Entry) bool { return e.App == "notes" && e.Client == thief && e.Session == session })
+		find(t, own, "app_opened", func(e trail.Entry) bool { return e.App == "ledger" && e.Client == thief && e.Session == session })
+		if closed := slices.DeleteFunc(own, func(e trail.Entry) bool { return e.Event != "session_closed" }); len(closed) != 2 {
+			t.Errorf("%d of 2 ended sessions of %s are there", len(closed), id)
+		}
+	}
+	ended := 0
+	for _, e := range all {
+		if e.Event == "session_ended" && e.Person == "100" {
+			ended += max(e.Times, 1)
+		}
+		if e.Event == trail.Missed && !joined[e.Person].floods {
+			t.Errorf("missed: %+v", e)
+		}
+	}
+	if ended != 10*signIns {
+		t.Errorf("%d of %d are counted", ended, 10*signIns)
+	}
+}
+
 // An app's log has its sid alone, which leads to the session, the device and the passkey, also once the session is gone.
 func TestTrailFromAnAppsLog(t *testing.T) {
 	s, b, session := signedIn(t)

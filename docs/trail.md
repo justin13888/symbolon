@@ -95,37 +95,43 @@ person makes about 60 entries a day. If strangers try things all year too, it's 
 
 **Once it's full, it takes no more until a hundredth has expired.** Nothing is deleted before its time, and everyone still signs in. The event `trail_full` says so: raise `entries`. `symbolon_trail_entries` shows it coming.
 
-**The trail never keeps anyone out.** Entries wait in memory and are written once a second, up to 1,000 at a time. If that fails, `trail_failed` says so, and they're tried again. Up to 20,000 can wait, and as many different things are remembered, which is enough for
-about 300 people a day. Beyond that they're lost, and `trail_missed` says how many events that were.
+**The trail never keeps anyone out.** Entries wait in memory and are written once a second, about 1,000 at a time. If that fails, `trail_failed` says so, and they're tried again. A full trail takes none, and `trail_missed` says later how many events that were.
 
-**An entry is listed if something about it is new.** What isn't is counted: one entry says a day later how often it was, or once the session is closed. For what strangers do, that's an hour later. There are two kinds of new, and neither uses up the other's room:
+**Each person has a room of their own** for what waits, what's remembered, and what may be listed a day. So nothing that one person does, and no number of people, takes away from another's. Strangers and the server itself share one more. It takes
+about 40 KiB of memory for each person, and up to 4 MiB for one who does all they can while nothing can be written, so the number of accounts bounds it: 300 people take about 12 MiB.
 
-- **What exists.** The first time that a session does something, with each app and passkey, and the first time a day that someone does it to an account, session or passkey. There's only so much of that, so it's always listed. Only for sessions there's a
-  limit: 1,000 such firsts a day for each person, which one session can't have without hundreds of apps.
-- **What anyone can make up,** such as the request, the change, what the browser calls itself, or an account, app or passkey that doesn't exist. For each person and event, 50 of those are listed a day, and 50 networks that a session was used from. For
-  IPv6, a network is the first 48 bits of an address. The same thing again in another hour counts as new here too, but for `token_used` and `token_renewed`.
+**An entry is listed if something about it is new to that person's room.** What isn't is counted: one entry says a day later how often it was, or once the session is closed. For what strangers do, that's an hour later. What's new has five kinds, and none uses up
+the room of another:
+
+| New is | Listed |
+| --- | --- |
+| The first time a day that someone does it at all, with this app and passkey, to this account or passkey | Always. There's only so much that exists |
+| The first time that a session does it, or that it's done to a session or device | 500 a day. One session can't have as many without dozens of apps |
+| The first time that it comes from a network | 30 a day for each event. For IPv6, a network is the first 48 bits of an address |
+| The first time that it comes with a browser | 30 a day for each event |
+| Any other difference, such as the request, the change, the hour if it isn't `token_used` or `token_renewed`, or an account, app or passkey that doesn't exist | 30 a day for each event |
 
 **Strangers** can cause 30 entries of each event an hour, all together. From half full on, only the first is listed.
 
 ### What a flood can hide
 
+A flood hides only what the same person does, or what strangers do, and leaves more entries behind than anyone makes by themselves.
+
 | Who | Can hide | By |
 | --- | --- | --- |
 | A stranger | Which attempts strangers made, but not how many | 30 attempts an hour |
-| Whoever has a stolen session | When exactly, by which request and with which browser it did the same thing again, but not how often, nor the first and last time | 50 times that day |
-| | What was asked for in a change of the same account, but not that something was, nor what was approved | 50 changes that day |
-| | From where it did the same thing again | 50 networks that day. Any IPv6 range of /42 or larger has more than that, and many providers hand out larger ones |
-| Whoever has a passkey | Which session and device did what that person had already done that day. Another app, account or passkey still shows | Hundreds of sign-ins that day, about 250 if each opens an app and signs out. 1,000 of their entries are there |
-| About ten accounts together, with passkeys | What others do for the first time, but not how often things happened | All of that at once. `trail_missed` says so |
+| Whoever has a stolen session | When exactly and by which request it did the same thing again, but not how often, nor the first and last time | 30 times that day |
+| | What was asked for in a change of the same account, but not that something was, nor what was approved | 30 changes that day |
+| | From where, or with which browser, it did the same thing again | 30 networks that day, or 30 browsers. Any IPv6 range of /43 or larger has more than that, and many providers hand out larger ones |
+| | That a second stolen session of that person's did, from the same network and with the same browser, what it had already done that day | 30 times that day |
+| Whoever has a passkey | Which session and device did what that person had already done that day. Another app, account, passkey, network or browser still shows | About 100 sign-ins that day, each with an app and signing out. 500 of their entries are there |
 
-All of it leaves more entries behind than anyone makes by themselves, and only hides what the same person does, but for the last row.
-
-**Nobody can fill it quickly.** With a stolen session that takes 283 days, with a passkey 93, if there are 5 apps and room for 500,000. Strangers take 28 for the first half, and get little of the rest. Several at once take less. So alert when
-`symbolon_trail_entries` grows by more than 2,500 a day, or twice what's usual for you, as [Monitoring](deployment.md#monitoring) says. There's time to end the sessions or raise `entries`.
+**Nobody can fill it quickly.** With a stolen session that takes 302 days, with a passkey 123, if there are 5 apps and room for 500,000. Strangers take 14 for the first half, and get little of the rest. Several at once take less. That's
+at most 1,700 entries a day with a stolen session, and 4,100 with a passkey. So alert when `symbolon_trail_entries` grows by 1,000 a day more than a week before, as [Monitoring](deployment.md#monitoring) says. There's time to end the sessions or raise `entries`.
 
 ## Beside an older version
 
-0.7.0-rc.1 and 0.6.1 know nothing of the trail, also when they share the database during a swap or after going back. It stays whole, and what they do is a gap in it. The database itself notes when one ran, and which sessions ended before their time.
+0.7.0-rc.1 and 0.6.1 know nothing of the trail, also when they share the database during a swap or after going back. It stays whole, and what they do is a gap in it. The database itself notes when one ran, and which sessions ended before their time: 1,000 for each person, and how many more.
 That gets in once this version runs again.
 
 | `older_version` | Means |

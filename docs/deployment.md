@@ -82,7 +82,7 @@ On another server, ending a device ends what this one has heard of. A sign-in fr
 | What fails | What happens |
 | --- | --- |
 | The database | Sign-ins, renewals and token checks fail. Apps get a server error, not "this session has ended" |
-| Writing [the audit trail](trail.md) | Nobody notices but the monitor: `trail_failed` or `trail_full`. What doesn't fit in memory meanwhile is missing from it, and it says so |
+| Writing [the audit trail](trail.md) | Nobody notices but the monitor: `trail_failed` or `trail_full`. While it's full, what happens is missing from it, and it says how much |
 | A flood of sign-ins | A few wait, and the rest get an error at once |
 | An app that's to be [told of a sign-out](#apps-with-sessions-of-their-own) | Its session goes on until the app is back and takes the token |
 | The whole server | Apps keep the sessions they have until they next renew. Nobody new gets in |
@@ -518,7 +518,7 @@ Alert on any increase of these events:
 | `trail_full` | The [audit trail](trail.md#how-much-is-kept) takes no more until enough has expired. Raise its limit |
 | `trail_failed` | It couldn't be written. The log says why, and it's tried again each second |
 
-Alert too when the audit trail grows faster than people can use it, since [someone may be filling it](trail.md#what-a-flood-can-hide): `delta(symbolon_trail_entries[1d]) > 2500`, or twice what's usual for you.
+Alert too when the audit trail grows faster than people can use it, since [someone may be filling it](trail.md#what-a-flood-can-hide): `delta(symbolon_trail_entries[1d]) - delta(symbolon_trail_entries[1d] offset 1w) > 1000`. In the first week, and if Prometheus keeps less than that, compare with what you expect.
 
 ### What is really used
 
