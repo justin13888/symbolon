@@ -26,6 +26,7 @@ import (
 	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/server"
 	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/trail"
 )
 
 // cli is every command and its flags.
@@ -34,6 +35,7 @@ type cli struct {
 	Check       check       `cmd:"" help:"Check a configuration and every file it names, and whether this version can start on the database. Changes nothing."`
 	Keygen      keygen      `cmd:"" help:"Print a new private key."`
 	EndSessions endSessions `cmd:"" help:"End every session on this server. Run it on a restored database before serving it."`
+	Audit       audit       `cmd:"" help:"Print this server's audit trail, or part of it, and check that nothing in it was changed."`
 	Public      publicKey   `cmd:"" help:"Print the public half of a hybrid key."`
 	Approve     approval    `cmd:"" help:"Show the changes that wait for approval, and sign those you say yes to."`
 	Line        signLine    `cmd:"" help:"Print a signed line, to paste at a portal's /line."`
@@ -171,6 +173,12 @@ func (c *endSessions) Run() error {
 		return err
 	}
 	count, err := db.EndEverything(ctx)
+	if err == nil {
+		said := trail.Entry{ID: rand.Text(), Time: time.Now().UTC().Truncate(time.Millisecond), Server: loaded.Name(), Event: "everything_ended"}
+		if _, err = db.Record(ctx, []trail.Entry{said}, loaded.Trail.Entries); errors.Is(err, store.ErrTrailFull) {
+			err = nil
+		}
+	}
 	if err := errors.Join(err, db.Close()); err != nil {
 		return err
 	}
