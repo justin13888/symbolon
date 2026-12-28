@@ -153,7 +153,7 @@ func (s *Server) push(t *testing.T, proofs []string, pairs ...string) string {
 func (b *browser) enter(address string) string {
 	b.t.Helper()
 	status, next, body := b.get(address)
-	if status != http.StatusFound || next.Path != "/login" {
+	if status != http.StatusSeeOther || next.Path != "/login" {
 		b.t.Fatalf("authorize: %d to %v: %s", status, next, body)
 	}
 	return next.Query().Get("request")

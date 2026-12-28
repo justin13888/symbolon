@@ -217,7 +217,7 @@ func (p *Provider) Silent(w http.ResponseWriter, req *http.Request, r *Request, 
 			continue
 		}
 		if next, err := p.Continue(ctx, r, app, s); err == nil {
-			http.Redirect(w, req, next, http.StatusFound)
+			http.Redirect(w, req, next, http.StatusSeeOther)
 			return
 		}
 	}

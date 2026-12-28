@@ -218,7 +218,7 @@ func TestParametersCount(t *testing.T) {
 			t.Errorf("end_session with %s: %d", again, status)
 		}
 	}
-	if status := send("GET", "/authorize", query+"&request_uri=&request=", ""); status != http.StatusFound {
+	if status := send("GET", "/authorize", query+"&request_uri=&request=", ""); status != http.StatusSeeOther {
 		t.Errorf("an empty request_uri at authorize: %d", status)
 	}
 	pairs := append(append(request(), asLedger(t)...), "x", "y")
@@ -464,7 +464,7 @@ func TestSignOutRequests(t *testing.T) {
 	}
 }
 
-// 307 and 308 would have a browser send what it posted, such as a secret, to the next address too.
+// 307 and 308 would have a browser send what it posted, such as a secret, to the next address too. Only 303 rules that out for every browser.
 func TestRedirectsDropWhatWasPosted(t *testing.T) {
 	s, b, session := signedIn(t)
 	request := b.begin()
@@ -479,6 +479,12 @@ func TestRedirectsDropWhatWasPosted(t *testing.T) {
 		{"POST", ledger},
 		{"GET", testkit.Issuer + "/authorize/callback?id=" + request},
 		{"GET", testkit.Issuer + "/login?request=" + b.begin("prompt", "none")},
+		{"GET", testkit.Issuer + "/end_session"},
+		{"GET", testkit.Issuer + "//authorize"},
+		{"GET", testkit.Issuer + "/oauth/../login"},
+		{"GET", testkit.Issuer + "/assets"},
+		{"GET", testkit.Issuer + "/assets/index.html"},
+		{"GET", testkit.Portal + "//api/portal"},
 		{"POST", testkit.Issuer + "/end_session"},
 		{"POST", testkit.Issuer + "//oauth/token"},
 		{"POST", testkit.Issuer + "/oauth/./token"},
@@ -493,7 +499,7 @@ func TestRedirectsDropWhatWasPosted(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if response.StatusCode == http.StatusTemporaryRedirect || response.StatusCode == http.StatusPermanentRedirect {
+		if status := response.StatusCode; status != http.StatusSeeOther && (tt[0] == "GET" || status/100 == 3) {
 			t.Errorf("%v: %d to %s", tt, response.StatusCode, response.Header.Get("Location"))
 		}
 	}
