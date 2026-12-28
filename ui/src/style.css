@@ -169,6 +169,9 @@ body:has(.portal) { grid-template-rows: auto 1fr; }
 details { margin: .5rem 0 0 3.4rem; }
 summary { cursor: pointer; color: var(--link); font-size: .9rem; padding: .3rem 0; }
 details li { padding: .5rem 0; }
+.places { margin-top: .4rem; padding-left: .9rem; border-left: 2px solid var(--accent); }
+.places > li { padding: .5rem 0; }
+.joinable { display: flex; flex-wrap: wrap; margin-left: -.8rem; }
 .row:not(:has(.avatar)) + details { margin-left: 0; }
 .portal .status {
   position: sticky;

@@ -1,11 +1,12 @@
 import { explain, h, showCard } from "./page";
-import { joinPage, linePage, portalPage } from "./portal";
-import { accountsPage, loginPage } from "./signin";
+import { arrivePage, joinPage, linePage } from "./portal";
+import { accountsPage, devicePage, loginPage } from "./signin";
 
 const pages: Record<string, () => Promise<void>> = {
   accounts: accountsPage,
   login: loginPage,
-  portal: () => portalPage(),
+  device: devicePage,
+  portal: arrivePage,
   join: joinPage,
   line: linePage,
 };

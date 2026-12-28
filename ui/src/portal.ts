@@ -116,6 +116,16 @@ function watch({ me, version }: Schemas["Portal"], update: (data?: Schemas["Stat
 /** The accounts and devices whose lists are unfolded, which drawing the page again mustn't fold. */
 const unfolded = new Set<string>();
 
+/** The portal as one arrives there, which may be from the page of a server that has just joined this device. Beta. */
+export async function arrivePage() {
+  const answer = new URLSearchParams(location.hash.slice(1)).get("device");
+  if (answer === null) return portalPage();
+  history.replaceState(null, "", location.pathname);
+  const { error } = await api.POST("/api/devices/joined", { body: { answer } });
+  await portalPage();
+  say(error ? (error.detail ?? "Nothing was joined. Start again.") : "Joined. Until the other server confirms it, its sign-ins stay on their own.", Boolean(error));
+}
+
 /** The portal, or its sign-in page. alone means that nobody asked for it, so that it isn't use. */
 export async function portalPage(alone = false) {
   const { portal } = await ok(api.GET("/api/portal", alone ? { params: { query: { alone } } } : {}));
@@ -139,7 +149,7 @@ export async function portalPage(alone = false) {
     ...(people ? [waits] : []),
     ...(changes.length ? [pending(changes, people)] : []),
     passkeys(portal.passkeys, changes.some(({ account, passkey }) => passkey !== undefined && (!people || people.some(({ id, self }) => self && id === account)))),
-    signIns(portal.sessions),
+    signIns(portal.sessions, portal.joinable),
     card,
     ...(people ? [section("Accounts", people.map((one) => person(one, changes, portal)),
       button("Add an account", "primary small", () => edit(undefined, portal)))] : []));
@@ -223,15 +233,42 @@ function passkeys(list: Schemas["Passkey"][], waits: boolean) {
 }
 
 /** Lists where one is signed in. */
-function signIns(sessions: Session[]) {
+function signIns(sessions: Session[], joinable: string[] = []) {
   const made = section("Devices", devices(sessions, endSession, endDevice));
   made.firstElementChild?.after(h("p", { className: "note" },
     "A device is one browser at one site, so the portal and the sign-in page each count. Cleared cookies, a private window or another browser profile make a new one."));
+  if (joinable.length) {
+    made.append(h("p", { className: "note" }, h("em", { className: "tag" }, "Beta"), " Show this browser's sign-ins on a server as this device's, too. You must be signed in there."),
+      h("div", { className: "joinable" }, ...joinable.map((name) => button(`Join ${name}`, "quiet small", () => joinDevice(name)))));
+  }
   return made;
 }
 
-/** Shows sessions by device. One without stays on its own, however alike two look. An admin sees the IDs of someone else's apps, and gives this server's. */
-function devices(sessions: Session[], end: (one: Session) => Promise<void>, endAll: (one: Session) => Promise<void>, apps?: Schemas["AppName"][]) {
+/** Joins this device with the one that this browser is at a server, confirmed with a passkey here and there. */
+async function joinDevice(server: string) {
+  const prompt = await confirmation("join-device", server);
+  const proof = await ask({ title: "Join this device?", text: `Goes to ${server}, where your passkey says yes again, and comes back. That must take less than a minute.`, accept: "Join" }, () => usePasskey(prompt));
+  if (proof) await leave((await ok(api.POST("/api/devices/join", { body: { server, ...proof } }))).next);
+}
+
+/** Shows what's one browser at several sites as one device, with what it is at each. What another server says of itself is marked so. */
+function devices(...given: Parameters<typeof places>) {
+  const all = new Map<string, ReturnType<typeof places>>();
+  for (const place of places(...given)) {
+    const key = place.last.device?.one ?? place.key;
+    all.set(key, [...(all.get(key) ?? []), place]);
+  }
+  return [...all.values()].map((same) => {
+    const [{ row, last }] = same as [(typeof same)[0]];
+    if (same.length === 1) return row;
+    const name = same.find(({ last }) => last.device?.name !== undefined)?.last.device?.name;
+    return h("li", {}, h("strong", {}, name ?? last.agent, h("em", { className: "tag" }, `One device at ${same.length} places`), h("em", { className: "tag" }, "Beta")),
+      h("ul", { className: "places" }, ...same.map(({ row }) => row)));
+  });
+}
+
+/** Shows sessions by device at one site. One without stays on its own, however alike two look. An admin sees the IDs of someone else's apps, and gives this server's. */
+function places(sessions: Session[], end: (one: Session) => Promise<void>, endAll: (one: Session) => Promise<void>, apps?: Schemas["AppName"][]) {
   const groups = new Map<string, [Session, ...Session[]]>();
   for (const one of sessions) {
     const key = `${one.where} ${one.device?.id ?? one.id}`; // another server can give its own the ID of one elsewhere
@@ -244,7 +281,7 @@ function devices(sessions: Session[], end: (one: Session) => Promise<void>, endA
     const { device } = last;
     const passkeys = [...new Set(all.map(({ passkey }) => passkey))].filter(Boolean);
     const more = all.length > 1 && unfolding(key, count(all.length, "sign-in"), all.map((one) => session(one, () => end(one), apps)));
-    return h("li", {},
+    const row = h("li", {},
       h("div", { className: "row" },
         h("span", { className: "who" },
           h("strong", {}, device?.name ?? last.agent, all.some(({ current }) => current) && h("em", { className: "tag" }, "This device"),
@@ -252,10 +289,12 @@ function devices(sessions: Session[], end: (one: Session) => Promise<void>, endA
           h("small", {}, device?.name !== undefined && `${last.agent} · `, last.where, last.address !== undefined && ` · from ${last.address}`),
           h("small", {}, ...(device ? ["First seen ", time(device.since), " · last used ", time(Math.max(...all.map(({ used }) => used)))] : [range(last.created, last.used)]),
             passkeys.length > 0 && ` · ${passkeys.length > 1 ? "passkeys" : "passkey"} ${passkeys.join(", ")}`),
+          device?.said && h("small", {}, `Only ${last.where} says that it's this device`),
           !more && opened(last, apps)),
         device?.here && button("Rename", "quiet", () => renameDevice(device, last)),
         button("End", "quiet danger", () => (device ? endAll : end)(last))),
       more);
+    return { key, last, row };
   });
 }
 

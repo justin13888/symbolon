@@ -38,7 +38,7 @@ const (
 	// passkeys each for over 100 people. After a baseline, which is one line for all of them, it's about 700.
 	maxSize = 2 << 20
 	// maxCommas bounds how many things are in one, since a few bytes of JSON can take hundreds in memory. A refusal has two or three
-	// commas and a session about twelve, so 500 sessions leave room for 10,000 refusals.
+	// commas and a session about fourteen, so 500 sessions leave room for 10,000 refusals.
 	maxCommas = 40_000
 	// maxHash bounds the name of a server's facts, which is kept.
 	maxHash = 2 * sha256.Size

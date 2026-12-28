@@ -44,6 +44,7 @@ const common = `
 rp_id = "demo.localhost"
 session = "12h"
 line_key = "${publicKey(lineKey)}"
+beta = { device_join = true }
 signing_keys = ["${file("signing.pem", symbolon("keygen", "signing"))}"]
 [brand]
 name = "Example"
@@ -461,6 +462,44 @@ try {
   await there.goto(account2);
   await there.waitForSelector("text=Use your passkey");
   await there.close();
+
+  // One browser at two servers is one device, once its owner's passkey has said so at both. It says which server's word that is.
+  await page.click("text=Join auth2.demo.localhost:28081");
+  await page.click("dialog button.primary");
+  await page.waitForSelector("text=Nobody is signed in here on this browser");
+  assert(problems.pop()?.includes("409"));
+  await page.goto(asks(auth2, "lab"));
+  await page.click("text=Use your passkey");
+  await page.waitForSelector("text=Continue as Ada Lovelace");
+  await page.goto(account);
+  await page.click("text=Join auth2.demo.localhost:28081");
+  await page.click("dialog button.primary");
+  await page.waitForSelector("text=Is this one device?");
+  assert.equal(new URL(page.url()).hash, "", "what the page was sent is left in the address");
+  if (shots) await page.screenshot({ path: join(shots, "join.png") });
+  await page.click("text=Yes, join them");
+  await page.waitForSelector("text=Joined.");
+  const one = page.locator("section:has(h2:text-is('Devices')) > ul > li:has-text('One device at 2 places')");
+  await one.locator("text=Only auth2.demo.localhost:28081 says that it's this device").waitFor();
+  assert.equal(await one.locator(".places > li").count(), 2);
+  assert.equal(new URL(page.url()).hash, "");
+  if (shots) {
+    await page.waitForTimeout(800);
+    await one.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(shots, "joined.png") });
+    await page.setViewportSize({ width: 360, height: 720 });
+    await fits("a joined device");
+    await one.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(shots, "joined-phone.png") });
+    await page.setViewportSize({ width: 760, height: 720 });
+  }
+  // The answer works once, and nothing that someone was sent does.
+  await page.goto(`${account}/#device=x`);
+  await page.reload();
+  await page.waitForSelector("text=Nothing was joined");
+  assert(problems.pop()?.includes("409"));
+  await one.locator(".places > li:has-text('auth2.demo.localhost:28081') >> text=End").click();
+  await one.waitFor({ state: "detached" });
   other.kill();
   await page.waitForSelector("li:has-text('auth2.demo.localhost') >> text=Unreachable", { timeout: 40_000 });
 
@@ -523,7 +562,7 @@ try {
     const response = await route.fetch();
     const { portal } = await response.json() as { portal: { sessions: { device?: object }[] } };
     const { device, ...alike } = { ...portal.sessions[0], current: false };
-    const sessions = [{ ...alike, id: "one" }, { ...alike, id: "two" }, { ...alike, id: "one", where }, { ...alike, id: "three", device }, { ...alike, id: "four", device, where }];
+    const sessions = [{ ...alike, id: "one" }, { ...alike, id: "two" }, { ...alike, id: "one", where }, { ...alike, id: "three", device }, { ...alike, id: "four", device: { ...device, one: undefined }, where }];
     await route.fulfill({ response, json: { portal: { ...portal, sessions } } });
   });
   await page.reload();

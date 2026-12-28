@@ -67,6 +67,21 @@ export async function loginPage() {
   await show();
 }
 
+/** The page that a portal sends people to, who say there that it's the same device. Beta. Whoever got a link to it is told to say no. */
+export async function devicePage() {
+  const sent = new URLSearchParams(location.hash.slice(1));
+  const question = { from: sent.get("from") ?? "", value: sent.get("value") ?? "" };
+  history.replaceState(null, "", location.pathname);
+  const prompt = await ok(api.POST("/api/device/ask", { body: question }));
+  const yes = button("Yes, join them", "primary", async () => {
+    const { next } = await ok(api.POST("/api/device", { body: { ...question, ...(await usePasskey(prompt)) } }));
+    await join();
+    await leave(next);
+  });
+  await showCard("Is this one device?", "", h("p", { className: "lead" }, "Your portal at ", h("strong", {}, question.from), " asks to show this browser's sign-ins here as those of the device you came from."),
+    h("p", {}, "Say yes only if you pressed “Join” there just now, in this browser. If someone sent you here, say no."), yes, h("a", { className: "quiet", href: "/" }, "No"));
+}
+
 /** The issuer's own page: who is signed in on this browser. */
 export async function accountsPage() {
   const { accounts } = await ok(api.GET("/api/accounts"));
