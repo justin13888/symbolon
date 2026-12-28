@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -86,10 +87,31 @@ func (s *Store) Joins(ctx context.Context, joins, certificates bool) ([]Join, er
 		WHERE mark <> '' AND CASE server WHEN '' THEN ? AND expires = portal + ? ELSE ? END`, certificates, CookieLifetime.Milliseconds(), joins)
 }
 
+// ForgetJoins deletes the ends of joins, the marks of certificates, both or nothing, also those that other servers told.
+func (s *Store) ForgetJoins(ctx context.Context, joins, certificates bool) error {
+	const told = `UPDATE peers SET sessions = (SELECT json_group_array(json_remove(value, '$.' || ?1)) FROM json_each(sessions))
+		WHERE sessions LIKE '%"' || ?1 || '":%'`
+	var failed error
+	for _, part := range []struct {
+		off        bool
+		own, field string
+	}{{joins, "DELETE FROM joins WHERE server <> ''", "joined"}, {certificates, "DELETE FROM joins WHERE server = ''", "certificate"}} {
+		if part.off {
+			failed = errors.Join(failed, s.execJoins(ctx, part.own), s.execJoins(ctx, told, part.field))
+		}
+	}
+	return failed
+}
+
 // purgeJoins forgets those of devices that are gone.
 func (s *Store) purgeJoins(ctx context.Context) error {
+	return s.execJoins(ctx, "DELETE FROM joins WHERE device NOT IN (SELECT id FROM devices)")
+}
+
+// execJoins makes one change, for which nothing else waits long.
+func (s *Store) execJoins(ctx context.Context, change string, args ...any) error {
 	ctx, cancel := context.WithTimeout(ctx, joinsWait)
 	defer cancel()
-	_, err := s.db.ExecContext(ctx, "DELETE FROM joins WHERE device NOT IN (SELECT id FROM devices)")
+	_, err := s.db.ExecContext(ctx, change, args...)
 	return err
 }

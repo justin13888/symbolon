@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -656,6 +657,86 @@ func TestJoinsAreOffByDefault(t *testing.T) {
 	b.signIn(testkit.Portal, passkey)
 	if all, err := s.store.Joins(t.Context(), true, true); err != nil || len(all) != 0 {
 		t.Errorf("kept %+v, %v", all, err)
+	}
+}
+
+// A server that starts with a part off forgets what it and others recorded for that, and nothing else. If its database refuses, the rest goes on.
+func TestPartThatIsOffLeavesNothing(t *testing.T) {
+	const refuse = "CREATE TRIGGER a BEFORE DELETE ON joins BEGIN SELECT RAISE(ABORT, 'no'); END"
+	header, join := config.Beta{DeviceHeader: shown}, config.Beta{DeviceJoin: true}
+	for name, tt := range map[string]struct {
+		change            string
+		beta              config.Beta
+		own               int // of a certificate at the portal and at the sign-in page, and of a join
+		certificate, join bool
+	}{
+		"both on":      {"", config.Beta{DeviceHeader: shown, DeviceJoin: true}, 3, true, true},
+		"no join":      {"", header, 2, true, false},
+		"no header":    {"", join, 1, false, true},
+		"both off":     {"", config.Beta{}, 0, false, false},
+		"it's refused": {refuse, config.Beta{}, 3, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sites, talk := linked(t, 2, nil)
+			first := sites[0]
+			_, adaKey := first.admin(t)
+			_, key := first.member(t, "ben@example.com")
+			talk()
+			ben := newBrowser(t, first.Server)
+			ben.client.Transport = everywhere(sites, proxy, strings.Repeat("11", 32))
+			for _, origin := range []string{testkit.Portal, testkit.Issuer, testkit.Other} {
+				ben.signIn(origin, key)
+			}
+			ben.joins(auth2, key)
+			talk()
+			kept := func() (own int, told store.Session) {
+				t.Helper()
+				all, err := first.store.Joins(t.Context(), true, true)
+				said, failed := first.store.Peer(t.Context(), auth2)
+				if err != nil || failed != nil || len(said.Sessions) != 1 {
+					t.Fatalf("got %+v, %v, %v", said.Sessions, err, failed)
+				}
+				return len(all), said.Sessions[0]
+			}
+			own, before := kept()
+			if own != 3 || before.Certificate == "" || before.Joined == "" {
+				t.Fatalf("at first: %d, %+v", own, before)
+			}
+			if tt.change != "" {
+				first.write(t, tt.change)
+			}
+
+			first.config.Beta = tt.beta
+			again := &site{run(t, first.config), first.config} // on the same database
+			running, stop := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				again.purge(running)
+			}()
+			wait(t, func() bool {
+				own, told := kept()
+				return own == tt.own && (told.Certificate != "") == tt.certificate && (told.Joined != "") == tt.join
+			})
+			stop()
+			<-done
+			_, after := kept()
+			after.Certificate, after.Joined = before.Certificate, before.Joined
+			if was, is := fmt.Sprintf("%+v", before), fmt.Sprintf("%+v", after); was != is {
+				t.Errorf("what the other server told was\n%s\nand is\n%s", was, is)
+			}
+
+			ada := newBrowser(t, again.Server)
+			ada.signIn(testkit.Portal, adaKey)
+			in := ada.prove(testkit.Portal, "block", "2", adaKey)
+			in["person"] = "2"
+			if status := ada.post(testkit.Portal+"/api/people/block", in, nil); status != http.StatusOK {
+				t.Errorf("blocking: %d", status)
+			}
+			if status, _ := ben.signIn(testkit.Issuer, key); status != http.StatusForbidden {
+				t.Errorf("signing in: %d", status)
+			}
+		})
 	}
 }
 

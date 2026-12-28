@@ -86,7 +86,7 @@ On another server, ending a device ends what this one has heard of. A sign-in fr
 | `device_header = "X-Client-Cert-SHA256"` | Sign-ins with the same client certificate | A proxy that asks browsers for one, at each server |
 | `device_join = true` | What the person joined with "Join" under "Devices" | Being signed in on that browser at both, and a passkey at both. Each server is joined by itself, the portal's own sign-in page too |
 
-Set it on the portal's server, and on each server whose sign-ins it should recognise. The portal offers "Join" only for servers that said in their last answer that they have it on and know this portal. While an older version shares the database, joining can fail, so try again once the upgrade is done. Each place under a device keeps an "End" of its own. A place that only another server vouches for says so: a server can lie about its own sign-ins, but
+Set it on the portal's server, and on each server whose sign-ins it should recognise. The portal offers "Join" only for servers that said in their last answer that they have it on and know this portal. While an older version or a server with it off shares the database, joining can fail or be undone, so try again once the upgrade is done. Each place under a device keeps an "End" of its own. A place that only another server vouches for says so: a server can lie about its own sign-ins, but
 [not about anyone else's](peers.md#who-can-do-what).
 
 **The proxy must take the header out of what browsers send,** and set it itself on every request. symbolon believes it from every address in `trusted_proxies` and from no other, so a proxy that lets it through lets anyone pass for the device of another certificate,
@@ -106,7 +106,7 @@ In HAProxy it's `http-request set-header X-Client-Cert-SHA256 %[ssl_c_der,sha2(2
 - The event `device_joined` comes from each end by itself. The portal's says that someone came back with an answer, not that the other server confirms it. Only the portal's page shows that.
 
 **A certificate tells servers a little about people.** Each server with a portal and `device_header` hears a hash of the person's ID and the certificate with each sign-in at the others, and nobody is asked first. A server that has seen a certificate itself can make that hash for
-anyone, so it can find out who else uses the same one elsewhere, such as two people at one computer. Leave `device_header` out where that matters. `device_join` tells nothing of the kind. A server that has a setting off is told nothing for it, and keeps nothing.
+anyone, so it can find out who else uses the same one elsewhere, such as two people at one computer. Leave `device_header` out where that matters. `device_join` tells nothing of the kind. A server that has a setting off is told nothing for it, and keeps nothing: what's there from before goes when it starts.
 - Two portals can't be joined with each other, but a certificate is recognised at both.
 
 **To turn it off,** take `[beta]` out. The portal then shows each place on its own again, and nothing needs what's left in the database.
