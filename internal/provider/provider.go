@@ -105,6 +105,8 @@ func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 
 		"code_challenge_methods_supported":               []string{"S256"},
 		"authorization_response_iss_parameter_supported": true,
+		"backchannel_logout_supported":                   true,
+		"backchannel_logout_session_supported":           true,
 		"request_uri_parameter_supported":                false, // but for pushed ones; true is what leaving it out means
 	})
 }

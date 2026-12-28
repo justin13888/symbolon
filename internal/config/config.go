@@ -112,6 +112,8 @@ type App struct {
 	SecretText             string   `toml:"secret_sha256"`
 	RedirectURIs           []string `toml:"redirect_uris"`
 	PostLogoutRedirectURIs []string `toml:"post_logout_redirect_uris"`
+	// BackchannelLogoutURI is where the app hears that a person's sign-in ended, or empty if it can't. Only the file says where.
+	BackchannelLogoutURI string `toml:"backchannel_logout_uri"`
 	// Session overrides the server's default.
 	Session Duration `toml:"session"`
 	// AllowLongSession accepts a Session over longSession.
@@ -555,6 +557,12 @@ func (c *Config) checkApps() error {
 				continue // RFC 8252: a scheme named after a domain, or this device
 			}
 			fail("%q must be an https URL without a fragment, or for a public app, lead to the device", uri)
+		}
+		if to := app.BackchannelLogoutURI; to != "" {
+			u, err := url.Parse(to)
+			if err != nil || u.Host == "" || u.User != nil || strings.Contains(to, "#") || u.Scheme != "https" && (u.Scheme != "http" || !c.Insecure() || !isLocalhost(u.Hostname())) {
+				fail("backchannel_logout_uri must be an https URL without a user or fragment")
+			}
 		}
 	}
 	return errors.Join(errs...)

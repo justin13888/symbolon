@@ -88,6 +88,8 @@ account's ID, the session, and the passkey, named by the first 16 characters of 
 grep '"sid":"SID"' symbolon.log
 ```
 
+**When someone is blocked or signs out,** symbolon tells each app that has a [`backchannel_logout_uri`](docs/deployment.md#apps-with-sessions-of-their-own), by the same `sid`.
+
 Keep symbolon's log for as long as the app's. Once a sign-in has ended, only the log knows it.
 
 ## Machines

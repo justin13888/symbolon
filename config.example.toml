@@ -59,6 +59,9 @@ name = "Notes"
 keys = ['{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}']
 redirect_uris = ["https://notes.example.com/callback"]
 post_logout_redirect_uris = ["https://notes.example.com/"]
+# Where the app hears that someone was blocked or signed out, if it can (OpenID Connect Back-Channel Logout). Without it, a session of the app's own
+# goes on. This server calls it, and follows no redirect.
+backchannel_logout_uri = "https://notes.example.com/logout"
 session = "720h"
 allow_long_session = true
 # Other apps that take this one's access tokens, each with a key or secret of its own to ask about them at `/oauth/introspect`.

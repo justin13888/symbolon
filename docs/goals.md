@@ -38,12 +38,13 @@ line undoes them by accident.
 **Except:**
 
 - A server that can't be reached learns of it only once it can.
-- An app with a session of its own keeps it until it next asks symbolon.
+- An app with a session of its own keeps it until it next asks symbolon, unless it has a `backchannel_logout_uri`. Then it's told within seconds, if it can be reached, and again for three days if not.
+  Only it can end that session. [What it's told of](deployment.md#apps-with-sessions-of-their-own) has the rest.
 - A hostile server can keep to itself a block that was made on it. Look at another one's portal too.
 - A server that starts from an old database has forgotten what was blocked or removed since, until an honest one tells it. [After restoring a backup](deployment.md#after-restoring-a-backup) has the steps.
 - Once all that the servers share is over 2 MiB, they hear nothing from each other until there's a new `baseline`. The portal and the metrics say so.
 
-**Tried by:** `TestBlock`, `TestWhatEndsAccess`, `TestShortBlockEndsSessionsElsewhere`, `TestBlockArrivesThroughAFlood`, `TestBlockedPersonCantReturn`, `TestRefusalEndsPrompts`, `TestUnsignedFactsAreBounded`, `TestRestHidesNothing`, `TestAsksTheOthersBeforeItServes`
+**Tried by:** `TestBlock`, `TestWhatEndsAccess`, `TestShortBlockEndsSessionsElsewhere`, `TestBlockArrivesThroughAFlood`, `TestBlockedPersonCantReturn`, `TestRefusalEndsPrompts`, `TestUnsignedFactsAreBounded`, `TestRestHidesNothing`, `TestAsksTheOthersBeforeItServes`, `TestBlockReachesApps`, `TestBlockElsewhereReachesApps`, `TestWhatAppsAreTold`, `TestAppThatIsDownIsToldLater`
 
 ## 4. Each server works alone
 
@@ -82,7 +83,7 @@ By default a code or token works only with a key that never leaves the app. Each
 - A server with nothing signed, or that waits for a `baseline`, takes a machine from one that it has nothing signed about, however weak. `symbolon approve` has compared it with what it could: what was signed, or after a new line key what the chosen server has.
 - `allow_long_session` has a warning, but no count.
 
-**Tried by:** `TestStolenTokens`, `TestCodeIsBoundToItsKey`, `TestPublicAppIsBoundToItsKey`, `TestReplayedCodeEndsItsTokens`, `TestCopiedCookie`, `TestSignInEnds`, `TestEndSession`, `TestWarnings`, `TestUseIsCounted`, `TestMachineWarnings`, `TestMachineCallsFromItsAddress`, `TestNewMachineMustSayWhereItMayBe`, `TestMachineMustSayWhereItMayBe`, `TestBaselineHoldsMachinesToTheSame`, `TestListHoldsMachinesToTheSame`, `TestTokensOfAMachineAreLimited`, `TestMachineRevokesItsToken`, `TestSecretSaysWhenItWasUsed`
+**Tried by:** `TestStolenTokens`, `TestCodeIsBoundToItsKey`, `TestPublicAppIsBoundToItsKey`, `TestReplayedCodeEndsItsTokens`, `TestCopiedCookie`, `TestSignInEnds`, `TestEndSession`, `TestWarnings`, `TestUseIsCounted`, `TestMachineWarnings`, `TestMachineCallsFromItsAddress`, `TestNewMachineMustSayWhereItMayBe`, `TestMachineMustSayWhereItMayBe`, `TestBaselineHoldsMachinesToTheSame`, `TestListHoldsMachinesToTheSame`, `TestLogoutTokenIsNoIDToken`, `TestTokensOfAMachineAreLimited`, `TestMachineRevokesItsToken`, `TestSecretSaysWhenItWasUsed`
 
 ## 7. The database and the configuration sign nobody in
 
@@ -120,13 +121,13 @@ Before it, `symbolon check` says yes or no. After it, the version before still r
 **Except:**
 
 - 0.6.1 can do little of this yet: it doesn't tell the others its version, and has no `/readyz`.
-- Going back to 0.6.1 ends once an account says where its machine calls from or its secrets work, since 0.6.1 would let that machine in from anywhere. `symbolon check` says whether that has happened.
+- Going back to 0.6.1, but not to 0.7.0-rc.1, ends once an account says where its machine calls from or its secrets work, since 0.6.1 would let that machine in from anywhere. `symbolon check` says whether that has happened.
 - An older version goes by the lines that it can read, after going back and also beside a newer one on the same database. No line is lost, but both use the accounts that it writes, and the newer one puts them right
   only when it next starts, or at the next change that it makes or gets from another server. So [use nothing new before the older one has stopped](deployment.md#versions-that-work-together). Until they're right:
   - If the lines that the older one can read say something else about an account, it loses its new fields, also one that restricts it. An account or passkey that they don't have is gone, with its sign-ins.
   - While the older one has any line that it can't read, even about someone else, an account can keep a new field that was taken away since.
 
-**Tried by:** `TestGuideWithTheRealThing`, `TestUpgradeWithTheRealThing`, `TestNewDatabaseGoesBackToTheRealThing`, `TestNewDatabaseIsThatOf06`, `TestPeerOfTheRealThing`, `TestNextVersionBesideTheRealThing`, `TestBackFromTheNextVersionByTheRealThing`, `TestCheckSaysYesOrNo`, `TestStepsAreUnchanged`, `TestWrongDatabaseIsLeftAlone`, `TestFullDiskChangesNothing`, `TestKilledUpgradeChangesAllOrNothing`, `TestTwoUpgradeAtOnce`, `TestOutdatedServerIsNotAFailure`, `TestRefusesWhatItWouldDrop`, `TestLaterLineKeepsNewAccountField`
+**Tried by:** `TestGuideWithTheRealThing`, `TestUpgradeWithTheRealThing`, `TestNewDatabaseGoesBackToTheRealThing`, `TestNewDatabaseIsThatOf06`, `TestPeerOfTheRealThing`, `TestNextVersionBesideTheRealThing`, `TestBackFromTheNextVersionByTheRealThing`, `TestCheckSaysYesOrNo`, `TestStepsAreUnchanged`, `TestWrongDatabaseIsLeftAlone`, `TestFullDiskChangesNothing`, `TestKilledUpgradeChangesAllOrNothing`, `TestTwoUpgradeAtOnce`, `TestOutdatedServerIsNotAFailure`, `TestRefusesWhatItWouldDrop`, `TestLaterLineKeepsNewAccountField`, `TestLogoutsBesideTheRealThing`, `TestSignInsFromBeforeCount`
 
 ## 11. One person can audit it
 

@@ -44,6 +44,7 @@ type Server struct {
 	config *config.Config
 	store  *store.Store
 	peers  *peers.Peers
+	apps   *provider.Provider
 	events *telemetry.Recorder
 }
 
@@ -75,8 +76,8 @@ func (s *Server) prepare() error {
 	if err != nil {
 		return err
 	}
-	apps := provider.New(s.config, s.store, s.events)
-	pages := &web.Server{Config: s.config, Store: s.store, Passkeys: passkeys, Provider: apps, Peers: s.peers, Events: s.events, Version: Version}
+	s.apps = provider.New(s.config, s.store, s.events)
+	pages := &web.Server{Config: s.config, Store: s.store, Passkeys: passkeys, Provider: s.apps, Peers: s.peers, Events: s.events, Version: Version}
 	if s.Public, err = pages.Handler(); err != nil {
 		return err
 	}
@@ -214,6 +215,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.peers.First(ctx) // before anyone can sign in who was kept out meanwhile
 	wait.Go(func() { s.peers.Run(work) })
 	wait.Go(func() { s.purge(work) })
+	wait.Go(func() { s.apps.Announce(work) })
 
 	servers := []*http.Server{
 		{Addr: s.config.Listen, Handler: s.Public},

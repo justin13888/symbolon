@@ -46,7 +46,7 @@ func claims(person *accounts.Account, app *config.App, scopes []string) map[stri
 // idToken says who signed in to the app, and when (OpenID Connect Core section 2). It holds the claims too, since some apps read only
 // that. code and nonce are empty when the app renews.
 func (p *Provider) idToken(app *config.App, g *store.Grant, person *accounts.Account, access, code, nonce string) (string, error) {
-	key, now := p.config.SigningKey(app.Algorithm()), time.Now()
+	algorithm, now := app.Algorithm(), time.Now()
 	all := claims(person, app, g.Scopes)
 	if app.TellApps { // only here: whoever holds an access token can read the userinfo answer
 		all["apps"] = slices.Sorted(maps.Keys(person.Apps))
@@ -54,19 +54,25 @@ func (p *Provider) idToken(app *config.App, g *store.Grant, person *accounts.Acc
 	maps.Copy(all, map[string]any{
 		"iss": p.config.Issuer, "aud": []string{app.ID}, "azp": app.ID, "client_id": app.ID, "amr": methods,
 		"iat": now.Unix(), "exp": now.Add(tokenLifetime).Unix(), "auth_time": g.Created / 1000, // when the passkey was used
-		"at_hash": half(key.Algorithm, access), "sid": store.SID(g.Session, app.ID),
+		"at_hash": half(algorithm, access), "sid": store.SID(g.Session, app.ID),
 	})
 	if code != "" {
-		all["c_hash"] = half(key.Algorithm, code)
+		all["c_hash"] = half(algorithm, code)
 	}
 	if nonce != "" {
 		all["nonce"] = nonce
 	}
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: key.Algorithm, Key: jose.JSONWebKey{Key: key.Signer, KeyID: key.ID}}, new(jose.SignerOptions).WithType("JWT"))
+	return p.sign(app, "JWT", all)
+}
+
+// sign makes a token for an app, with the key for its algorithm. kind is the header's typ, which tells one sort of token from another.
+func (p *Provider) sign(app *config.App, kind jose.ContentType, claims map[string]any) (string, error) {
+	key := p.config.SigningKey(app.Algorithm())
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: key.Algorithm, Key: jose.JSONWebKey{Key: key.Signer, KeyID: key.ID}}, new(jose.SignerOptions).WithType(kind))
 	if err != nil {
 		return "", err
 	}
-	return jwt.Signed(signer).Claims(all).Serialize()
+	return jwt.Signed(signer).Claims(claims).Serialize()
 }
 
 // half returns the first half of a text's hash, by which an ID token names a code or access token (OpenID Connect Core section
@@ -85,6 +91,8 @@ type hint struct {
 	Issuer string `json:"iss"`
 	Person string `json:"sub"`
 	App    string `json:"azp"`
+	// Events is there only in a logout token, which proves nothing about who is signed in.
+	Events any `json:"events"`
 }
 
 // readHint checks that this server signed an ID token. An expired one will do: it only says whom the app means.
@@ -95,7 +103,7 @@ func (p *Provider) readHint(text string) (hint, error) {
 	}
 	for _, key := range p.config.SigningKeys {
 		var said hint
-		if token.Claims(key.Public(), &said) == nil && said.Issuer == p.config.Issuer {
+		if token.Claims(key.Public(), &said) == nil && said.Issuer == p.config.Issuer && said.Events == nil {
 			return said, nil
 		}
 	}

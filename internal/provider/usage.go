@@ -202,6 +202,9 @@ func (p *Provider) declare() {
 			events.Declare(proofs(app, string(algorithm)))
 		}
 		events.Declare(idTokens(app))
+		if app.BackchannelLogoutURI != "" {
+			events.Declare(logouts(app, "taken"), logouts(app, "failed"), logouts(app, "missed"))
+		}
 		for _, f := range []fallback{withSecret, public, withoutPAR, withoutDPoP, withoutPKCE, olderAlgorithm} {
 			if f.allows(app) {
 				count, last := f.uses(app)

@@ -9,17 +9,17 @@ isn't there.
 - `GitHub`: it rests on GitHub or on a setting there, which nothing here checks. Only [the last table](#openssf-baseline) has these.
 
 Requirements for apps, and about TLS itself outside FAPI, aren't listed. The texts of OAuth, OpenID Connect and FAPI are in [`standards/`](standards/README.md), as
-published, but for the one about signing out. What it all serves is in [`goals.md`](goals.md).
+published, but for the two about signing out. What it all serves is in [`goals.md`](goals.md).
 
 ## Waiting
 
-Each of these may come. [`deployment.md`](deployment.md#not-yet) has more, and why some of the empty boxes below wait: keys and bound tokens for machines, and telling apps of a sign-out.
+Each of these may come. [`deployment.md`](deployment.md#not-yet) has more, and why some of the empty boxes below wait: keys and bound tokens for machines.
 
 | What | Once |
 | --- | --- |
 | Token exchange ([RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html)): an app trades a person's token for one that works at another app | An app needs such a chain of calls |
 | Machines that sign in with a token from the platform they run on, such as Kubernetes or GitHub Actions ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523.html), section 2.1) | A machine that someone uses has such a token, and can keep no secret |
-| Telling apps at once that someone's access ended ([CAEP](https://openid.net/specs/openid-caep-1_0-final.html), a stream of such events) | An app that someone uses can receive it |
+| Telling apps at once of every change to someone's access, not only [that it ended](#openid-connect-back-channel-logout-10) ([CAEP](https://openid.net/specs/openid-caep-1_0-final.html), a stream of such events) | An app that someone uses can receive it |
 | A table for [OAuth 2.1](https://datatracker.ietf.org/doc/draft-ietf-oauth-v2-1/) | It's an RFC. In December 2026 it's a draft, revision 18 |
 | [Device-bound sessions](https://www.w3.org/TR/dbsc/), with which a stolen cookie is worth nothing on another device | More browsers than Chromium have them. The text is a first draft from August 2025 |
 | [Hybrids of ML-DSA with an elliptic curve](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/) for ID tokens and what apps sign | The draft is an RFC, and the libraries of symbolon and of one app have it. [More](deployment.md#newer-signature-algorithms) |
@@ -245,8 +245,35 @@ lets them choose, and doesn't send them on.
 | 2.1 | MUST | [x] | Publish `end_session_endpoint` | `TestSignOutRequests` |
 | 3 | MUST NOT | [ ] | No redirect to an address that doesn't exactly match a registered one: on the person's device [the port may differ](#where-they-disagree) | – |
 | 3 | MUST NOT | [x] | No redirect without an ID token, unless `client_id` names an app that registered the address | `TestSignOutRequests` |
-| 3 | – | [ ] | Tell the other apps that the person signed in to | – |
+| 3 | – | [x] | Tell the other apps that the person signed in to, if they have a `backchannel_logout_uri` | `TestSignOutReachesApps` |
 | 4 | MUST NOT | [x] | No redirect after an error | `TestSignOutRequests` |
+
+## OpenID Connect Back-Channel Logout 1.0
+
+[Text](https://openid.net/specs/openid-connect-backchannel-1_0.html). With errata set 1. For an app with `backchannel_logout_uri`. symbolon posts a signed token there when a person's sign-in ends.
+[What an app is told of](deployment.md#apps-with-sessions-of-their-own) says when that is.
+
+| Section | Level | | Requirement | Shown by |
+| --- | --- | --- | --- | --- |
+| 2.1 | – | [x] | Publish `backchannel_logout_supported` and `backchannel_logout_session_supported` | `TestOnlyWhatIsNeededIsServed` |
+| 2.1 | – | [x] | A `sid` in ID tokens and logout tokens, which names one sign-in at the issuer | `TestSidLeadsToTheSignIn`, `TestBlockReachesApps` |
+| 2.2 | MUST | [x] | The app's address is absolute and has no fragment | `TestLoad` |
+| 2.2 | SHOULD | [x] | It's https, unless the issuer itself is on `localhost` | `TestLoad` |
+| 2.2 | MUST | [x] | Keep its query | `TestBlockReachesApps` |
+| 2.2 | – | [ ] | `backchannel_logout_session_required`: a `sid` in every token. When all of a person's sign-ins ended, one has only `sub` | – |
+| 2.3 | – | [x] | Remember which apps a person signed in to, and tell them side by side | `TestWhatAppsAreTold`, `TestAppMustProveItselfAndAnswer` |
+| 2.4 | REQUIRED | [x] | `iss`, `aud`, `iat`, `exp`, `jti` and `events` | `TestBlockReachesApps` |
+| 2.4 | MUST | [x] | `sub`, `sid` or both | `TestBlockReachesApps` |
+| 2.4 | MUST NOT | [x] | No `nonce` | `TestLogoutTokenIsNoIDToken` |
+| 2.4 | MUST | [x] | Sign it with the key and algorithm of the app's ID tokens | `TestBlockReachesApps` |
+| 2.4 | RECOMMENDED | [x] | Its `typ` is `logout+jwt` | `TestBlockReachesApps` |
+| 2.4 | MAY | [ ] | Encrypt it | – |
+| 2.5 | – | [x] | POST it as `logout_token`, in a form | `TestBlockReachesApps` |
+| 2.5 | SHOULD NOT | [ ] | Send it again only after a fault that may pass: symbolon does so after any answer but a yes, since the app may still let someone in | – |
+| 2.5 | SHOULD | [x] | Wait before that | `TestAppThatIsDownIsToldLater`, `TestLogoutIsTakenByOne` |
+| 2.8 | SHOULD | [x] | Take 204 for a yes, as 200 | `TestAppThatIsDownIsToldLater` |
+| 4 | – | [x] | It lasts at most two minutes | `TestBlockReachesApps` |
+| 4.1 | – | [x] | Refuse one where an ID token belongs | `TestLogoutTokenIsNoIDToken` |
 
 ## RFC 6749: OAuth 2.0
 

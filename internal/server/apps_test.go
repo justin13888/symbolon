@@ -713,6 +713,7 @@ func TestOnlyWhatIsNeededIsServed(t *testing.T) {
 		"dpop_signing_alg_values_supported": []any{"EdDSA"}, "token_endpoint_auth_signing_alg_values_supported": []any{"EdDSA"}, "authorization_response_iss_parameter_supported": true,
 		"authorization_endpoint": testkit.Issuer + "/authorize", "token_endpoint": testkit.Issuer + "/oauth/token", "jwks_uri": testkit.Issuer + "/keys", "userinfo_endpoint": testkit.Issuer + "/userinfo",
 		"subject_types_supported": []any{"public"}, "introspection_endpoint": testkit.Issuer + "/oauth/introspect", "revocation_endpoint": testkit.Issuer + "/oauth/revoke", "device_authorization_endpoint": nil, "registration_endpoint": nil,
+		"backchannel_logout_supported": true, "backchannel_logout_session_supported": true,
 	}) {
 		if !reflect.DeepEqual(discovery[name], want) {
 			t.Errorf("%s: got %v, want %v", name, discovery[name], want)

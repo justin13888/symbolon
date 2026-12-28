@@ -34,12 +34,33 @@ restart or a swap forgets none. Each server has its own, and takes none made for
 The portal signs out after 15 minutes without use. The server and the page each do so without the other. It ends only the portal's
 session: the sign-in for apps lasts as configured.
 
+### Apps with sessions of their own
+
+symbolon's tokens end at once when someone is blocked or signs out. An app that has a session of its own goes on with it, for weeks at some, unless the app hears of it. **Give each app that can take it a `backchannel_logout_uri`**
+(OpenID Connect Back-Channel Logout). The app's manual may call that back-channel logout or a logout URL for the provider.
+
+| What happens | What the app is told |
+| --- | --- |
+| Someone signs out, in symbolon or from an app | That this sign-in ended, by its [`sid`](../README.md#what-an-app-should-log) |
+| An admin or the person ends a session, at any server's portal, or one of theirs is a person's hundred-and-first | The same |
+| The passkey that a sign-in began with is removed, or `symbolon end-sessions` runs | The same |
+| **Someone is blocked, or their account is removed,** at any server | That all their sign-ins ended, also if symbolon's own had expired long ago. For one that hadn't, also the above |
+| A sign-in expires | Nothing. Keep the app's own session as short as you'd have `session` be |
+| The account loses this app | Nothing. The app finds out when it renews. Whoever must be out at once has to be blocked, or have their sessions ended |
+
+- **Each server tells its own apps,** within a second or two of hearing about it itself.
+- **An app that's down gets it later:** after 10 seconds, then less and less often, but at least every 5 minutes for 3 days. Then symbolon gives up, logs `logout_missed`, and that person's session at the app has to be ended there.
+- **Only 200 and 204 count as a yes.** symbolon waits 5 seconds for an answer, reads none of it, and follows no redirect. The app's certificate must be valid, by the certificate authorities that symbolon's machine knows.
+- **symbolon has to reach the app,** so allow connections from it to these addresses. It uses no `HTTPS_PROXY`.
+- An app that only takes tokens with a `sid` refuses the one about all sign-ins. Its sessions from sign-ins that hadn't expired end even so. For the others `symbolon_logouts_total` counts `failed`, then `missed`.
+
 ### When something fails
 
 | What fails | What happens |
 | --- | --- |
 | The database | Sign-ins, renewals and token checks fail. Apps get a server error, not "this session has ended" |
 | A flood of sign-ins | A few wait, and the rest get an error at once |
+| An app that's to be [told of a sign-out](#apps-with-sessions-of-their-own) | Its session goes on until the app is back and takes the token |
 | The whole server | Apps keep the sessions they have until they next renew. Nobody new gets in |
 | The other servers, or the way to them | Each works as before, and takes changes. Someone blocked elsewhere since then still gets in here |
 | What answers for another server can't prove it | Nothing is sent to it |
@@ -276,12 +297,15 @@ Apps' `redirect_uris` don't change either: those are the apps' own, and the issu
 
 ### From 0.6 to 0.7
 
-Go through [the steps](#up), with the servers in any order. 0.6.1 itself has neither `/readyz` nor a `check` of the database, and the steps ask it for neither. No setting changes, nobody signs in again, and no `baseline` is needed, neither now nor after going back to 0.6.1.
+Go through [the steps](#up), with the servers in any order. 0.6.1 itself has neither `/readyz` nor a `check` of the database, and the steps ask it for neither. No setting has to change, nobody signs in again, and no `baseline` is needed, neither now nor after going back to 0.6.1.
 **Going back is possible until a machine's account first says where it may be used,** as below.
 
 **0.7 is the first version that can run beside a newer one with something new in it.** It passes over [lines of a later version](peers.md#lines-of-a-later-version), and an account's new field starts no
 wait. **0.6.1 can do neither:** it waits for a new `baseline` after a newer version gave an account a field that it doesn't know, and doesn't start on a database with a newer line. So upgrade every
 server to 0.7 before any goes further. 0.7 holds back what's new until then: [Versions that work together](#versions-that-work-together).
+
+**From 0.7.0-rc.1,** the same steps apply, in both directions and at any time. Take `backchannel_logout_uri` out of the configuration to go back, since neither version knows it. Whoever is signed out while an older version runs alone is told to the apps once this
+one runs again, within 3 days.
 
 Only an app that strays from the standards may notice something:
 
@@ -297,7 +321,7 @@ Only an app that strays from the standards may notice something:
 
 **Once every server has 0.7,** a new or changed account of a machine must say both, and the portal, `/line` and `approve` refuse one that doesn't, also [in a `baseline`](peers.md#waiting-for-a-baseline). Before that none can, and the form and `approve` name the servers to upgrade. A new secret ends within 400 days in either case.
 
-**The first such account ends the way back to 0.6.1,** which can't read it, and doesn't start on that database. `symbolon check` then says `going back: NOT POSSIBLE`. So change machines' accounts only once you won't go back. Then, for each one that's named:
+**The first such account ends the way back to 0.6.1,** which can't read it, and doesn't start on that database. `symbolon check` then says `going back: NOT POSSIBLE to 0.6`. 0.7.0-rc.1 can still use it. So change machines' accounts only once you won't go back. Then, for each one that's named:
 
 1. If a proxy is in front, make sure that it's in `trusted_proxies`. The event `app_opened` has the address that the machine calls from, as symbolon sees it.
 2. Make a secret for each server that the machine uses, with `symbolon keygen secret`, and add them to the account in the portal, each with its server. Fill in where it calls from.
@@ -423,6 +447,7 @@ Scrape `/metrics` on the internal port. `/healthz` there says whether the databa
 | `symbolon_build_info{version}` | The version that runs |
 | `symbolon_config_info{sha256}` | The configuration it loaded. Compare it with `sha256sum config.toml` of what was deployed |
 | `symbolon_signing_key_info{kid,alg}` | Each signing key it loaded |
+| `symbolon_logouts_total{app,result}` | What came of telling an app that a sign-in ended: `taken`, `failed` for each attempt that wasn't, or `missed` once symbolon gave up |
 | `symbolon_events_total{event}` | Security events since the start. Each is also a JSON log line with the account's ID and the client's address |
 | `symbolon_machine_secret_expires_timestamp_seconds{account}` | When the machine's last secret for this server ends. Not there if all its secrets are for others |
 | `symbolon_machine_secret_used_timestamp_seconds{account,secret}` | When the secret was last traded for a token at this server, or 0 if never. `secret` is its short name, the first 12 characters of its hash, as in the portal and the events |
@@ -452,6 +477,7 @@ Alert on any increase of these events:
 | `refresh_reused` | An app's refresh token was used twice: it was copied, or the app lost an answer (see below) |
 | `code_replayed` | A code was used twice |
 | `proof_replayed` | Something an app signed, to prove itself or a key, arrived twice: it was copied, or the app sends the same one again |
+| `logout_missed` | An app wasn't told in 3 days that someone's sign-in ended, or that all did if there's no `sid`. End their session at the app itself. Before that, `symbolon_logouts_total` counts `failed` |
 | `machine_refused` | A machine got no token. The log has the secret's short name if it's one of the account's, and the reason: `unknown`, `ended`, `for_another_server` or `from_another_address`, which are a machine that's set up wrong, a thief, or for `unknown` someone who guesses at its name, or [`too_many_tokens`](#known-limits). The machine is told only the last. An attempt that names no machine counts as `machine_unknown`, which needs no alert: anyone can make one up |
 | `line_refused` | Someone tried a whole line that's expired, used, forged or out of order. Text that isn't a line counts as `line_malformed`, which needs no alert: anyone can send it |
 | `peer_refused` | Something that isn't one of the other servers talks to this one as if it were, or one of them sends what no honest one would |
@@ -530,8 +556,8 @@ standard library has SLH-DSA: as of 1.27 it has only ML-DSA. It then comes as a 
 
 ## Known limits
 
-- **Signing out or blocking doesn't reach into apps.** symbolon's tokens end at once, but an app with its own session keeps it
-  until it next renews. Choose apps that renew, or short sessions in them.
+- **Signing out or blocking reaches into an app only if the app takes part.** symbolon's tokens end at once, but an app with its own session keeps it
+  until it next renews, unless it has a [`backchannel_logout_uri`](#apps-with-sessions-of-their-own). For any other, choose apps that renew, or short sessions in them.
 - **Machines' tokens are bearer tokens,** and machines prove themselves with a secret. Whoever steals a token can use it for up to 10 minutes, from any address: the account's list counts when the token is made, not when an app asks about it. After a
   change of that list, tokens from before go on until they end. A block ends them at once.
 - **A machine gets no more than 100 tokens at once,** or what `machine_tokens` says, on each server. One that asks for a token for each call should keep it for its 10 minutes, or revoke it at `/oauth/revoke`.
@@ -555,8 +581,7 @@ standard library has SLH-DSA: as of 1.27 it has only ML-DSA. It then comes as a 
 
 | Idea | Why it waits |
 | --- | --- |
-| Telling apps of a sign-out (back-channel logout) | Few self-hosted apps support it, and it's a lot of code |
-| Keys in place of secrets for machines, and bound tokens | The same, at the apps that would check them |
+| Keys in place of secrets for machines, and bound tokens | Few apps would check them, and it's a lot of code |
 | Keys in an HSM or TPM | It needs cgo and drivers. It stops a key from being copied, not from being used by whoever has the host |
 
 ### Decided against
