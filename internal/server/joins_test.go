@@ -678,8 +678,8 @@ func TestBrokenJoinsStopNoBlock(t *testing.T) {
 		"a header with more":  {"", [2]config.Beta{{DeviceHeader: "Cookie"}, {DeviceHeader: "Origin"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel() // some wait for what never ends
 			sites, talk := linked(t, 2, func(i int, c *config.Config) { c.Beta = tt.betas[i] })
+			t.Parallel() // some wait for what never ends. Servers must start one after another
 			_, adaKey := sites[0].admin(t)
 			_, benKey := sites[0].member(t, "ben@example.com")
 			talk()
