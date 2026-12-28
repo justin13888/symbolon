@@ -47,8 +47,8 @@ type Server struct {
 	peers  *peers.Peers
 	apps   *provider.Provider
 	events *telemetry.Recorder
-	// failed is why the trail took nothing the last time, so that the log says it once.
-	failed error
+	// failed is what kept the trail from taking anything the last time, so that the log says each once.
+	failed telemetry.Event
 }
 
 // New opens the database and prepares the handlers.
@@ -312,16 +312,19 @@ func (s *Server) write(ctx context.Context, last bool) {
 	if ctx.Err() != nil {
 		return
 	}
-	if err != nil && s.failed == nil {
-		event := telemetry.TrailFailed
-		if errors.Is(err, store.ErrTrailFull) {
-			event = telemetry.TrailFull
-		}
+	var event telemetry.Event
+	switch {
+	case errors.Is(err, store.ErrTrailFull):
+		event = telemetry.TrailFull
+	case err != nil:
+		event = telemetry.TrailFailed
+	case len(entries) == 0:
+		return // which says nothing about the next
+	}
+	if event != "" && event != s.failed {
 		s.events.Record(ctx, event, "error", err)
 	}
-	if err != nil || len(entries) > 0 {
-		s.failed = err
-	}
+	s.failed = event
 }
 
 // purge deletes what has expired, every minute.

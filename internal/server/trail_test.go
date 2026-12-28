@@ -540,7 +540,12 @@ func TestTrailKeepsNobodyOut(t *testing.T) {
 	find(t, all, "signed_in", func(e trail.Entry) bool { return e.Session == first })
 	find(t, all, "trail_failed", always)
 
-	s.config.Trail.Entries = s.next(t) + 2
+	room := s.next(t) + 2
+	s.write(t, "CREATE TRIGGER broken BEFORE INSERT ON trail BEGIN SELECT raise(ABORT, 'the disk is full'); END")
+	signIn("while it can't be written again")
+	s.Server.write(t.Context(), false)
+	s.write(t, "DROP TRIGGER broken")
+	s.config.Trail.Entries = room // so it's full right after it failed
 	for i := range 4 {
 		signIn("when it's full")
 		s.Server.write(t.Context(), i == 3)
