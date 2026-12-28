@@ -64,12 +64,11 @@ func (s *Store) AnswerJoin(ctx context.Context, session, person, portal, own, va
 	return answer, s.SaveJoin(ctx, session, Join{Server: portal, Mark: Mark(person, portal, own, value, answer)})
 }
 
-// SaveJoin stores an end for the device that a session is on. That has one for each Server, so a new one takes the place of the last. A
-// certificate is no portal's end, so that column has the time of the sign-in that showed it.
+// SaveJoin stores an end for the device that a session is on. That has one for each Server, so a new one takes the place of the last.
 func (s *Store) SaveJoin(ctx context.Context, session string, j Join) error {
 	ctx, cancel := context.WithTimeout(ctx, joinsWait)
 	defer cancel()
-	return one(s.db.ExecContext(ctx, "REPLACE INTO joins (device, server, portal, mark) SELECT device, ?1, CASE ?1 WHEN '' THEN created ELSE ?2 END, ?3 FROM sessions WHERE id = ?4 AND device <> ''",
+	return one(s.db.ExecContext(ctx, "REPLACE INTO joins (device, server, portal, signed_in, mark) SELECT device, ?, ?, created, ? FROM sessions WHERE id = ? AND device <> ''",
 		j.Server, j.Portal, j.Mark, session))
 }
 
@@ -83,8 +82,8 @@ func (s *Store) Joins(ctx context.Context, joins, certificates bool) ([]Join, er
 	defer cancel()
 	return query(ctx, s.read, func(rows *sql.Rows, j *Join) error {
 		return rows.Scan(&j.Device, &j.Person, &j.Server, &j.Portal, &j.Mark)
-	}, `SELECT id, person, server, server <> '' AND portal, mark FROM joins JOIN devices ON id = device
-		WHERE mark <> '' AND CASE server WHEN '' THEN ? AND expires = portal + ? ELSE ? END`, certificates, CookieLifetime.Milliseconds(), joins)
+	}, `SELECT id, person, server, portal, mark FROM joins JOIN devices ON id = device
+		WHERE mark <> '' AND CASE server WHEN '' THEN ? AND expires = signed_in + ? ELSE ? END`, certificates, CookieLifetime.Milliseconds(), joins)
 }
 
 // ForgetJoins deletes the ends of joins, the marks of certificates, both or nothing, also those that other servers told.

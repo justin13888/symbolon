@@ -501,7 +501,7 @@ func TestHostileServerJoinsNothing(t *testing.T) {
 		}
 	}
 	// Its peers do tell it of certificates. It says that all of its own sign-ins are with Ada's.
-	hostile.write(t, "ATTACH '"+first.config.Database+"' AS first; REPLACE INTO joins SELECT id, '', expires - 400 * 86400000, (SELECT mark FROM first.joins WHERE server = '') FROM devices")
+	hostile.write(t, "ATTACH '"+first.config.Database+"' AS first; REPLACE INTO joins SELECT id, '', 0, expires - 400 * 86400000, (SELECT mark FROM first.joins WHERE server = '') FROM devices")
 	talk()
 	if after, _ := json.Marshal(honest()); string(after) != string(before) {
 		t.Errorf("what others recorded was\n%s\nand is\n%s", before, after)
@@ -536,7 +536,7 @@ func TestClaimOfBothLinksJoinsNoOthers(t *testing.T) {
 	ada.signIn(testkit.Other, key)
 	other.signIn(testkit.Third, key)
 	ada.joins(auth2, key)
-	hostile.write(t, "ATTACH '"+sites[2].config.Database+"' AS third; REPLACE INTO joins SELECT id, '', expires - 400 * 86400000, (SELECT mark FROM third.joins WHERE mark <> '') FROM devices")
+	hostile.write(t, "ATTACH '"+sites[2].config.Database+"' AS third; REPLACE INTO joins SELECT id, '', 0, expires - 400 * 86400000, (SELECT mark FROM third.joins WHERE mark <> '') FROM devices")
 	talk()
 	if got := browsers(ada.portal().Sessions); !slices.Equal(got, []string{"account.example.com auth2.example.com?", "auth3.example.com?"}) {
 		t.Errorf("the portal shows %q", got)
@@ -782,7 +782,7 @@ func TestBrokenJoinsStopNoBlock(t *testing.T) {
 	}{
 		"no table":            {"DROP TABLE joins", [2]config.Beta{on, on}},
 		"another table":       {"ALTER TABLE joins RENAME COLUMN mark TO other", [2]config.Beta{on, on}},
-		"one without an end":  {"DROP TABLE joins; CREATE VIEW joins AS " + endless + "CAST(i AS TEXT) AS device, '' AS server, 0 AS portal, 'x' AS mark FROM n", [2]config.Beta{on, on}},
+		"one without an end":  {"DROP TABLE joins; CREATE VIEW joins AS " + endless + "CAST(i AS TEXT) AS device, '' AS server, 0 AS portal, 0 AS signed_in, 'x' AS mark FROM n", [2]config.Beta{on, on}},
 		"no change is taken":  {"CREATE TRIGGER a BEFORE INSERT ON joins BEGIN SELECT RAISE(ABORT, 'no'); END; CREATE TRIGGER b BEFORE DELETE ON joins BEGIN SELECT RAISE(ABORT, 'no'); END", [2]config.Beta{on, on}},
 		"a change never ends": {"CREATE TABLE more (i); CREATE TRIGGER a BEFORE INSERT ON joins BEGIN INSERT INTO more SELECT count(*) FROM (" + endless + "i FROM n); END", [2]config.Beta{on, on}},
 		"too much to say":     {"UPDATE joins SET mark = hex(zeroblob(2000000))", [2]config.Beta{on, on}},

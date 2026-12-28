@@ -6,6 +6,8 @@ CREATE TABLE joins (
   server TEXT NOT NULL,
   -- Whether this is the portal's end. Only that one knows which two belong together.
   portal INTEGER NOT NULL,
+  -- When the sign-in was that recorded this. A certificate counts only from the device's last one.
+  signed_in INTEGER NOT NULL,
   -- The same at both ends, or for the same certificate and person. Empty for none.
   mark   TEXT NOT NULL,
   PRIMARY KEY (device, server)
