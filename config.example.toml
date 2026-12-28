@@ -51,6 +51,15 @@ key = "symbolon-public-v1.…"
 # The URL of its portal. Leave it out if it has none: then it also hears nothing of who is signed in here.
 portal = "https://account2.example.com"
 
+# Beta: show one browser as one device at every server. It's off unless you take the # from [beta] and a setting. It never decides who gets in.
+# docs/deployment.md has both ways.
+# [beta]
+# The header in which the proxy names the SHA-256 of the browser's client certificate, in hex. It counts only from trusted_proxies, which must
+# take it out of what browsers send, or anyone can claim any certificate.
+# device_header = "X-Client-Cert-SHA256"
+# Let people join their devices from the portal, by a passkey at both servers.
+# device_join = true
+
 # An app with every protection: it signs in with a key, pushes its requests, and binds its tokens to a key (DPoP).
 [[app]]
 id = "notes"

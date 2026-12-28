@@ -77,6 +77,35 @@ A passkey confirms a new name, so that nobody with an open page can give their o
 They still need a passkey to sign in, so a sign-in that you don't know is somebody else's even on a device that you do.
 On another server, ending a device ends what this one has heard of. A sign-in from the last moment shows up again, to be ended too.
 
+### One device at several servers (beta)
+
+**This is beta: off unless `[beta]` is configured, and named at every start.** It only shows things. Who gets in or stays out is the same with it and without, and its settings may change in any release. There are two ways, which work alone or together:
+
+| Setting | The portal shows as one device | It takes |
+| --- | --- | --- |
+| `device_header = "X-Client-Cert-SHA256"` | Sign-ins with the same client certificate | A proxy that asks browsers for one, at each server |
+| `device_join = true` | What the person joined with "Join" under "Devices" | Being signed in on that browser at both, and a passkey at both. Each server is joined by itself, the portal's own sign-in page too |
+
+Set it on the portal's server, and on each server whose sign-ins it should recognise. Each place under a device keeps an "End" of its own. A place that only another server vouches for says so: a server can lie about its own sign-ins, but
+[not about anyone else's](peers.md#who-can-do-what).
+
+**The proxy must take the header out of what browsers send,** and set it itself on every request. symbolon believes it from every address in `trusted_proxies` and from no other, so a proxy that lets it through lets anyone pass for the device of another certificate,
+though only among the sign-ins of the account whose passkey they have. A request with the header twice, or with something else than a SHA-256 in hex, has no certificate. In Caddy, `header_up` replaces what the browser sent:
+
+```caddy
+reverse_proxy symbolon:8080 {
+	header_up X-Client-Cert-SHA256 {http.request.tls.client.fingerprint}
+}
+```
+
+In HAProxy it's `http-request set-header X-Client-Cert-SHA256 %[ssl_c_der,sha2(256),hex]`. nginx's `$ssl_client_fingerprint` is a SHA-1, which symbolon doesn't take.
+
+- A renewed certificate makes another device, from the next sign-in on. Whoever copies a certificate and its key passes for its device.
+- A join lasts as long as both devices do. Joining the same two places again replaces it. Cleared cookies end it.
+- Two portals can't be joined with each other, but a certificate is recognised at both.
+
+**To turn it off,** take `[beta]` out. The portal then shows each place on its own again, and nothing needs what's left in the database.
+
 ### When something fails
 
 | What fails | What happens |
@@ -329,7 +358,7 @@ Go through [the steps](#up), with the servers in any order. 0.6.1 itself has nei
 wait. **0.6.1 can do neither:** it waits for a new `baseline` after a newer version gave an account a field that it doesn't know, and doesn't start on a database with a newer line. So upgrade every
 server to 0.7 before any goes further. 0.7 holds back what's new until then: [Versions that work together](#versions-that-work-together).
 
-**From 0.7.0-rc.1,** the same steps apply, in both directions and at any time. It leaves [devices](#devices) and their names as they are, and neither shows nor makes any. Take `backchannel_logout_uri` out of the configuration to go back, since neither version knows it. Whoever is signed out while an older version runs alone is told to the apps once this
+**From 0.7.0-rc.1,** the same steps apply, in both directions and at any time. It leaves [devices](#devices) and their names as they are, and neither shows nor makes any. Take `backchannel_logout_uri` and [`[beta]`](#one-device-at-several-servers-beta) out of the configuration to go back, since neither version knows them. Whoever is signed out while an older version runs alone is told to the apps once this
 one runs again, within 3 days.
 
 Only an app that strays from the standards may notice something:

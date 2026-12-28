@@ -173,7 +173,7 @@ field and leaves that account alone.
 ### Which servers get a portal
 
 **One portal, on the server you trust most, is right when the others are more exposed.** The approver has to believe a portal in who is behind what it shows: whose a new passkey is, and which admin asked for a change. No signature helps there. A server
-without `[portal]` is never asked. All that's ever signed of what it says are IDs: of its wait (below), and of blocks when an admin lifts them. Each has 26 letters and digits, and is shown to nobody. It hears nothing of who is signed in at the others, and can't end a single session there.
+without `[portal]` is never asked. All that's ever signed of what it says are IDs: of its wait (below), and of blocks when an admin lifts them. Each has 26 letters and digits, and is shown to nobody. It hears nothing of who is signed in at the others, or on what device, and can't end a single session there.
 
 The price: while that one portal is down, nobody can change an account, add a passkey or lift a block. Signing in goes on everywhere. Servers that you trust alike can each have one, and then any of them will do.
 
@@ -214,6 +214,8 @@ blocked stays.
 | It lies about its version, or about what it can read | Hold back what's new, until it's taken out of the list | A change that needs nothing new asks for none of that. Saying that it can read everything only means that it ignores a part itself |
 | It says that the approver, or itself, can't read a change | Hold back what waits on it, or a `baseline`, until it's left out | Only the line key's own lines can stop the command for all |
 | It has its sessions carry a message, or its wait a strange ID | Nothing | A browser's name is one that we know, an app one that the account may use, and the IDs of a wait and a device have one form |
+| It claims that its sign-ins are on someone else's device, by its ID, certificate or join ([beta](deployment.md#one-device-at-several-servers-beta)) | Have its own sign-ins shown under a device of the same person, as its word | A portal compares each claim with what its own server recorded, so it joins nothing that others saw. A certificate is told as a hash for one person, and a join only to the server whose portal asked |
+| It sends someone a link to join devices, or passes one on (beta) | Nothing | Both ends need the same person's passkey. The two match only for one start, in the browser and at the portal where it began, within a minute |
 | It's the server chosen for a `baseline` | Add an account or passkey, if an admin says yes to a difference that they shouldn't | What another server doesn't have, or has otherwise, is asked by itself |
 | It floods the others | Use the space for 16 blocks an account, hide a real one among them, and keep a fifth of a processor busy | "And more" keeps the account blocked until an admin lifts that too. A message has at most 2 MiB and 40,000 commas, so it can't fill the memory. A server handles one call at a time from each other one, which then waits four times as long as that took, and checks no more signatures after one of our version that's wrong. It keeps 64 lines that only a later version can read, and none that the line key didn't sign |
 | It holds all the connections it can | Use its own 4 places, and otherwise what a stranger can (below) | Each server has places of its own, and a connection ends after 20 seconds |
