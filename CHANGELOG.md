@@ -60,7 +60,7 @@ Going back to 0.7.0-rc.1 is always possible, but it lets in no machine that has 
 - **An app that signs someone in without a page (`prompt=none`) gets no more than pages have shown them.** If it asks for a scope that it hadn't asked for since they last used their passkey, such as `email`, it gets `login_required`, and its usual sign-in
   then shows the page. Before, it got everything. Sign-ins from 0.6.1 and 0.7.0-rc.1 count, so after the upgrade nobody sees a page for what their app already has. An app that always asks for more this way than on the page needs that page once
   for each new sign-in. It avoids that by asking for all of it at first.
-- **Every redirect is a 303,** as FAPI 2.0 and RFC 9700 advise, and no longer a 302. Browsers do the same with both. A script that compares the number needs the new one.
+- **Every redirect on the public hosts is a 303,** as FAPI 2.0 and RFC 9700 advise, and no longer a 302. Browsers do the same with both. A script that compares the number needs the new one.
 - **Releases** need an approval, and an image is signed only if a second build gives the same binary. Their notes say how many lines there are to audit.
 - **The OpenID Foundation's test suite** ran on this version, and anyone can [repeat that with one command](https://github.com/justin13888/symbolon/blob/master/docs/conformance.md#running-it).
 - **[What symbolon promises](https://github.com/justin13888/symbolon/blob/master/docs/goals.md)** is written down, with what each promise leaves out and the tests that try to break it.
