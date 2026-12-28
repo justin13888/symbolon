@@ -39,9 +39,9 @@ func TestTwoServersComeToTheSame(t *testing.T) {
 	if tables(t, a) != tables(t, b) {
 		t.Fatal("the tables differ")
 	}
-	kept := must[string](t)(b.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
-	must[string](t)(b.CreateSession(ctx, browser, "1", []byte("b"), "", false, "", hour))
-	must[string](t)(b.CreateSession(ctx, browser, "2", []byte("d"), "", false, "", hour))
+	kept := must[Session](t)(b.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Length: hour})).ID
+	must[Session](t)(b.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("b"), Length: hour}))
+	must[Session](t)(b.CreateSession(ctx, SignIn{Browser: browser, Person: "2", Passkey: []byte("d"), Length: hour}))
 	// Each changes something while they don't talk.
 	check(t, a.RemovePasskey(ctx, "1", []byte("b")), nil)
 	check(t, b.RemovePasskey(ctx, "1", []byte("c")), nil)
@@ -66,8 +66,8 @@ func TestShortBlockEndsSessionsElsewhere(t *testing.T) {
 	addPasskeys(t, a, "1", "a")
 	addPasskeys(t, a, "2", "b")
 	tell(t, a, b)
-	must[string](t)(b.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
-	kept := must[string](t)(b.CreateSession(ctx, browser, "2", []byte("b"), "", false, "", hour))
+	must[Session](t)(b.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Length: hour}))
+	kept := must[Session](t)(b.CreateSession(ctx, SignIn{Browser: browser, Person: "2", Passkey: []byte("b"), Length: hour})).ID
 	token := must[string](t)(b.CreateMachineToken(ctx, "3", testkit.Accounts()[2].Secrets[0].Hash, "notes", hour, 100))
 	for _, id := range []string{"1", "3"} {
 		check(t, a.Block(ctx, id), nil)
@@ -80,7 +80,7 @@ func TestShortBlockEndsSessionsElsewhere(t *testing.T) {
 	_, _, err := b.MachineToken(ctx, token, "notes", "auth.example.com")
 	check(t, err, ErrNotFound)
 	// What they start afterwards stays when the same facts come again.
-	must[string](t)(b.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
+	must[Session](t)(b.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Length: hour}))
 	tell(t, a, b)
 	if live(t, b) != 2 {
 		t.Error("an old block ended a new session")
@@ -104,11 +104,11 @@ func TestBlockedPersonCantReturn(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
 	check(t, s.Block(ctx, "1"), nil)
-	_, err := s.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour)
+	_, err := s.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Length: hour})
 	check(t, err, ErrBlocked)
 	check(t, s.SuggestPasskey(ctx, testkit.FakePasskey("1", "b"), Permit{Passkey: []byte("a")}), ErrBlocked)
 	unblock(t, s, "1")
-	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
+	must[Session](t)(s.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Length: hour}))
 }
 
 func TestEnterRefuses(t *testing.T) {
@@ -353,7 +353,7 @@ func TestWaitForABaseline(t *testing.T) {
 	portal, replica := meddled(t)
 	ctx := t.Context()
 	before := tables(t, portal)
-	session := must[string](t)(portal.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
+	session := must[Session](t)(portal.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Length: hour})).ID
 
 	// Old facts from elsewhere bring nothing back.
 	hostile := openSeeded(t)
@@ -506,8 +506,8 @@ func TestSessionsElsewhere(t *testing.T) {
 		t.Errorf("still asking for %v", got)
 	}
 
-	mine := must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
-	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
+	mine := must[Session](t)(s.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Length: hour})).ID
+	must[Session](t)(s.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Length: hour}))
 	check(t, s.EndSessions(ctx, []string{mine, "unknown"}), nil)
 	if live(t, s) != 1 {
 		t.Errorf("%d sessions left", live(t, s))

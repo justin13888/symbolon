@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"path"
 	"strings"
-	"time"
 
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/passkey"
@@ -163,8 +162,6 @@ func (w *watched) WriteHeader(status int) {
 const (
 	// The __Host- prefix stops other subdomains from setting this cookie.
 	cookie = "__Host-browser"
-	// Each sign-in sets it again. Browsers allow no longer, and it must outlast every session.
-	cookieLifetime = 400 * 24 * time.Hour
 )
 
 // withBrowser gives each browser a random ID, which everything it starts is tied to.
@@ -172,7 +169,7 @@ func withBrowser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		remember := func(id string) {
 			http.SetCookie(w, &http.Cookie{
-				Name: cookie, Value: id, Path: "/", MaxAge: int(cookieLifetime.Seconds()),
+				Name: cookie, Value: id, Path: "/", MaxAge: int(store.CookieLifetime.Seconds()),
 				Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 			})
 		}

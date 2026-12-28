@@ -47,7 +47,7 @@ const (
 
 // migrations are applied in order. The first makes a new database, with as many steps as oldest. Only ever append, and only ever add to the
 // schema. TestStepsAreUnchanged pins each. One that an older version can't live with also sets metaOldest.
-var migrations = []string{schema, laterSchema, saysSchema, machinesSchema, logoutsSchema}
+var migrations = []string{schema, laterSchema, saysSchema, machinesSchema, logoutsSchema, devicesSchema}
 
 // latest is how many steps a database has had after all of them.
 var latest = oldest + len(migrations) - 1
@@ -76,6 +76,11 @@ var machinesSchema string
 //
 //go:embed logouts.sql
 var logoutsSchema string
+
+// devicesSchema is the twelfth.
+//
+//go:embed devices.sql
+var devicesSchema string
 
 // Store is the database. Its methods are safe for concurrent use, also by another process.
 type Store struct {
@@ -223,11 +228,19 @@ func within(ctx context.Context, db *sql.DB, options *sql.TxOptions, do func(*sq
 	return tx.Commit()
 }
 
-// Purge deletes everything that has expired, and portal sessions left idle.
+// Purge deletes everything that has expired, portal sessions left idle, and what's left of devices whose people are gone.
 func (s *Store) Purge(ctx context.Context) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		for _, table := range []string{"tokens", "machine_tokens", "requests", "grants", "sessions", "ceremonies", "pushed", "proofs", "pending", "invites"} {
+		for _, table := range []string{"tokens", "machine_tokens", "requests", "grants", "sessions", "ceremonies", "pushed", "proofs", "pending", "invites", "devices"} {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE expires <= ?", now()); err != nil { //nolint:gosec // fixed names
+				return err
+			}
+		}
+		for _, gone := range []string{
+			"DELETE FROM devices WHERE person NOT IN (SELECT id FROM accounts)",
+			"DELETE FROM cookies WHERE shared NOT IN (SELECT shared FROM devices)",
+		} {
+			if _, err := tx.ExecContext(ctx, gone); err != nil {
 				return err
 			}
 		}

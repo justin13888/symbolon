@@ -38,7 +38,7 @@ const (
 	// passkeys each for over 100 people. After a baseline, which is one line for all of them, it's about 700.
 	maxSize = 2 << 20
 	// maxCommas bounds how many things are in one, since a few bytes of JSON can take hundreds in memory. A refusal has two or three
-	// commas and a session about ten, so 500 sessions leave room for 10,000 refusals.
+	// commas and a session about twelve, so 500 sessions leave room for 10,000 refusals.
 	maxCommas = 40_000
 	// maxHash bounds the name of a server's facts, which is kept.
 	maxHash = 2 * sha256.Size
@@ -456,8 +456,11 @@ func (p *Peers) Status(ctx context.Context) ([]Status, error) {
 	return all, nil
 }
 
-// passkeyHash matches a store.PasskeyHash. A peer can't make people read text of its own there.
-var passkeyHash = regexp.MustCompile(`^[0-9a-f]{16}$`)
+// passkeyHash matches a store.PasskeyHash, and deviceID the ID of a device. A peer can't make people read text of its own there.
+var (
+	passkeyHash = regexp.MustCompile(`^[0-9a-f]{16}$`)
+	deviceID    = regexp.MustCompile(`^[A-Z2-7]{26}$`)
+)
 
 // plausible drops sessions the peer can't really have, and words of its own, so that it can't have people read any: a browser is
 // one that AgentName knows, and an app is one that a signed account may use.
@@ -471,6 +474,9 @@ func plausible(sessions []store.Session, known []accounts.Account) []store.Sessi
 		}
 		if !slices.Contains(agentNames, one.Agent) {
 			one.Agent = unknownAgent
+		}
+		if !deviceID.MatchString(one.Device) || one.Since <= 0 || one.Since > one.Created {
+			one.Device, one.Since = "", 0
 		}
 		said := one.Apps
 		one.Apps = slices.DeleteFunc(slices.Sorted(maps.Keys(known[i].Apps)), func(app string) bool { return !slices.Contains(said, app) })

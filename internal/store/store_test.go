@@ -103,7 +103,7 @@ func addPasskeys(t *testing.T, s *Store, person string, ids ...string) {
 func signIn(t *testing.T, s *Store, person, passkey string) (session, code string) {
 	t.Helper()
 	ctx := t.Context()
-	id := must[string](t)(s.CreateSession(ctx, browser, person, []byte(passkey), "agent", false, "", hour))
+	id := must[Session](t)(s.CreateSession(ctx, SignIn{Browser: browser, Person: person, Passkey: []byte(passkey), Agent: "agent", Length: hour})).ID
 	request := must[string](t)(s.CreateRequest(ctx, browser, "data"))
 	live := Session{ID: id, Person: person, Created: now()}
 	check(t, s.Continue(ctx, browser, request, "", live, "notes", []string{"openid"}, hour), nil)
@@ -160,10 +160,10 @@ func TestOldestSessionsMakeRoom(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
 	addPasskeys(t, s, "2", "b")
-	other := must[string](t)(s.CreateSession(ctx, browser, "2", []byte("b"), "", false, "", hour))
-	first := must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
+	other := must[Session](t)(s.CreateSession(ctx, SignIn{Browser: browser, Person: "2", Passkey: []byte("b"), Length: hour})).ID
+	first := must[Session](t)(s.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Length: hour})).ID
 	for range maxSessions {
-		must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
+		must[Session](t)(s.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Length: hour}))
 	}
 	var ids []string
 	for _, session := range must[[]Session](t)(s.Sessions(ctx)) {
@@ -377,7 +377,7 @@ func TestRequestBelongsToItsBrowser(t *testing.T) {
 	request := must[string](t)(s.CreateRequest(ctx, "attacker", "data"))
 	_, _, err := s.Request(ctx, browser, request)
 	check(t, err, ErrNotFound)
-	id := must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "", false, "", hour))
+	id := must[Session](t)(s.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Length: hour})).ID
 	check(t, s.Continue(ctx, browser, request, "", Session{ID: id, Person: "1", Created: now()}, "notes", nil, hour), ErrNotFound)
 }
 
@@ -400,8 +400,8 @@ func TestCeremony(t *testing.T) {
 func TestPurgeKeepsWhatIsLive(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
-	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "old", false, "", -hour))
-	must[string](t)(s.CreateSession(ctx, browser, "1", []byte("a"), "live", false, "", hour))
+	must[Session](t)(s.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Agent: "old", Length: -hour}))
+	must[Session](t)(s.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Agent: "live", Length: hour}))
 	check(t, s.Purge(ctx), nil)
 	if got := must[[]Session](t)(s.Sessions(ctx)); len(got) != 1 || got[0].Agent != "live" {
 		t.Errorf("got %+v", got)
@@ -641,6 +641,7 @@ func TestStepsAreUnchanged(t *testing.T) {
 		"92978e61ff648c98aafc9709451a287668c5b26262a2a9e11f8a3410cb700b96",
 		"42ed64897078b1fabb48f40fd6174509666534327b71367be653b3ad24e6a1ad",
 		"43ec3b45dd0199a0253137776ff3a010cd1bc8636e795424034b62feb5f4c332",
+		"0f0ab1662fbe0ec719be142efcbdc19a44949b7d2720133393aabaa4546f4f40",
 	}
 	if len(pinned) != len(migrations) || releases[len(releases)-1].steps != latest {
 		t.Fatalf("%d steps, of which %d are pinned, and %d are in releases", len(migrations), len(pinned), releases[len(releases)-1].steps)
@@ -727,9 +728,9 @@ func TestWrongDatabaseIsLeftAlone(t *testing.T) {
 		"one from 0.5":               {released(t, 6), ErrTooOld},
 		"one from 0.5 in use":        {"PRAGMA journal_mode = WAL; " + released(t, 6), ErrTooOld},
 		"another's with a 5":         {"CREATE TABLE notes (id); CREATE TABLE meta (key, value); PRAGMA user_version = 5", ErrForeign},
-		"one marked by a later one":  {all + "; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '12')", ErrTooNew},
-		"one marked, a column gone":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '12')", ErrTooNew},
-		"one marked, a table gone":   {all + "; DROP TABLE later; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '12')", ErrTooNew},
+		"one marked by a later one":  {all + "; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '13')", ErrTooNew},
+		"one marked, a column gone":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '13')", ErrTooNew},
+		"one marked, a table gone":   {all + "; DROP TABLE later; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '13')", ErrTooNew},
 		"another's with a meta":      {"CREATE TABLE meta (key, value); PRAGMA user_version = 99", ErrForeign},
 		"another's with another":     {"CREATE TABLE meta (id); PRAGMA user_version = 99", ErrForeign},
 		"a later one's":              {all + "; CREATE TABLE more (id); PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '9')", nil},
@@ -945,7 +946,7 @@ func TestTryChangesNothing(t *testing.T) {
 	old := from06(t, path)
 	before := must[[]byte](t)(os.ReadFile(path + "-wal"))
 	got := try(key)
-	if got.From != "0.6" || got.Back != "0.6" || got.Lost != "" || !got.Waits || !slices.Equal(got.Gains, []string{"later.text", "logouts.app", "logouts.expires", "logouts.next", "logouts.person", "logouts.session", "logouts.tries", "peers.reads", "peers.version", "secret_uses.account", "secret_uses.secret", "secret_uses.used", "visits.app", "visits.person", "visits.session"}) {
+	if got.From != "0.6" || got.Back != "0.6" || got.Lost != "" || !got.Waits || !slices.Equal(got.Gains, []string{"cookies.browser", "cookies.shared", "devices.created", "devices.expires", "devices.id", "devices.name", "devices.person", "devices.shared", "later.text", "logouts.app", "logouts.expires", "logouts.next", "logouts.person", "logouts.session", "logouts.tries", "peers.reads", "peers.version", "secret_uses.account", "secret_uses.secret", "secret_uses.used", "sessions.address", "sessions.device", "visits.app", "visits.person", "visits.session"}) {
 		t.Errorf("one from 0.6, with a passkey that nobody signed: %+v", got)
 	}
 	if steps := stepsOf(t, path); steps != 7 || !bytes.Equal(must[[]byte](t)(os.ReadFile(path+"-wal")), before) {
@@ -1120,5 +1121,147 @@ func TestSignInsFromBeforeCount(t *testing.T) {
 		if rows != want {
 			t.Errorf("%d rows in %s", rows, table)
 		}
+	}
+}
+
+// arrives signs someone in as the page does: the browser gets a new cookie. It returns that and the session.
+func arrives(t *testing.T, s *Store, cookie, person, passkey string) (string, Session) {
+	t.Helper()
+	shared := must[string](t)(s.Shared(t.Context(), cookie))
+	renewed := must[string](t)(s.RenewBrowser(t.Context(), cookie))
+	return renewed, must[Session](t)(s.CreateSession(t.Context(), SignIn{Browser: renewed, Shared: shared, Person: person, Passkey: []byte(passkey), Length: hour}))
+}
+
+func TestDeviceIsNeverGuessed(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	addPasskeys(t, s, "2", "b")
+	second, first := arrives(t, s, "first", "1", "a")
+	third, again := arrives(t, s, second, "1", "a")
+	if first.Device == "" || again.Device != first.Device || first.Since != first.Created || again.Since != first.Since {
+		t.Errorf("one browser: %+v and %+v", first, again)
+	}
+	seen := map[string]string{first.Device: "itself"}
+	other := func(what string, one Session) {
+		t.Helper()
+		if was, known := seen[one.Device]; known || one.Device == "" || one.Since != one.Created {
+			t.Errorf("%s has the device of %q: %+v", what, was, one)
+		}
+		seen[one.Device] = what
+	}
+	_, before := arrives(t, s, "first", "1", "a")
+	other("a copy of the cookie from before the first sign-in", before)
+	_, stale := arrives(t, s, second, "1", "a")
+	other("a copy from before the last one", stale)
+	_, ben := arrives(t, s, third, "2", "b")
+	other("someone else in the same browser", ben)
+	_, stranger := arrives(t, s, "another", "1", "a")
+	other("another browser", stranger)
+
+	// An older version makes sessions without a device, and renews the cookie alone.
+	fourth, _ := arrives(t, s, "swapped", "1", "a")
+	_, err := s.db.ExecContext(ctx, "UPDATE sessions SET browser = ? WHERE browser = ?", hash("renewed by it"), hash(fourth))
+	check(t, err, nil)
+	_, err = s.db.ExecContext(ctx, `INSERT INTO sessions (id, browser, portal, person, passkey, agent, created, used, reusable, expires, request)
+		VALUES ('old', ?, 0, '1', CAST('a' AS BLOB), 'agent', 1, 1, ?2, ?2, '')`, hash("renewed by it"), now()+1e6)
+	check(t, err, nil)
+	_, after := arrives(t, s, "renewed by it", "1", "a")
+	if after.Since != after.Created {
+		t.Errorf("a cookie that an older version made is joined to a device: %+v", after)
+	}
+	for _, one := range must[[]Session](t)(s.Sessions(ctx)) {
+		if one.ID == "old" && (one.Device != "" || one.Since != 0) {
+			t.Errorf("an older version's session: %+v", one)
+		}
+	}
+	check(t, s.EndDevice(ctx, "1", ""), ErrNotFound) // or it would end all of those
+}
+
+// Both tabs' answers were checked before either renewed the cookie. The browser keeps whichever cookie came last.
+func TestTwoTabsAreOneDevice(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	for _, cookie := range []string{"new", "known"} {
+		if cookie == "known" {
+			cookie, _ = arrives(t, s, cookie, "1", "a")
+		}
+		shared := [2]string{must[string](t)(s.Shared(ctx, cookie)), must[string](t)(s.Shared(ctx, cookie))}
+		seen := map[string]bool{}
+		for _, one := range shared {
+			renewed := must[string](t)(s.RenewBrowser(ctx, cookie))
+			made := must[Session](t)(s.CreateSession(ctx, SignIn{Browser: renewed, Shared: one, Person: "1", Passkey: []byte("a"), Length: hour}))
+			_, next := arrives(t, s, renewed, "1", "a")
+			seen[made.Device], seen[next.Device] = true, true
+		}
+		if len(seen) != 1 {
+			t.Errorf("%d devices", len(seen))
+		}
+	}
+}
+
+func TestEndingADevice(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	addPasskeys(t, s, "2", "b")
+	cookie, ada := arrives(t, s, "shared", "1", "a")
+	cookie, second := arrives(t, s, cookie, "1", "a")
+	cookie, ben := arrives(t, s, cookie, "2", "b")
+	_, elsewhere := arrives(t, s, "elsewhere", "1", "a")
+	check(t, s.RenameDevice(ctx, "2", ada.Device, "Mine"), ErrNotFound)
+	check(t, s.EndDevice(ctx, "2", ada.Device), ErrNotFound)
+	request := must[string](t)(s.CreateRequest(ctx, cookie, "data"))
+	check(t, s.Continue(ctx, cookie, request, "", second, "notes", nil, hour), nil)
+	check(t, s.SaveCode(ctx, request, "code"), nil)
+	check(t, s.RenameDevice(ctx, "1", ada.Device, "Desk"), nil)
+	check(t, s.EndDevice(ctx, "1", ada.Device), nil)
+	_, _, _, err := s.Redeem(ctx, "code", "notes")
+	check(t, err, ErrNotFound)
+	left := must[[]Session](t)(s.Sessions(ctx))
+	if len(left) != 2 || left[0].ID != elsewhere.ID || left[1].ID != ben.ID {
+		t.Errorf("left: %+v", left)
+	}
+	if _, back := arrives(t, s, cookie, "1", "a"); back.Device != ada.Device {
+		t.Error("the device is forgotten")
+	}
+	if all := must[[]Session](t)(s.Sessions(ctx)); all[0].Name != "Desk" {
+		t.Errorf("its name is %q", all[0].Name)
+	}
+}
+
+func TestDevicesAreForgotten(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	addPasskeys(t, s, "2", "b")
+	held := func() (devices, cookies int) {
+		t.Helper()
+		check(t, s.Purge(ctx), nil)
+		check(t, s.read.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM devices), (SELECT count(*) FROM cookies)").Scan(&devices, &cookies), nil)
+		return devices, cookies
+	}
+	cookie, first := arrives(t, s, "shared", "1", "a")
+	arrives(t, s, cookie, "2", "b")
+	// Long after every session has ended, but not after the cookie has.
+	_, err := s.db.ExecContext(ctx, "UPDATE sessions SET expires = 0; UPDATE devices SET expires = expires - ?", (CookieLifetime - hour).Milliseconds())
+	check(t, err, nil)
+	if devices, cookies := held(); devices != 2 || cookies != 1 {
+		t.Errorf("%d devices and %d cookies are kept", devices, cookies)
+	}
+	enter(t, s, facts.Line{Purpose: facts.RemoveAccount, Who: "2"})
+	if devices, cookies := held(); devices != 1 || cookies != 1 {
+		t.Errorf("without one of its people, %d devices and %d cookies are kept", devices, cookies)
+	}
+	_, err = s.db.ExecContext(ctx, "UPDATE devices SET expires = ?", now())
+	check(t, err, nil)
+	if devices, cookies := held(); devices != 0 || cookies != 0 {
+		t.Errorf("%d devices and %d cookies are left", devices, cookies)
+	}
+	for i := range maxDevices + 1 {
+		arrives(t, s, fmt.Sprint(i), "1", "a")
+	}
+	if devices, cookies := held(); devices != maxDevices || cookies != maxDevices {
+		t.Errorf("%d devices and %d cookies", devices, cookies)
+	}
+	if _, back := arrives(t, s, cookie, "1", "a"); back.Device == first.Device {
+		t.Error("it came back")
 	}
 }

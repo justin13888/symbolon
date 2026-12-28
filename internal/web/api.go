@@ -94,6 +94,10 @@ type Opened = OfSession
 
 // startSession checks a sign-in answer and starts a session with it.
 func (s *Server) startSession(ctx context.Context, in SignInAnswer, agent string, portal bool) (*Opened, error) {
+	shared, err := s.Store.Shared(ctx, browser(ctx))
+	if err != nil {
+		return nil, err
+	}
 	person, key, err := s.Passkeys.Check(ctx, browser(ctx), signInFor(in.Request), in.ID, in.Answer)
 	if err != nil {
 		return nil, err
@@ -102,12 +106,19 @@ func (s *Server) startSession(ctx context.Context, in SignInAnswer, agent string
 	if err != nil {
 		return nil, err
 	}
-	id, err := s.Store.CreateSession(ctx, renewed, person.ID, key, peers.AgentName(agent), portal, in.Request, time.Duration(s.Config.Session))
+	from := ""
+	if client := telemetry.Client(ctx); client.IsValid() {
+		from = client.String()
+	}
+	made, err := s.Store.CreateSession(ctx, store.SignIn{
+		Browser: renewed, Shared: shared, Person: person.ID, Passkey: key, Agent: peers.AgentName(agent), Address: from, Portal: portal,
+		Request: in.Request, Length: time.Duration(s.Config.Session),
+	})
 	if err != nil {
 		return nil, err
 	}
-	s.Events.Record(ctx, telemetry.SignedIn, "person", person.ID, "portal", portal)
-	return &Opened{id}, nil
+	s.Events.Record(ctx, telemetry.SignedIn, "person", person.ID, "portal", portal, "device", made.Device, "new_device", made.Since == made.Created)
+	return &Opened{made.ID}, nil
 }
 
 // signOut ends every session of one person in this browser.

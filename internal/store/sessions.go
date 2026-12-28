@@ -27,6 +27,14 @@ type Session struct {
 	Reusable int64    `json:"reusable"`
 	Expires  int64    `json:"expires"`
 	Apps     []string `json:"apps"`
+	// Device is this person's ID for the browser, and Since when they first signed in there. Both are empty if an older version made the
+	// session, which then belongs to no device.
+	Device string `json:"device,omitempty"`
+	Since  int64  `json:"since,omitempty"`
+	// Name is what they call the device, for them alone.
+	Name string `json:"-"`
+	// Address is where the sign-in came from. It stays on this server.
+	Address string `json:"-"`
 }
 
 // PasskeyHash names a passkey. An ID can be so long that a few hundred sessions with it wouldn't fit in another server's answer.
@@ -40,6 +48,7 @@ func (s *Store) RenewBrowser(ctx context.Context, old string) (string, error) {
 			"UPDATE sessions SET browser = ? WHERE browser = ?",
 			"UPDATE requests SET browser = ? WHERE browser = ?",
 			"UPDATE ceremonies SET browser = ? WHERE browser = ?",
+			"UPDATE cookies SET browser = ? WHERE browser = ?",
 		} {
 			if _, err := tx.ExecContext(ctx, move, hash(id), hash(old)); err != nil {
 				return err
@@ -49,20 +58,37 @@ func (s *Store) RenewBrowser(ctx context.Context, old string) (string, error) {
 	})
 }
 
-// CreateSession records that person used a passkey in a browser. request is the one whose prompt they answered, or empty.
-func (s *Store) CreateSession(ctx context.Context, browser, person string, passkey []byte, agent string, portal bool, request string, length time.Duration) (string, error) {
-	id, created := rand.Text(), now()
-	expires := created + length.Milliseconds()
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+// SignIn is one use of a passkey in a browser, as Session has it.
+type SignIn struct {
+	Browser string
+	// Shared is what the Store's method of that name returned.
+	Shared         string
+	Person         string
+	Passkey        []byte
+	Agent, Address string
+	Portal         bool
+	Request        string
+	Length         time.Duration
+}
+
+// CreateSession starts a session. Only ID, Created, Device and Since are set in what it returns.
+func (s *Store) CreateSession(ctx context.Context, in SignIn) (made Session, err error) {
+	made.ID, made.Created = rand.Text(), now()
+	expires := made.Created + in.Length.Milliseconds()
+	err = s.tx(ctx, func(tx *sql.Tx) error {
 		// The portal shows one person. Anyone before them must not reappear when they sign out.
-		if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE browser = ? AND portal AND ?", hash(browser), portal); err != nil {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE browser = ? AND portal AND ?", hash(in.Browser), in.Portal); err != nil {
+			return err
+		}
+		var err error
+		if made.Device, made.Since, err = useDevice(ctx, tx, in, made.Created); err != nil {
 			return err
 		}
 		// Elsewhere, signing in again replaces nothing: apps keep the older session.
-		err := one(tx.ExecContext(ctx, `INSERT INTO sessions
-			(id, browser, portal, person, passkey, agent, created, used, reusable, expires, request) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		err = one(tx.ExecContext(ctx, `INSERT INTO sessions
+			(id, browser, portal, person, passkey, agent, created, used, reusable, expires, request, device, address) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 			WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE person = ?)`,
-			id, hash(browser), portal, person, passkey, agent, created, created, expires, expires, request, person))
+			made.ID, hash(in.Browser), in.Portal, in.Person, in.Passkey, in.Agent, made.Created, made.Created, expires, expires, in.Request, made.Device, in.Address, in.Person))
 		if errors.Is(err, ErrNotFound) {
 			return ErrBlocked
 		}
@@ -70,24 +96,26 @@ func (s *Store) CreateSession(ctx context.Context, browser, person string, passk
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id IN
-			(SELECT id FROM sessions WHERE person = ? ORDER BY created DESC, rowid DESC LIMIT -1 OFFSET ?)`, person, maxSessions); err != nil {
+			(SELECT id FROM sessions WHERE person = ? ORDER BY created DESC, rowid DESC LIMIT -1 OFFSET ?)`, in.Person, maxSessions); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE passkeys SET used = ? WHERE id = ?", created, passkey)
+		_, err = tx.ExecContext(ctx, "UPDATE passkeys SET used = ? WHERE id = ?", made.Created, in.Passkey)
 		return err
 	})
-	return id, err
+	return made, err
 }
 
 // selectSessions selects what Session holds.
-const selectSessions = `SELECT id, person, agent, portal, created, max(used, created), passkey, reusable, expires, request,
-	(SELECT coalesce(group_concat(DISTINCT app), '') FROM grants WHERE session = sessions.id) FROM sessions `
+const selectSessions = `SELECT s.id, s.person, agent, portal, s.created, max(used, s.created), passkey, reusable, s.expires, request,
+	(SELECT coalesce(group_concat(DISTINCT app), '') FROM grants WHERE session = s.id),
+	coalesce(d.id, ''), coalesce(d.created, 0), coalesce(d.name, ''), address FROM sessions s LEFT JOIN devices d ON d.id = s.device `
 
 // scanSession reads a row of selectSessions.
 func scanSession(rows *sql.Rows, s *Session) error {
 	var apps string
 	var passkey []byte
-	err := rows.Scan(&s.ID, &s.Person, &s.Agent, &s.Portal, &s.Created, &s.Used, &passkey, &s.Reusable, &s.Expires, &s.Request, &apps)
+	err := rows.Scan(&s.ID, &s.Person, &s.Agent, &s.Portal, &s.Created, &s.Used, &passkey, &s.Reusable, &s.Expires, &s.Request, &apps,
+		&s.Device, &s.Since, &s.Name, &s.Address)
 	s.Passkey = PasskeyHash(passkey)
 	if apps != "" {
 		s.Apps = strings.Split(apps, ",")
@@ -97,13 +125,13 @@ func scanSession(rows *sql.Rows, s *Session) error {
 
 // BrowserSessions returns the sessions a browser can still use, newest first.
 func (s *Store) BrowserSessions(ctx context.Context, browser string, portal bool) ([]Session, error) {
-	return query(ctx, s.read, scanSession, selectSessions+"WHERE browser = ? AND portal = ? AND reusable > ? ORDER BY created DESC",
+	return query(ctx, s.read, scanSession, selectSessions+"WHERE browser = ? AND portal = ? AND reusable > ? ORDER BY s.created DESC",
 		hash(browser), portal, now())
 }
 
 // Sessions returns every session that hasn't ended, newest first.
 func (s *Store) Sessions(ctx context.Context) ([]Session, error) {
-	return query(ctx, s.read, scanSession, selectSessions+"WHERE expires > ? ORDER BY created DESC", now())
+	return query(ctx, s.read, scanSession, selectSessions+"WHERE s.expires > ? ORDER BY s.created DESC", now())
 }
 
 // usedEvery is how often a session's use is written down, since every write waits for the disk.
@@ -151,9 +179,13 @@ func (s *Store) EndEverything(ctx context.Context) (sessions int64, err error) {
 	})
 }
 
-// EndElsewhere asks another server to end one of its sessions.
-func (s *Store) EndElsewhere(ctx context.Context, peer, id string) error {
-	_, err := s.db.ExecContext(ctx, "INSERT INTO endings (peer, session) VALUES (?, ?) ON CONFLICT DO NOTHING", peer, id)
+// EndElsewhere asks another server to end some of its sessions.
+func (s *Store) EndElsewhere(ctx context.Context, peer string, ids ...string) error {
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, "INSERT INTO endings (peer, session) SELECT ?, value FROM json_each(?) WHERE true ON CONFLICT DO NOTHING", peer, string(raw))
 	return err
 }
 

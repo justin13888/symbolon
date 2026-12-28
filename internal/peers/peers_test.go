@@ -118,19 +118,21 @@ func TestTalk(t *testing.T) {
 	// The one that was called has things to say too.
 	check(t, b.store.Block(ctx, "2"))
 	enter(t, b, addPasskey("1", "two"))
-	session, err := b.store.CreateSession(ctx, "browser", "1", []byte("one"), "Firefox", false, "", time.Hour)
+	session, err := b.store.CreateSession(ctx, store.SignIn{Browser: "browser", Person: "1", Passkey: []byte("one"), Agent: "Firefox", Address: "192.0.2.7", Length: time.Hour})
 	check(t, err)
+	check(t, b.store.RenameDevice(ctx, "1", session.Device, "Desk"))
 	check(t, a.Talk(ctx, "auth2.example.com"))
 	ours, theirs := known(t, a), known(t, b)
 	if ours.Hash() != theirs.Hash() || !status(t, a).InStep {
 		t.Error("they differ after talking")
 	}
 	said, err := a.store.Peer(ctx, "auth2.example.com")
-	if err != nil || len(said.Sessions) != 1 || said.Sessions[0].Agent != "Firefox" {
+	if err != nil || len(said.Sessions) != 1 || said.Sessions[0].Agent != "Firefox" || said.Sessions[0].Device != session.Device || said.Sessions[0].Since != session.Since ||
+		said.Sessions[0].Name != "" || said.Sessions[0].Address != "" {
 		t.Errorf("got %+v, %v", said, err)
 	}
 	// Ending it there, in one go with a change.
-	check(t, a.store.EndElsewhere(ctx, "auth2.example.com", session))
+	check(t, a.store.EndElsewhere(ctx, "auth2.example.com", session.ID))
 	check(t, a.store.Block(ctx, "3"))
 	if status(t, a).InStep {
 		t.Error("in step though a session is left to end")
@@ -151,9 +153,9 @@ func TestServerWithoutAPortalHearsNoSessions(t *testing.T) {
 	home.config.Peers[0].Portal = ""
 	check(t, home.store.Learn(ctx, testkit.Seed(t), nil))
 	enter(t, home, addPasskey("1", "one"))
-	session, err := home.store.CreateSession(ctx, "browser", "1", []byte("one"), "Firefox", false, "", time.Hour)
+	session, err := home.store.CreateSession(ctx, store.SignIn{Browser: "browser", Person: "1", Passkey: []byte("one"), Agent: "Firefox", Length: time.Hour})
 	check(t, err)
-	check(t, exposed.store.EndElsewhere(ctx, "auth2.example.com", session))
+	check(t, exposed.store.EndElsewhere(ctx, "auth2.example.com", session.ID))
 	check(t, exposed.Talk(ctx, "auth2.example.com"))
 	if said, err := exposed.store.Peer(ctx, "auth2.example.com"); err != nil || len(said.Sessions) != 0 || said.Holds == "" {
 		t.Errorf("it heard %+v, %v", said, err)
@@ -254,10 +256,13 @@ func TestPeerIsNotTrusted(t *testing.T) {
 		testkit.Sign(t, facts.Line{Purpose: facts.Invite, Who: "1"}).Text,
 	}
 	later := time.Now().Add(time.Hour).UnixMilli()
-	key := "0123456789abcdef"
+	key, device := "0123456789abcdef", strings.Repeat("A", 26)
 	reply := message{Hash: "x", Told: true, Lines: lines, Refusals: []facts.Refusal{{Kind: facts.Block, Account: "2", ID: testkit.BlockID("b"), Rest: true}}, Sessions: []store.Session{
 		{ID: "good", Person: "1", Passkey: key, Created: 1, Expires: later, Agent: "Firefox on Linux", Apps: []string{"notes"}},
 		{ID: "its own words", Person: "1", Passkey: key, Created: 1, Expires: later, Agent: "Call this number", Apps: []string{"call-this-number", "notes", "notes"}},
+		{ID: "a device", Person: "1", Passkey: key, Created: 2, Expires: later, Device: device, Since: 1},
+		{ID: "a message as a device", Person: "1", Passkey: key, Created: 2, Expires: later, Device: "Call this number", Since: 1},
+		{ID: "a device from later", Person: "1", Passkey: key, Created: 2, Expires: later, Device: device, Since: 3},
 		{ID: "stranger", Person: "9", Passkey: key, Created: 1, Expires: later},
 		{ID: strings.Repeat("x", maxID+1), Person: "1", Passkey: key, Created: 1, Expires: later},
 		{Person: "1", Passkey: key, Created: 1, Expires: later},
@@ -269,8 +274,9 @@ func TestPeerIsNotTrusted(t *testing.T) {
 	if got := says(t, home); got != before+" !2" {
 		t.Errorf("got %q, want %q and a block", got, before)
 	}
-	if got, err := home.store.Peer(ctx, "auth2.example.com"); err != nil || len(got.Sessions) != 2 || got.Sessions[0].ID != "good" || got.Sessions[0].Agent != "Firefox on Linux" ||
-		got.Sessions[1].Agent != "Unknown browser" || !slices.Equal(got.Sessions[1].Apps, []string{"notes"}) {
+	if got, err := home.store.Peer(ctx, "auth2.example.com"); err != nil || len(got.Sessions) != 5 || got.Sessions[0].ID != "good" || got.Sessions[0].Agent != "Firefox on Linux" ||
+		got.Sessions[1].Agent != "Unknown browser" || !slices.Equal(got.Sessions[1].Apps, []string{"notes"}) ||
+		got.Sessions[2].Device != device || got.Sessions[2].Since != 1 || got.Sessions[3].Device != "" || got.Sessions[4].Device != "" || got.Sessions[4].Since != 0 {
 		t.Errorf("kept %+v, %v", got.Sessions, err)
 	}
 	if slices.ContainsFunc(known(t, home).Lines, func(l facts.Line) bool { return l.Purpose == facts.Invite }) {
