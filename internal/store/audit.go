@@ -1,0 +1,192 @@
+package store
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/justin13888/symbolon/internal/trail"
+)
+
+// metaTrail is the trail.End of the last entry, whether or not it's still there.
+const metaTrail = "trail"
+
+// ErrTrailFull means that the trail takes nothing more until enough of it has expired.
+var ErrTrailFull = errors.New("the audit trail is full")
+
+// trailEnds is where the trail begins and ends.
+type trailEnds struct {
+	// first is 0 if there's no entry.
+	first, last int64
+	// text is the last entry's.
+	text string
+	// hash is what the next entry must say of the last.
+	hash string
+}
+
+// size returns how many entries there are.
+func (e trailEnds) size() int64 {
+	if e.first == 0 {
+		return 0
+	}
+	return e.last - e.first + 1
+}
+
+// ends returns where the trail begins and ends. If someone deleted the last entries, their numbers stay missing.
+func ends(ctx context.Context, db queryer) (e trailEnds, err error) {
+	if _, err := query(ctx, db, func(rows *sql.Rows, _ *struct{}) error { return rows.Scan(&e.first, &e.last, &e.text) },
+		"SELECT (SELECT min(number) FROM trail), number, text FROM trail ORDER BY number DESC LIMIT 1"); err != nil {
+		return e, err
+	}
+	if e.first > 0 {
+		e.hash = trail.Hash(e.text)
+	}
+	said, err := get(ctx, db, metaTrail)
+	var number int64
+	var hash string
+	if _, bad := fmt.Sscan(said, &number, &hash); err == nil && bad == nil && number >= e.last {
+		e.last, e.hash = number, hash
+	}
+	return e, err
+}
+
+// chain writes entries after the last one.
+func chain(ctx context.Context, tx *sql.Tx, end *trailEnds, entries ...trail.Entry) error {
+	for _, e := range entries {
+		e.Number, e.Before = end.last+1, end.hash
+		raw, err := json.Marshal(e) //nolint:gosec // it has a secret's name alone
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO trail (number, time, text) VALUES (?, ?, ?)", e.Number, e.Time.UnixMilli(), string(raw)); err != nil {
+			return err
+		}
+		end.first, end.last, end.hash = cmp.Or(end.first, e.Number), e.Number, trail.Hash(string(raw))
+	}
+	return set(ctx, tx, metaTrail, trail.End(end.last, end.hash))
+}
+
+// Record adds entries to the trail, which may have as many as limit, and returns how many it took. The last one that fits says that it's
+// full. After that it takes none until there's room for a hundredth, or each that expired would make another gap.
+func (s *Store) Record(ctx context.Context, entries []trail.Entry, limit int64) (took int, err error) {
+	var full bool
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		end, err := ends(ctx, tx)
+		if err != nil {
+			return err
+		}
+		var last trail.Entry
+		_ = json.Unmarshal([]byte(end.text), &last) // if someone changed it, that's for the check to say
+		room := limit - end.size()
+		if took = len(entries); room > int64(took) && (last.Event != trail.Full || room > limit/100) {
+			return chain(ctx, tx, &end, entries...)
+		}
+		took, full = 0, true
+		if room < 1 || last.Event == trail.Full {
+			return nil
+		}
+		took = int(room) - 1
+		at := time.Now().UTC().Truncate(time.Millisecond)
+		return chain(ctx, tx, &end, append(entries[:took:took], trail.Entry{ID: rand.Text(), Server: entries[0].Server, Event: trail.Full, Time: at})...)
+	})
+	if err != nil {
+		return 0, err
+	}
+	if full {
+		err = ErrTrailFull
+	}
+	return took, err
+}
+
+// Shorten deletes entries from before the time, and has a new one say so. That's once a day at most, so each may stay that much longer.
+func (s *Store) Shorten(ctx context.Context, server string, before time.Time) error {
+	var due bool // or each look would wait for the disk
+	if err := s.read.QueryRowContext(ctx, "SELECT coalesce((SELECT time FROM trail ORDER BY number LIMIT 1), ?1) < ?1",
+		before.Add(-24*time.Hour).UnixMilli()).Scan(&due); err != nil || !due {
+		return err
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		end, err := ends(ctx, tx)
+		if err != nil {
+			return err
+		}
+		// Every entry before the first that's to stay, so that no hole is left if the clock was ever wrong.
+		var last int64
+		gone, err := query(ctx, tx, func(rows *sql.Rows, text *string) error { return rows.Scan(&last, text) }, `SELECT number, text FROM trail WHERE number < coalesce((SELECT number FROM trail WHERE time >= ? ORDER BY number LIMIT 1), ?)
+			ORDER BY number DESC LIMIT 1`, before.UnixMilli(), end.last+1)
+		if err != nil || len(gone) == 0 {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM trail WHERE number <= ?", last); err != nil {
+			return err
+		}
+		at := time.Now().UTC().Truncate(time.Millisecond)
+		return chain(ctx, tx, &end, trail.Entry{ID: rand.Text(), Server: server, Event: trail.Shortened, Time: at, Target: trail.End(last, trail.Hash(gone[0]))})
+	})
+}
+
+// Noted returns, once, what the database noted by itself: how sessions ended, and what a version without a trail did. It returns the oldest
+// 500, since only so many entries can wait to be written. The rest is for the next time.
+func (s *Store) Noted(ctx context.Context) ([]trail.Entry, error) {
+	var count int // or each look would wait for the disk
+	if err := s.read.QueryRowContext(ctx, "SELECT count(*) FROM noted").Scan(&count); err != nil || count == 0 {
+		return nil, err
+	}
+	all, err := query(ctx, s.db, func(rows *sql.Rows, e *trail.Entry) error {
+		var raw []byte
+		if err := errors.Join(rows.Scan(&raw), json.Unmarshal(raw, e)); err != nil {
+			return err
+		}
+		id, err := hex.DecodeString(e.Passkey)
+		if e.ID = rand.Text(); len(id) > 0 {
+			e.Passkey = PasskeyHash(id)
+		}
+		if e.App != "" {
+			e.SID = SID(e.Session, e.App)
+		}
+		return err
+	}, "DELETE FROM noted WHERE number IN (SELECT number FROM noted ORDER BY number LIMIT 500) RETURNING text")
+	if err == nil && count >= 10_000 { // noted_bound let no more in
+		all = append(all, trail.Entry{ID: rand.Text(), Event: trail.Missed, Time: all[len(all)-1].Time, Older: true})
+	}
+	return all, err
+}
+
+// Trail gives each entry's text to do, from the oldest on, and returns the trail.End that they must have.
+func (s *Store) Trail(ctx context.Context, do func(text string) error) (end string, err error) {
+	err = s.view(ctx, func(tx *sql.Tx) error {
+		if end, err = get(ctx, tx, metaTrail); err != nil {
+			return err
+		}
+		_, err := query(ctx, tx, func(rows *sql.Rows, _ *struct{}) error {
+			var text string
+			return errors.Join(rows.Scan(&text), do(text))
+		}, "SELECT text FROM trail ORDER BY number")
+		return err
+	})
+	return end, err
+}
+
+// TrailSize returns how many entries the trail has.
+func (s *Store) TrailSize(ctx context.Context) (int64, error) {
+	end, err := ends(ctx, s.read)
+	return end.size(), err
+}
+
+// History returns up to so many entries with numbers under before, newest first: those about or by a person, or everyone's if that's empty.
+func (s *Store) History(ctx context.Context, person string, before int64, count int) ([]trail.Entry, error) {
+	where := ""
+	if person != "" {
+		where = "AND (text ->> 'person' = ?3 OR text ->> 'by' = ?3 AND text ->> 'app' IS NULL) " // or it's an app that has the same ID
+	}
+	return query(ctx, s.read, func(rows *sql.Rows, e *trail.Entry) error {
+		var raw []byte
+		return errors.Join(rows.Scan(&raw), json.Unmarshal(raw, e))
+	}, "SELECT text FROM trail WHERE number < ?1 "+where+"ORDER BY number DESC LIMIT ?2", before, count, person)
+}

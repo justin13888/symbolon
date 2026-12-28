@@ -13,6 +13,11 @@ import (
 	"github.com/justin13888/symbolon/internal/telemetry"
 )
 
+// noteGrant notes for the trail what an app's code or token belongs to.
+func noteGrant(ctx context.Context, g *store.Grant) {
+	telemetry.Note(ctx, "person", g.Person, "app", g.App, "sid", store.SID(g.Session, g.App), "session", g.Session, "device", g.Device, "passkey", g.Passkey)
+}
+
 // person returns who a grant is for, unless their access has since been taken away.
 func (p *Provider) person(ctx context.Context, g *store.Grant) (*accounts.Account, error) {
 	person, err := p.store.Account(ctx, g.Person)
@@ -65,11 +70,13 @@ func parse(id, raw string, grant *store.Grant) (*Request, error) {
 func (p *Provider) byCode(ctx context.Context, code string, app *config.App) (*Request, error) {
 	id, raw, grant, err := p.store.Redeem(ctx, code, app.ID)
 	if errors.Is(err, store.ErrUsed) {
+		noteGrant(ctx, grant)
 		p.events.Record(ctx, telemetry.CodeReplayed)
 	}
 	if err != nil {
 		return nil, p.ended(ctx, err)
 	}
+	noteGrant(ctx, grant)
 	person, err := p.person(ctx, grant)
 	if err != nil {
 		return nil, err
@@ -91,9 +98,10 @@ func expiry(g *store.Grant) time.Time {
 // reused ends what a refresh token that was already used gave out: either the app or someone who copied it has the next
 // one, and nothing tells them apart. RFC 9700 section 4.14.2 asks for this.
 func (p *Provider) reused(ctx context.Context, token string, app *config.App) error {
-	person, err := p.store.EndReused(ctx, token, app.ID)
+	g, err := p.store.EndReused(ctx, token, app.ID)
 	if err == nil {
-		p.events.Record(ctx, telemetry.RefreshReused, "person", person, "app", app.ID)
+		noteGrant(ctx, g)
+		p.events.Record(ctx, telemetry.RefreshReused, "person", g.Person, "app", app.ID)
 		return refusal(invalidGrant, "")
 	}
 	return p.ended(ctx, err)
@@ -111,6 +119,7 @@ func (p *Provider) byRefresh(ctx context.Context, token string, app *config.App)
 	if g.App != app.ID {
 		return nil, nil, refusal(invalidGrant, "")
 	}
+	noteGrant(ctx, g)
 	person, err := p.person(ctx, g)
 	return g, person, err
 }

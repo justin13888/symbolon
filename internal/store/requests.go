@@ -30,6 +30,8 @@ type Grant struct {
 	Expires int64
 	// Key is the thumbprint of the key that the refresh token needs, or empty.
 	Key string
+	// Device and Passkey are the session's, as in Session.
+	Device, Passkey string
 }
 
 // CreateRequest stores an app's sign-in request for one browser. The oldest make room for new ones, so that a flood
@@ -72,7 +74,7 @@ func (s *Store) Continue(ctx context.Context, browser, request, pushed string, s
 			expires, now(), session.ID, hash(browser))); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO grants (id, session, person, app, scopes, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		if _, err := tx.ExecContext(ctx, "INSERT INTO grants (id, session, person, app, scopes, created, expires, recorded) VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
 			id, session.ID, session.Person, app, strings.Join(scopes, " "), session.Created, expires); err != nil {
 			return err
 		}
@@ -104,17 +106,16 @@ func (s *Store) SaveCode(ctx context.Context, request, code string) error {
 }
 
 // Redeem uses up the app's code. Presenting it again ends what the first use gave out, as RFC 6749 section 4.1.2 asks. Another
-// app's code is as good as made up, so that nobody can do either to an app but itself.
+// app's code is as good as made up, so that nobody can do either to an app but itself. With ErrUsed comes the grant that it ended.
 func (s *Store) Redeem(ctx context.Context, code, app string) (id, data string, grant *Grant, err error) {
 	var grantID string
 	err = s.db.QueryRowContext(ctx, `UPDATE requests SET redeemed = 1 WHERE code = ? AND redeemed = 0 AND code_expires > ?
 		AND "grant" IN (SELECT id FROM grants WHERE app = ?) RETURNING id, data, "grant"`, hash(code), now(), app).Scan(&id, &data, &grantID)
 	if errors.Is(err, sql.ErrNoRows) {
-		err := one(s.db.ExecContext(ctx, `DELETE FROM grants WHERE id = (SELECT "grant" FROM requests WHERE code = ? AND redeemed = 1) AND app = ?`, hash(code), app))
-		if err == nil {
+		if grant, err = s.endGrant(ctx, `id = (SELECT "grant" FROM requests WHERE code = ? AND redeemed = 1) AND app = ?`, hash(code), app); err == nil {
 			err = ErrUsed
 		}
-		return "", "", nil, err
+		return "", "", grant, err
 	}
 	if err != nil {
 		return "", "", nil, err
@@ -125,12 +126,38 @@ func (s *Store) Redeem(ctx context.Context, code, app string) (id, data string, 
 
 // grant returns the unexpired grant that a fixed condition finds.
 func (s *Store) grant(ctx context.Context, where string, args ...any) (*Grant, error) {
-	var g Grant
-	var scopes string
-	err := s.read.QueryRowContext(ctx, "SELECT id, session, person, app, scopes, created, expires, key FROM grants WHERE "+where+" AND expires > ?", append(args, now())...). //nolint:gosec // fixed conditions
-																							Scan(&g.ID, &g.Session, &g.Person, &g.App, &scopes, &g.Created, &g.Expires, &g.Key)
-	g.Scopes = strings.Fields(scopes)
-	return &g, notFound(err)
+	return findGrant(ctx, s.read, where, args...)
+}
+
+// findGrant is grant for a transaction too.
+func findGrant(ctx context.Context, db queryer, where string, args ...any) (*Grant, error) {
+	found, err := query(ctx, db, func(rows *sql.Rows, g *Grant) error {
+		var scopes string
+		var passkey []byte
+		err := rows.Scan(&g.ID, &g.Session, &g.Person, &g.App, &scopes, &g.Created, &g.Expires, &g.Key, &g.Device, &passkey)
+		g.Scopes, g.Passkey = strings.Fields(scopes), PasskeyHash(passkey)
+		return err
+	}, `SELECT g.id, session, g.person, app, scopes, g.created, g.expires, key, device, passkey FROM grants g JOIN sessions s ON s.id = session
+		WHERE g.expires > ? AND g.`+where, append([]any{now()}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	if len(found) == 0 {
+		return nil, ErrNotFound
+	}
+	return &found[0], nil
+}
+
+// endGrant ends the grant that a fixed condition finds, and returns it.
+func (s *Store) endGrant(ctx context.Context, where string, args ...any) (g *Grant, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		if g, err = findGrant(ctx, tx, where, args...); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "DELETE FROM grants WHERE id = ?", g.ID)
+		return err
+	})
+	return g, err
 }
 
 // HasGrant reports whether a session already signed in to the app.
@@ -191,13 +218,11 @@ func (s *Store) Renew(ctx context.Context, token, key string, expires time.Time,
 	})
 }
 
-// EndReused ends the app's grant of a refresh token that was already used, and returns whose it was. It returns
+// EndReused ends the app's grant of a refresh token that was already used, and returns it. It returns
 // ErrNotFound for any other token, and for another app's.
-func (s *Store) EndReused(ctx context.Context, token, app string) (person string, err error) {
+func (s *Store) EndReused(ctx context.Context, token, app string) (*Grant, error) {
 	stored, before := refreshes(token)
-	err = s.db.QueryRowContext(ctx, `DELETE FROM grants WHERE id = (SELECT "grant" FROM used_refreshes WHERE token IN (?, ?)) AND app = ?
-		RETURNING person`, stored, before, app).Scan(&person)
-	return person, notFound(err)
+	return s.endGrant(ctx, `id = (SELECT "grant" FROM used_refreshes WHERE token IN (?, ?)) AND app = ?`, stored, before, app)
 }
 
 // NewToken returns a name that lets in whoever holds it. It has 260 random bits: RFC 6749 section 10.10 asks for 160.

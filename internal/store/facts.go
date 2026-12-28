@@ -33,9 +33,9 @@ func get(ctx context.Context, db queryer, key string) (string, error) {
 	return found[0], nil
 }
 
-// set writes one of the store's own values.
+// set writes one of the store's own values. It replaces the row, since an update of metaWritten is how audit.sql tells an older version.
 func set(ctx context.Context, tx *sql.Tx, key, value string) error {
-	_, err := tx.ExecContext(ctx, "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2", key, value)
+	_, err := tx.ExecContext(ctx, "REPLACE INTO meta (key, value) VALUES (?, ?)", key, value)
 	return err
 }
 
