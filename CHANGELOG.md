@@ -8,7 +8,7 @@ What each release changes for whoever runs symbolon. `release.yml` publishes a v
 **Runs beside:** 0.6.1 and 0.7.0-rc.1, on one database during a swap and as another server. Older versions go through 0.6.1 first: 0.7 refuses a database from before 0.6, and leaves it as it is.
 
 **Going back:** possible, to 0.6.1 and with the same database, until a machine's account first says where it calls from or which servers its secrets are for. 0.6.1 can't read such an account. `symbolon check` says whether there is one.
-Going back to 0.7.0-rc.1 is always possible. Neither knows the new setting `backchannel_logout_uri`, so take that out of the configuration first.
+Going back to 0.7.0-rc.1 is always possible. Neither knows the new setting `backchannel_logout_uri`, so take that out of the configuration first. Devices and their names don't stand in the way: older versions leave them as they are.
 
 [The guide](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#swapping-versions) has the steps for both, in any order of servers. Nobody signs in again, no setting changes, and no new `baseline` is needed.
 
@@ -26,6 +26,8 @@ Going back to 0.7.0-rc.1 is always possible. Neither knows the new setting `back
 
 - **An app can end its own session when someone is blocked or signs out.** Give it a `backchannel_logout_uri`, and symbolon [tells it within seconds](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#apps-with-sessions-of-their-own), and
   again for three days if it's down. Alert on the event `logout_missed`.
+- **The portal groups sign-ins by device,** says which one is new, and ends all of them there at once. People can name their devices, for themselves alone. The event `signed_in` has `device` and `new_device`, and the portal shows where a
+  sign-in came from. Nothing is joined by a guess, so [some browsers count more than once](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#devices), and after the upgrade every one is new at first.
 - **ID tokens have a `sid`** that names the sign-in, another one for each app. [An app that logs it](https://github.com/justin13888/symbolon/blob/master/README.md#what-an-app-should-log) leaves a trail to the person and the passkey.
 - **A stolen secret of a machine's is worth less.** Machines that work today go on as they are, and are named at the start and by `symbolon check` until [their accounts are changed](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#machines-from-07-on).
   - A secret names the servers it works at, so one that's taken over can't use it at the others.

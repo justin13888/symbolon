@@ -54,6 +54,23 @@ symbolon's tokens end at once when someone is blocked or signs out. An app that 
 - **symbolon has to reach the app,** so allow connections from it to these addresses. It uses no `HTTPS_PROXY`.
 - An app that only takes tokens with a `sid` refuses the one about all sign-ins. Its sessions from sign-ins that hadn't expired end even so. For the others `symbolon_logouts_total` counts `failed`, then `missed`.
 
+### Devices
+
+The portal groups sign-ins by device: when someone first signed in there, when they last used it, and which passkeys they used. "End" on a device ends every sign-in of that person there, and what those opened.
+The event `signed_in` names the `device`, and `new_device` says whether that's the person's first sign-in on it. The portal says "New" for a week.
+
+**A device is one browser at one site, known by its cookie.** Nothing else joins two sign-ins, however alike they look:
+
+- The portal and the sign-in page are different sites, so each counts one browser as a device of its own. So does every server.
+- Cleared cookies, a private window or another browser profile make a new device. So does an absence of 400 days.
+- A sign-in at a version before 0.7.0-rc.2 has no device and is shown on its own, also one during a swap. After one, that browser is a new device.
+
+**People who share a browser don't hear of each other.** Each has an ID, a first time and a name of their own for it. Others, also admins, never see the name, and other servers aren't told of it, nor of the address someone signed in from.
+A passkey confirms a new name, so that nobody with an open page can give their own device the name of a trusted one.
+
+**The cookie can be copied.** Whoever has a copy looks like that device until the next sign-in there, which renews it. They still need a passkey to sign in, so a sign-in that you don't know is somebody else's even on a device that you do.
+On another server, ending a device ends what this one has heard of. A sign-in from the last moment shows up again, to be ended too.
+
 ### When something fails
 
 | What fails | What happens |
@@ -79,7 +96,7 @@ A server that starts asks the others first, for up to 10 seconds. Alert on a ser
 | **The proxy** | Use what passes through while they have it: cookies, codes, secrets. Not the keys |
 | **The domain or its DNS** | Get a certificate and be the proxy. A passkey used there can be passed on to the real server |
 | **Another name under `rp_id`** | No sign-in: only the server's own pages are accepted. It can get a browser to drop passkeys |
-| **A copy of the database** | Read names, emails, groups, attributes and who was signed in. Nothing in it signs anyone in: cookies, codes, tokens and secrets are hashed, and session and request IDs work only with the browser's cookie |
+| **A copy of the database** | Read names, emails, groups, attributes, who was signed in from which address, and what people call their devices. Nothing in it signs anyone in: cookies, codes, tokens and secrets are hashed, and session and request IDs work only with the browser's cookie |
 | **A way to write the database** | The same as with that server's host, but for its signing keys |
 | **An app's key or secret** | Act as the app: use a code or refresh token stolen from it, and check machine tokens for it. It signs nobody in |
 | **A machine's secret** | Be that machine until the secret ends, at the servers that it names and from the addresses that the account lists. One from before 0.7 names neither, so everywhere |
@@ -304,7 +321,7 @@ Go through [the steps](#up), with the servers in any order. 0.6.1 itself has nei
 wait. **0.6.1 can do neither:** it waits for a new `baseline` after a newer version gave an account a field that it doesn't know, and doesn't start on a database with a newer line. So upgrade every
 server to 0.7 before any goes further. 0.7 holds back what's new until then: [Versions that work together](#versions-that-work-together).
 
-**From 0.7.0-rc.1,** the same steps apply, in both directions and at any time. Take `backchannel_logout_uri` out of the configuration to go back, since neither version knows it. Whoever is signed out while an older version runs alone is told to the apps once this
+**From 0.7.0-rc.1,** the same steps apply, in both directions and at any time. It leaves [devices](#devices) and their names as they are, and neither shows nor makes any. Take `backchannel_logout_uri` out of the configuration to go back, since neither version knows it. Whoever is signed out while an older version runs alone is told to the apps once this
 one runs again, within 3 days.
 
 Only an app that strays from the standards may notice something:
@@ -574,6 +591,7 @@ standard library has SLH-DSA: as of 1.27 it has only ML-DSA. It then comes as a 
   stays listed. Before creating it, the page says to choose another place. symbolon doesn't tell the browser which passkeys
   exist, because macOS then hides Apple Passwords.
 - **A stolen browser cookie works** until the sign-in ends, at every app the person may use.
+- **A copied cookie passes for its device** in the portal until the next sign-in there, [as "Devices" says](#devices). No browser but Chromium has a key for this that can't be copied.
 
 ### Not yet
 
