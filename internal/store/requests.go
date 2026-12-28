@@ -22,6 +22,7 @@ const (
 // Grant is one app a session signed in to.
 type Grant struct {
 	ID      string
+	Session string
 	Person  string
 	App     string
 	Scopes  []string
@@ -126,8 +127,8 @@ func (s *Store) Redeem(ctx context.Context, code, app string) (id, data string, 
 func (s *Store) grant(ctx context.Context, where string, args ...any) (*Grant, error) {
 	var g Grant
 	var scopes string
-	err := s.read.QueryRowContext(ctx, "SELECT id, person, app, scopes, created, expires, key FROM grants WHERE "+where+" AND expires > ?", append(args, now())...). //nolint:gosec // fixed conditions
-																						Scan(&g.ID, &g.Person, &g.App, &scopes, &g.Created, &g.Expires, &g.Key)
+	err := s.read.QueryRowContext(ctx, "SELECT id, session, person, app, scopes, created, expires, key FROM grants WHERE "+where+" AND expires > ?", append(args, now())...). //nolint:gosec // fixed conditions
+																							Scan(&g.ID, &g.Session, &g.Person, &g.App, &scopes, &g.Created, &g.Expires, &g.Key)
 	g.Scopes = strings.Fields(scopes)
 	return &g, notFound(err)
 }

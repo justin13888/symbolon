@@ -640,6 +640,7 @@ func TestStepsAreUnchanged(t *testing.T) {
 		"091143e08a85e6614040d19a5bf25060df91a35e472a107033d852727f04a0ba",
 		"92978e61ff648c98aafc9709451a287668c5b26262a2a9e11f8a3410cb700b96",
 		"42ed64897078b1fabb48f40fd6174509666534327b71367be653b3ad24e6a1ad",
+		"a29338fe55fbc7914907e5e9ca293c4614717bfd9373ecdc2a4b3f9000ef1129",
 	}
 	if len(pinned) != len(migrations) || releases[len(releases)-1].steps != latest {
 		t.Fatalf("%d steps, of which %d are pinned, and %d are in releases", len(migrations), len(pinned), releases[len(releases)-1].steps)
@@ -726,9 +727,9 @@ func TestWrongDatabaseIsLeftAlone(t *testing.T) {
 		"one from 0.5":               {released(t, 6), ErrTooOld},
 		"one from 0.5 in use":        {"PRAGMA journal_mode = WAL; " + released(t, 6), ErrTooOld},
 		"another's with a 5":         {"CREATE TABLE notes (id); CREATE TABLE meta (key, value); PRAGMA user_version = 5", ErrForeign},
-		"one marked by a later one":  {all + "; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '11')", ErrTooNew},
-		"one marked, a column gone":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '11')", ErrTooNew},
-		"one marked, a table gone":   {all + "; DROP TABLE later; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '11')", ErrTooNew},
+		"one marked by a later one":  {all + "; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '12')", ErrTooNew},
+		"one marked, a column gone":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '12')", ErrTooNew},
+		"one marked, a table gone":   {all + "; DROP TABLE later; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '12')", ErrTooNew},
 		"another's with a meta":      {"CREATE TABLE meta (key, value); PRAGMA user_version = 99", ErrForeign},
 		"another's with another":     {"CREATE TABLE meta (id); PRAGMA user_version = 99", ErrForeign},
 		"a later one's":              {all + "; CREATE TABLE more (id); PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '9')", nil},
@@ -944,7 +945,7 @@ func TestTryChangesNothing(t *testing.T) {
 	old := from06(t, path)
 	before := must[[]byte](t)(os.ReadFile(path + "-wal"))
 	got := try(key)
-	if got.From != "0.6" || got.Back != "0.6" || !got.Waits || !slices.Equal(got.Gains, []string{"later.text", "peers.reads", "peers.version", "secret_uses.account", "secret_uses.secret", "secret_uses.used"}) {
+	if got.From != "0.6" || got.Back != "0.6" || got.Lost != "" || !got.Waits || !slices.Equal(got.Gains, []string{"later.text", "logouts.app", "logouts.expires", "logouts.next", "logouts.person", "logouts.session", "logouts.tries", "peers.reads", "peers.version", "secret_uses.account", "secret_uses.secret", "secret_uses.used", "visits.app", "visits.person", "visits.session"}) {
 		t.Errorf("one from 0.6, with a passkey that nobody signed: %+v", got)
 	}
 	if steps := stepsOf(t, path); steps != 7 || !bytes.Equal(must[[]byte](t)(os.ReadFile(path+"-wal")), before) {
@@ -957,7 +958,7 @@ func TestTryChangesNothing(t *testing.T) {
 
 	s := openAt(t, path)
 	check(t, s.Heard(t.Context(), Peer{Name: "auth2.example.com", Holds: "x", Says: facts.Says{Version: "v0.7.0"}}, nil), nil)
-	if got := try(key); got.From != "0.7" || got.Back != "0.6" || got.Waits || len(got.Gains) > 0 || got.Peers[0].Version != "v0.7.0" {
+	if got := try(key); got.From != "0.7" || got.Back != "0.6" || got.Lost != "" || got.Waits || len(got.Gains) > 0 || got.Peers[0].Version != "v0.7.0" {
 		t.Errorf("one of its own: %+v", got)
 	}
 	other := must[*hybrid.PrivateKey](t)(hybrid.GenerateKey())
@@ -967,16 +968,153 @@ func TestTryChangesNothing(t *testing.T) {
 	machine := testkit.Accounts()[2]
 	machine.From = []string{"192.0.2.0/24"}
 	check(t, s.Learn(t.Context(), []facts.Line{testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &machine})}, nil), nil)
-	if got := try(key); got.Back != "" || got.Waits {
+	if got := try(key); got.Back != "0.7.0-rc.1" || got.Lost != "0.6" || got.Waits {
 		t.Errorf("0.6 would let a machine in from anywhere, and it says: %+v", got)
 	}
 	run(t, old, "DELETE FROM signed; DELETE FROM accounts")
 	run(t, old, "INSERT INTO meta VALUES ('oldest', '8')")
-	if got := try(key); got.Back != "" {
+	if got := try(key); got.Back != "0.7.0-rc.1" || got.Lost != "0.6" {
+		t.Errorf("marked for 0.6, it says: %+v", got)
+	}
+	run(t, old, "UPDATE meta SET value = '11' WHERE key = 'oldest'")
+	if got := try(key); got.Back != "" || got.Lost != "0.7.0-rc.1" {
 		t.Errorf("marked, it says that %s can use it", got.Back)
 	}
 	run(t, old, "DELETE FROM meta WHERE key = 'oldest'; INSERT INTO signed VALUES ('x', '"+testkit.Later(t, testkit.LineKey(), "x")+"')")
-	if got := try(key); got.Back != "" {
+	if got := try(key); got.Lost != "0.6" {
 		t.Errorf("with a later line, it says that %s can use it", got.Back)
+	}
+}
+
+// waiting returns what the app "notes" must still be told, sorted: a person, and a session if it's only one.
+func waiting(t *testing.T, s *Store) []string {
+	t.Helper()
+	return must[[]string](t)(query(t.Context(), s.read, scanText, "SELECT trim(person || ' ' || session) FROM logouts WHERE app = 'notes' ORDER BY 1"))
+}
+
+// Whatever ends a sign-in is told to its apps, and nothing else is.
+func TestWhatAppsAreTold(t *testing.T) {
+	ctx := t.Context()
+	end := func(do func(*Store, string) error) func(*testing.T, *Store, string) {
+		return func(t *testing.T, s *Store, session string) { check(t, do(s, session), nil) }
+	}
+	for name, tt := range map[string]struct {
+		do  func(t *testing.T, s *Store, session string)
+		all bool // of the person's
+		one bool
+	}{
+		"ended by an admin":         {end(func(s *Store, id string) error { return s.EndSession(ctx, "1", id) }), false, true},
+		"signed out":                {end(func(s *Store, _ string) error { return s.EndBrowserSessions(ctx, browser, "1") }), false, true},
+		"ended from another server": {end(func(s *Store, id string) error { return s.EndSessions(ctx, []string{id}) }), false, true},
+		"every session ended":       {end(func(s *Store, _ string) error { _, err := s.EndEverything(ctx); return err }), false, true},
+		"the passkey removed": {end(func(s *Store, _ string) error {
+			return s.RemovePasskey(ctx, "1", []byte("a"))
+		}), false, true},
+		"blocked": {end(func(s *Store, _ string) error { return s.Block(ctx, "1") }), true, true},
+		"the account removed": {func(t *testing.T, s *Store, _ string) {
+			enter(t, s, facts.Line{Purpose: facts.RemoveAccount, Who: "1"})
+		}, true, true},
+		"another person blocked": {end(func(s *Store, _ string) error { return s.Block(ctx, "2") }), false, false},
+		"the account changed": {func(t *testing.T, s *Store, _ string) {
+			a := testkit.Accounts()[0]
+			a.Name = "x"
+			enter(t, s, facts.Line{Purpose: facts.SetAccount, Account: &a})
+		}, false, false},
+		"given up by the app": {end(func(s *Store, _ string) error { return s.EndGrant(ctx, grantOf(t, s)) }), false, false},
+		"expired":             {end(func(s *Store, _ string) error { run(t, s.db, "UPDATE sessions SET expires = 1"); return s.Purge(ctx) }), false, false},
+		"given up, then signed out": {end(func(s *Store, id string) error {
+			return errors.Join(s.EndGrant(ctx, grantOf(t, s)), s.EndSession(ctx, "1", id))
+		}), false, true},
+		"expired, then blocked": {end(func(s *Store, _ string) error {
+			run(t, s.db, "UPDATE sessions SET expires = 1")
+			return errors.Join(s.Purge(ctx), s.Block(ctx, "1"))
+		}), true, false},
+		"blocked, and unblocked elsewhere": {end(func(s *Store, _ string) error {
+			block := facts.Refusal{Kind: facts.Block, Account: "1", ID: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+			lift := testkit.Sign(t, facts.Line{Purpose: facts.Unblock, Who: "1", Lifts: []string{block.ID}})
+			return s.Learn(ctx, []facts.Line{lift}, []facts.Refusal{block})
+		}), true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := openSeeded(t)
+			addPasskeys(t, s, "1", "a", "b", "c")
+			session, _ := signIn(t, s, "1", "a")
+			tt.do(t, s, session)
+			var want []string
+			if tt.all {
+				want = append(want, "1")
+			}
+			if tt.one {
+				want = append(want, "1 "+session)
+			}
+			if got := waiting(t, s); !slices.Equal(got, want) {
+				t.Errorf("the app must be told %q, not %q", got, want)
+			}
+		})
+	}
+}
+
+// grantOf returns the only grant's ID.
+func grantOf(t *testing.T, s *Store) string {
+	t.Helper()
+	return must[[]string](t)(query(t.Context(), s.read, scanText, "SELECT id FROM grants"))[0]
+}
+
+// Two processes share what apps must be told, and each thing is one's at a time. A new reason to tell the same isn't lost while the old
+// one is on its way.
+func TestLogoutIsTakenByOne(t *testing.T) {
+	ctx, path := t.Context(), filepath.Join(t.TempDir(), "test.db")
+	s, beside := openAt(t, path), openAt(t, path)
+	seed(t, s)
+	addPasskeys(t, s, "1", "a")
+	signIn(t, s, "1", "a")
+	check(t, s.Block(ctx, "1"), nil)
+	for range 2 { // the block, and the session that it ended
+		if l := must[*Logout](t)(s.DueLogout(ctx, "notes")); l == nil || l.Tries != 1 || l.next < now()+9_000 || l.next > now()+10_000 {
+			t.Fatalf("got %+v", l)
+		}
+	}
+	for _, app := range []string{"notes", "mail"} {
+		if l := must[*Logout](t)(beside.DueLogout(ctx, app)); l != nil {
+			t.Errorf("another process gets it too, for %s: %+v", app, l)
+		}
+	}
+	run(t, s.db, "DELETE FROM logouts WHERE session <> ''; UPDATE logouts SET next = 0, tries = 20")
+	l := must[*Logout](t)(beside.DueLogout(ctx, "notes"))
+	if l == nil || l.Session != "" || l.next > now()+300_000 || l.next < now()+299_000 {
+		t.Fatalf("an app that's back waits for longer than 5 minutes: %+v", l)
+	}
+	check(t, s.Learn(ctx, nil, []facts.Refusal{{Kind: facts.Block, Account: "1", ID: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}}), nil)
+	check(t, beside.EndLogout(ctx, l), nil)
+	again := must[*Logout](t)(s.DueLogout(ctx, "notes"))
+	if again == nil || again.Tries != 1 {
+		t.Fatalf("the second block is lost: %+v", again)
+	}
+	check(t, s.EndLogout(ctx, again), nil)
+	if got := waiting(t, s); len(got) > 0 {
+		t.Errorf("still there: %q", got)
+	}
+}
+
+// Sign-ins from before this step count too, and an older version that goes on with the database leaves nothing that grows.
+func TestSignInsFromBeforeCount(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	old := from06(t, path)
+	run(t, old, `INSERT INTO sessions (id, browser, portal, person, passkey, agent, created, reusable, expires) VALUES ('s', x'', 0, 'ben', x'01', '', 1, 1, 9e15), ('t', x'', 0, 'ben', x'01', '', 1, 1, 9e15);
+		INSERT INTO grants (id, session, person, app, scopes, created, expires) VALUES ('g', 's', 'ben', 'notes', '', 1, 9e15), ('h', 's', 'ben', 'notes', '', 1, 9e15)`)
+	s := must[*Store](t)(Open(t.Context(), path))
+	defer s.Close() //nolint:errcheck // a test
+	run(t, old, `INSERT INTO grants (id, session, person, app, scopes, created, expires) VALUES ('i', 't', 'ben', 'notes', '', 1, 9e15);
+		INSERT INTO logouts (person, app, session, expires) VALUES ('ben', 'gone', 'x', 1)`)
+	run(t, old, "PRAGMA foreign_keys = 1; DELETE FROM passkeys")
+	if got := waiting(t, s); !slices.Equal(got, []string{"ben s", "ben t"}) {
+		t.Errorf("the app must be told %q", got)
+	}
+	for table, want := range map[string]int{"visits": 1, "logouts": 2} { // one for each app that someone ever used, and none that's too old
+		var rows int
+		check(t, s.read.QueryRowContext(t.Context(), "SELECT count(*) FROM "+table).Scan(&rows), nil)
+		if rows != want {
+			t.Errorf("%d rows in %s", rows, table)
+		}
 	}
 }

@@ -152,19 +152,19 @@ func TestCheckSaysYesOrNo(t *testing.T) {
 	said(`warning: account "3": it doesn't say where the machine calls from`, "names no servers", goOn)
 	machine.From = []string{accounts.Anywhere} // which 0.6 would ignore
 	learn(facts.Line{Purpose: facts.SetAccount, Account: &machine})
-	said(`warning: account "3": from = ["anywhere"]`, "going back: NOT POSSIBLE")
+	said(`warning: account "3": from = ["anywhere"]`, "going back: NOT POSSIBLE to 0.6. 0.7.0-rc.1 can use what's in it\n")
 	machine.From = nil // as only a command could sign it now
 	learn(facts.Line{Purpose: facts.SetAccount, Account: &machine})
 	said(goOn)
-	run("INSERT INTO meta VALUES ('oldest', '8')")
-	said("is from 0.7, and stays as it is", "going back: NOT POSSIBLE")
+	run("INSERT INTO meta VALUES ('oldest', '11')")
+	said("is from 0.7, and stays as it is", "going back: NOT POSSIBLE. No older version")
 	if got := symbolon(t, "check", "--config", file); strings.Contains(got, goOn) {
 		t.Errorf("the guide goes back on %q in %s", goOn, got)
 	}
 	run("DELETE FROM meta WHERE key = 'oldest'")
 	// What 0.6 leaves has none of what came after it.
-	run("ALTER TABLE peers DROP COLUMN version; ALTER TABLE peers DROP COLUMN reads; DROP TABLE later; DROP TABLE secret_uses; PRAGMA user_version = 7")
-	said("is from 0.6, and gets later.text, peers.reads, peers.version, secret_uses.account, secret_uses.secret, secret_uses.used\n", "snapshot: "+store.Snapshot(c.Database)+" is made first\n", "going back: 0.6 can use", goOn)
+	run("ALTER TABLE peers DROP COLUMN version; ALTER TABLE peers DROP COLUMN reads; DROP TABLE later; DROP TABLE secret_uses; DROP TABLE logouts; DROP TABLE visits; DROP TRIGGER grants_visit; DROP TRIGGER sessions_end; DROP TRIGGER refusals_end; PRAGMA user_version = 7")
+	said("is from 0.6, and gets later.text, logouts.app, logouts.expires, logouts.next, logouts.person, logouts.session, logouts.tries, peers.reads, peers.version, secret_uses.account, secret_uses.secret, secret_uses.used, visits.app, visits.person, visits.session\n", "snapshot: "+store.Snapshot(c.Database)+" is made first\n", "going back: 0.6 can use", goOn)
 	run("PRAGMA user_version = 6")
 	refused("go through 0.6.1 first")
 	run("PRAGMA user_version = 7")

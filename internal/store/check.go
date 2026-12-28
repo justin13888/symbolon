@@ -38,7 +38,7 @@ const metaOldest = "oldest"
 var releases = []struct {
 	steps int
 	name  string
-}{{7, "0.6"}, {10, "0.7"}}
+}{{7, "0.6"}, {10, "0.7.0-rc.1"}, {11, "0.7"}}
 
 // look returns how many steps the database at path has had, or 0 for a new one. It writes nothing, and fails for a database that this
 // version must leave alone.
@@ -121,8 +121,8 @@ type Trial struct {
 	From string
 	// Gains are the tables and columns that it would get.
 	Gains []string
-	// Back is the release that could use it again afterwards, or empty if none could.
-	Back string
+	// Back is the oldest release that could use it afterwards, and Lost the newest that couldn't. Either may be empty.
+	Back, Lost string
 	// Waits means that the server would wait for a baseline.
 	Waits bool
 	// Peers are what the other servers said last.
@@ -173,7 +173,7 @@ func Try(ctx context.Context, path string, key facts.Key, audience string, peers
 			return nil, err
 		}
 		t.Gains = without(after, before)
-		if t.From, t.Back, err = s.way(ctx, steps); err != nil {
+		if err = s.way(ctx, steps, t); err != nil {
 			return nil, err
 		}
 	}
@@ -195,34 +195,34 @@ func Try(ctx context.Context, path string, key facts.Key, audience string, peers
 	return t, nil
 }
 
-// way names the release that a database with so many steps is from, and the one to go back to, if any can use what's there now.
-func (s *Store) way(ctx context.Context, steps int) (from, back string, err error) {
-	from = "a later version"
-	to := releases[max(len(releases)-2, 0)]
+// way says which release a database with so many steps is from, and which can use what's there now.
+func (s *Store) way(ctx context.Context, steps int, t *Trial) error {
+	t.From = "a later version"
 	for _, one := range slices.Backward(releases) {
 		if one.steps >= steps {
-			from = one.name
-			if steps < latest {
-				to = one
-			}
+			t.From = one.name
 		}
 	}
 	mark, err := get(ctx, s.read, metaOldest)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	known, _, _, err := s.Facts(ctx)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	var needs int
 	if mark != "" {
 		if _, err := fmt.Sscan(mark, &needs); err != nil {
-			return "", "", err
+			return err
 		}
 	}
-	if needs <= to.steps && !known.Partial() && len(facts.Needs(known.Lines...)) == 0 { // 0.6 can read nothing that came later
-		back = to.name
+	for _, one := range slices.Backward(releases[:len(releases)-1]) {
+		if needs > one.steps || one.steps == oldest && (known.Partial() || len(facts.Needs(known.Lines...)) > 0) { // 0.6 can read nothing that came later
+			t.Lost = one.name
+			break
+		}
+		t.Back = one.name
 	}
-	return from, back, nil
+	return nil
 }

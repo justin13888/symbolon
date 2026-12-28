@@ -127,9 +127,13 @@ func begin(c *config.Config) error {
 		fmt.Printf("database: %s is from %s, and gets %s\n", c.Database, trial.From, strings.Join(trial.Gains, ", "))
 		fmt.Println("snapshot:", store.Snapshot(c.Database), "is made first")
 	}
-	if trial.Back != "" {
+	switch {
+	case trial.From == "":
+	case trial.Lost == "":
 		fmt.Printf("going back: %s can use the database afterwards\n", trial.Back)
-	} else if trial.From != "" {
+	case trial.Back != "":
+		fmt.Printf("going back: NOT POSSIBLE to %s. %s can use what's in it\n", trial.Lost, trial.Back)
+	default:
 		fmt.Println("going back: NOT POSSIBLE. No older version can use what's in it")
 	}
 	if trial.Waits {
