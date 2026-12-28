@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -495,6 +496,41 @@ func TestSilentAfterTheAppLostItsToken(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A fault mustn't let someone else answer, nor pass for a missing sign-in in the log.
+func TestSilentWhenTheDatabaseFails(t *testing.T) {
+	for name, tt := range map[string]struct {
+		breaks string // for the session %[1]s
+		older  bool   // whether Ada has an older sign-in, behind Ben's
+		want   string
+		logged bool
+	}{
+		"looking at the newest": {
+			"ALTER TABLE visits RENAME TO away; CREATE VIEW visits AS SELECT * FROM away WHERE CASE WHEN session = '%[1]s' THEN json(session) ELSE 1 END",
+			false, "login_required", true,
+		},
+		"answering with the newest": {"CREATE TRIGGER no BEFORE INSERT ON grants WHEN NEW.session = '%[1]s' BEGIN SELECT raise(ABORT, 'no'); END", false, "login_required", true},
+		// As if the session ended between the look and the answer: nothing is there to update.
+		"the newest ends meanwhile":               {"CREATE TRIGGER no BEFORE UPDATE ON sessions WHEN OLD.id = '%[1]s' BEGIN SELECT raise(IGNORE); END", false, "login_required", false},
+		"the newest ends meanwhile, with another": {"CREATE TRIGGER no BEFORE UPDATE ON sessions WHEN OLD.id = '%[1]s' BEGIN SELECT raise(IGNORE); END", true, "1", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, adaKey, benKey := adaAndBen(t)
+			out := logged(t)
+			signIns := []opening{{benKey, "openid"}, {adaKey, "openid"}}
+			if tt.older {
+				signIns = append([]opening{{adaKey, "openid"}}, signIns...)
+			}
+			got := s.silent(t, signIns, "openid", func(sessions, _ []string) { s.write(t, fmt.Sprintf(tt.breaks, sessions[len(sessions)-1])) })
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+			if strings.Contains(out.String(), `"msg":"silent sign-in"`) != tt.logged {
+				t.Errorf("logged: %s", out)
+			}
+		})
 	}
 }
 

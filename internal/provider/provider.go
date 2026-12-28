@@ -5,6 +5,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -227,6 +228,7 @@ func (p *Provider) Silent(w http.ResponseWriter, req *http.Request, r *Request, 
 		}
 		granted, opened, err := p.store.Granted(ctx, s.ID, app.ID)
 		if err != nil {
+			slog.ErrorContext(ctx, "silent sign-in", "error", err)
 			break // it may have been the one that says whose sign-ins count
 		}
 		if !opened {
@@ -237,11 +239,17 @@ func (p *Provider) Silent(w http.ResponseWriter, req *http.Request, r *Request, 
 		if slices.ContainsFunc(r.Scopes, func(scope string) bool { return slices.Contains(telling, scope) && !slices.Contains(granted, scope) }) {
 			continue
 		}
-		if next, err := p.Continue(ctx, r, app, s); err == nil {
+		next, err := p.Continue(ctx, r, app, s)
+		switch {
+		case err == nil:
 			http.Redirect(w, req, next, http.StatusSeeOther)
 			return
+		case errors.Is(err, store.ErrNotFound):
+			continue // it ended just now
+		case !errors.Is(err, ErrNoAccess) && !errors.Is(err, ErrTooOld):
+			slog.ErrorContext(ctx, "silent sign-in", "error", err)
 		}
-		break // what refused this one, such as no access to the app, isn't about the sign-in
+		break // the person's others have no access either, or are older still
 	}
 	p.tellApp(w, req, r, refusal(loginRequired, ""))
 }
