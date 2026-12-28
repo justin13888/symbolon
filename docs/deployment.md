@@ -628,7 +628,8 @@ standard library has SLH-DSA: as of 1.27 it has only ML-DSA. It then comes as a 
 - **The addresses of a machine count when its token is made,** not when an app asks about it. After a change of that list, tokens from before go on until they end. A block ends them at once.
 - **A machine gets no more than 100 tokens at once,** or what `machine_tokens` says, on each server. One that asks for a token for each call should keep it for its 10 minutes, or revoke it at `/oauth/revoke`.
 - **Continuing on the page doesn't change whom `prompt=none` is about.** Without `id_token_hint`, that's the person of the newest sign-in in that browser that opened the app, for as long as it can be used there, even if the app has revoked its token.
-  The app never hears of someone else who continues with an older sign-in, and may get `login_required` each time. It avoids that with `id_token_hint`, and they do by opening it with a new use of their passkey.
+  When someone else continues with an older sign-in, the page signs them in to the app, but its next `prompt=none` may get the person of the newest one instead, or `login_required`.
+  So an app should name the person it has with `id_token_hint`, or at least refuse an answer with another `sub`. Opening it with a new use of a passkey makes that sign-in the newest.
 - **An app that takes other apps' tokens must check their proofs itself.** `/oauth/introspect` says which key a token is bound to. A server that
   ignores that takes a stolen one.
 - **A strict app's refresh token gives no alarm.** It's worth nothing without the app's key, so it isn't replaced each time, as FAPI 2.0
