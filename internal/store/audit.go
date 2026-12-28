@@ -131,7 +131,7 @@ func (s *Store) Shorten(ctx context.Context, server string, before time.Time) er
 	})
 }
 
-// Noted returns, once, what the database noted by itself: how sessions ended, and what a version without a trail did. It returns the oldest
+// Noted returns, once, what the database noted by itself: which sessions ended, and that a version without a trail ran. It returns the oldest
 // 500, since only so many entries can wait to be written. The rest is for the next time.
 func (s *Store) Noted(ctx context.Context) ([]trail.Entry, error) {
 	var count int // or each look would wait for the disk
@@ -147,13 +147,10 @@ func (s *Store) Noted(ctx context.Context) ([]trail.Entry, error) {
 		if e.ID = rand.Text(); len(id) > 0 {
 			e.Passkey = PasskeyHash(id)
 		}
-		if e.App != "" {
-			e.SID = SID(e.Session, e.App)
-		}
 		return err
 	}, "DELETE FROM noted WHERE number IN (SELECT number FROM noted ORDER BY number LIMIT 500) RETURNING text")
 	if err == nil && count >= 10_000 { // noted_bound let no more in
-		all = append(all, trail.Entry{ID: rand.Text(), Event: trail.Missed, Time: all[len(all)-1].Time, Older: true})
+		all = append(all, trail.Entry{ID: rand.Text(), Event: trail.Missed, Time: all[len(all)-1].Time})
 	}
 	return all, err
 }

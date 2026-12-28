@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -148,33 +149,33 @@ func TestTrailExpires(t *testing.T) {
 	}
 }
 
-// What a version without a trail does shows, and what this one does isn't taken for that. The statements are those of 0.6 and 0.7.0-rc.1.
+// That a version without a trail started or changed an account shows, and that one had the database before. What this one does isn't taken for that.
+// The statement is that of 0.6 and 0.7.0-rc.1.
 func TestOlderVersionIsNoted(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
-	addPasskeys(t, s, "1", "a", "b", "c")
-	session, _ := signIn(t, s, "1", "a")
 	check(t, s.Trust(ctx, testkit.LineKey().Public(), testkit.RPID), nil) // as each start does
 	if got := must[[]trail.Entry](t)(s.Noted(ctx)); len(got) > 0 {
 		t.Fatalf("this version is taken for an older one: %+v", got)
 	}
-
-	run(t, s.db, `INSERT INTO sessions (id, browser, portal, person, passkey, agent, created, used, reusable, expires, request)
-		SELECT 'old', x'00', 0, '1', id, 'agent', created, created, 9999999999999, 9999999999999, '' FROM passkeys WHERE id = CAST('b' AS BLOB)`)
-	run(t, s.db, `INSERT INTO grants (id, session, person, app, scopes, created, expires) VALUES ('g', '`+session+`', '1', 'notes', '', 1, 9999999999999)`)
-	run(t, s.db, "INSERT INTO meta (key, value) VALUES ('written', 'x') ON CONFLICT (key) DO UPDATE SET value = 'x'")
-	got := must[[]trail.Entry](t)(s.Noted(ctx))
-	if len(got) != 3 || got[0].Event != "signed_in" || got[0].Session != "old" || got[0].Passkey != PasskeyHash([]byte("b")) ||
-		got[1].Event != "app_opened" || got[1].Session != session || got[1].SID != SID(session, "notes") || got[2].Event != trail.OlderVersion {
-		t.Fatalf("got %+v", got)
-	}
-	for _, e := range got {
-		if !e.Older || e.ID == "" || time.Since(e.Time) > time.Minute || time.Since(e.Time) < -time.Minute {
-			t.Errorf("got %+v", e)
+	noted := func(when string) {
+		t.Helper()
+		got := must[[]trail.Entry](t)(s.Noted(ctx))
+		if len(got) != 1 || got[0].Event != trail.OlderVersion || got[0].ID == "" || time.Since(got[0].Time).Abs() > time.Minute {
+			t.Errorf("%s: %+v", when, got)
+		}
+		if again := must[[]trail.Entry](t)(s.Noted(ctx)); len(again) > 0 {
+			t.Errorf("%s: it comes twice: %+v", when, again)
 		}
 	}
-	if again := must[[]trail.Entry](t)(s.Noted(ctx)); len(again) > 0 {
-		t.Errorf("they come twice: %+v", again)
-	}
+	run(t, s.db, "INSERT INTO meta (key, value) VALUES ('written', 'x') ON CONFLICT (key) DO UPDATE SET value = 'x'")
+	noted("while it runs")
+
+	path := filepath.Join(t.TempDir(), "test.db")
+	db := must[*sql.DB](t)(connect(path, "rwc"))
+	run(t, db, strings.Join(migrations[:len(migrations)-1], ";")+"; INSERT INTO meta (key, value) VALUES ('written', 'x'); PRAGMA user_version = 13")
+	check(t, db.Close(), nil)
+	s = openAt(t, path)
+	noted("before the upgrade")
 }
 
 // However a session ends before its time, the trail has it.
@@ -214,7 +215,7 @@ func TestNotedIsBounded(t *testing.T) {
 		t.Errorf("a session goes on: %+v", left)
 	}
 	got := must[[]trail.Entry](t)(s.Noted(t.Context()))
-	if len(got) != 501 || got[500].Event != trail.Missed || !got[500].Older {
+	if len(got) != 501 || got[500].Event != trail.Missed {
 		t.Errorf("%d entries, up to %+v", len(got), got[len(got)-1])
 	}
 	all := 500

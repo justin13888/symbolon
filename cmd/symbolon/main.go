@@ -137,6 +137,9 @@ func begin(c *config.Config) error {
 	default:
 		fmt.Println("going back: NOT POSSIBLE. No older version can use what's in it")
 	}
+	if trial.Back != "" {
+		fmt.Println("before going back: take [trail] and every backchannel_logout_uri out of the configuration, since no older version knows them")
+	}
 	if trial.Waits {
 		not = append(not, "this server would wait for symbolon approve --baseline")
 	}

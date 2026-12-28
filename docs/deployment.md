@@ -331,7 +331,7 @@ Go through [the steps](#up), with the servers in any order. 0.6.1 itself has nei
 wait. **0.6.1 can do neither:** it waits for a new `baseline` after a newer version gave an account a field that it doesn't know, and doesn't start on a database with a newer line. So upgrade every
 server to 0.7 before any goes further. 0.7 holds back what's new until then: [Versions that work together](#versions-that-work-together).
 
-**From 0.7.0-rc.1,** the same steps apply, in both directions and at any time. It leaves [devices](#devices) and their names as they are, and neither shows nor makes any. Take `backchannel_logout_uri` out of the configuration to go back, since neither version knows it. Whoever is signed out while an older version runs alone is told to the apps once this
+**From 0.7.0-rc.1,** the same steps apply, in both directions and at any time. It leaves [devices](#devices) and their names as they are, and neither shows nor makes any. Take `backchannel_logout_uri` and `[trail]` out of the configuration to go back, since neither version knows them: `symbolon check` says so too. Whoever is signed out while an older version runs alone is told to the apps once this
 one runs again, within 3 days.
 
 Only an app that strays from the standards may notice something:

@@ -26,17 +26,9 @@ CREATE TRIGGER sessions_note_end BEFORE DELETE ON sessions WHEN OLD.expires / 10
     'person', OLD.person, 'session', OLD.id, 'device', OLD.device, 'passkey', hex(OLD.passkey)));
 END;
 
--- The rest is what a version without a trail does. It names no device, doesn't say that it recorded an app, and updates its hash of the accounts
--- when it starts and with every change of one. This version replaces that row instead, which is no update.
-CREATE TRIGGER sessions_note_older AFTER INSERT ON sessions WHEN NEW.device = '' BEGIN
-  INSERT INTO noted (text) VALUES (json_object('event', 'signed_in', 'time', strftime('%Y-%m-%dT%H:%M:%fZ'), 'older', json('true'),
-    'person', NEW.person, 'session', NEW.id, 'passkey', hex(NEW.passkey), 'portal', json(CASE WHEN NEW.portal THEN 'true' ELSE 'false' END)));
-END;
-ALTER TABLE grants ADD COLUMN recorded INTEGER NOT NULL DEFAULT 0;
-CREATE TRIGGER grants_note_older AFTER INSERT ON grants WHEN NOT NEW.recorded BEGIN
-  INSERT INTO noted (text) VALUES (json_object('event', 'app_opened', 'time', strftime('%Y-%m-%dT%H:%M:%fZ'), 'older', json('true'),
-    'person', NEW.person, 'session', NEW.session, 'app', NEW.app));
-END;
+-- A version without a trail shows as a gap. It updates its hash of the accounts when it starts and with every change of one, while this version
+-- replaces that row instead, which is no update. If one has had this database before now, it may still run.
 CREATE TRIGGER meta_note_older AFTER UPDATE ON meta WHEN NEW.key = 'written' BEGIN
-  INSERT INTO noted (text) VALUES (json_object('event', 'older_version', 'time', strftime('%Y-%m-%dT%H:%M:%fZ'), 'older', json('true')));
+  INSERT INTO noted (text) VALUES (json_object('event', 'older_version', 'time', strftime('%Y-%m-%dT%H:%M:%fZ')));
 END;
+UPDATE meta SET value = value WHERE key = 'written';

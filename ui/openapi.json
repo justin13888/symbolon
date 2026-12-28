@@ -389,9 +389,6 @@
             "format": "int64",
             "type": "integer"
           },
-          "older": {
-            "type": "boolean"
-          },
           "passkey": {
             "type": "string"
           },

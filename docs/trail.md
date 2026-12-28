@@ -49,7 +49,7 @@ checked if it was printed without a filter: its last line says where it must end
 | `target` | The session, device, passkey or person that it was done to. One that was only asked for isn't there, since it can be made up |
 | `change`, `was`, `is` | Names the change of an account, and what differs before and after |
 | `times`, `first`, `last` | It stands for so many more that weren't listed, alike in all that it has. `cause` was the first of them |
-| `older`, `version` | A version without a trail did it. Which version started or stopped |
+| `version` | Which version started or stopped |
 
 **No token, code, cookie, link or key is ever in it,** nor a hash of one. It does have names, emails and attributes from changed accounts, and addresses.
 
@@ -84,7 +84,7 @@ Those with a CAEP or RISC name mean the same as [that event](https://openid.net/
 | `peer_refused`, `peer_failed`, `peer_outdated` | As in [Monitoring](deployment.md#monitoring) | |
 | `internal_error` | A fault of this server's. The log says which | |
 | `server_started`, `server_stopped` | A start without a stop before it was a crash, which loses the last second and what was only counted since | |
-| `older_version` | [A version without a trail](#beside-an-older-version) started or changed an account | |
+| `older_version` | [A version without a trail](#beside-an-older-version) had the database, started, or changed an account | |
 | `trail_shortened`, `trail_full`, `trail_missed`, `trail_failed` | [What happened to the trail itself](#how-much-is-kept) | |
 
 ## How much is kept
@@ -107,11 +107,13 @@ asking for a hundred other changes of the same account first, but not what was a
 
 ## Beside an older version
 
-0.7.0-rc.1 and 0.6.1 know nothing of the trail, also when they share the database during a swap or after going back. It stays whole, and the database itself notes some of what they do. It gets in once this version runs again, with `older`:
+0.7.0-rc.1 and 0.6.1 know nothing of the trail, also when they share the database during a swap or after going back. It stays whole, and what they do is a gap in it. The database itself notes when one ran, and which sessions ended before their time.
+That gets in once this version runs again.
 
-- each sign-in, each app opened, and each session that ended before its time, up to 10,000;
-- `older_version` each time one started, and with every change of an account, a passkey or a block.
+| `older_version` | Means |
+| --- | --- |
+| Right after an upgrade | One had this database until then. It may still run, and nothing more says so, until it's stopped |
+| Later | One started then, or changed an account, a passkey or a block |
 
-Whatever is beyond [100 an hour](#how-much-is-kept) is counted here too, by when it gets in.
-
-**Everything else that happened at the older version is unknown:** what it refused, tokens, what a change was and who made it. So is where from. Its own log may have some of that.
+**The gap lasts from there until that version was stopped,** which only its own log says. If this version was stopped meanwhile, it lasted at most until the next `server_started`. What happened at the older version is unknown but for its log: who signed in,
+which apps they opened, and what it refused.

@@ -74,7 +74,7 @@ func (s *Store) Continue(ctx context.Context, browser, request, pushed string, s
 			expires, now(), session.ID, hash(browser))); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO grants (id, session, person, app, scopes, created, expires, recorded) VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
+		if _, err := tx.ExecContext(ctx, "INSERT INTO grants (id, session, person, app, scopes, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?)",
 			id, session.ID, session.Person, app, strings.Join(scopes, " "), session.Created, expires); err != nil {
 			return err
 		}

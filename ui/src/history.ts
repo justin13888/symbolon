@@ -9,7 +9,7 @@ const times = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyl
 const time = (at: string) => h("time", { dateTime: at }, times.format(new Date(at)));
 
 /** What the rows show in their own way, or not at all. The rest of an entry is shown under its own name. */
-const apart = ["number", "server", "before", "id", "time", "event", "cause", "times", "first", "last", "older", "portal", "new_device", "synced", "verified", "was", "is"];
+const apart = ["number", "server", "before", "id", "time", "event", "cause", "times", "first", "last", "portal", "new_device", "synced", "verified", "was", "is"];
 
 /** Shows an entry. names has whom an admin knows, by ID. */
 function row(one: Entry, names: Map<string, string>) {
@@ -18,8 +18,7 @@ function row(one: Entry, names: Map<string, string>) {
     .map(([key, value]) => `${key} ${names.get(["person", "by"].includes(key) ? String(value) : "") ?? String(value)}`);
   return h("li", {}, h("span", { className: "who" },
     h("strong", {}, words.charAt(0).toUpperCase() + words.slice(1),
-      one.new_device && h("em", { className: "tag" }, "New device"), one.older && h("em", { className: "tag" }, "Older version"),
-      one.times !== undefined && h("em", { className: "tag" }, `${one.times} more`)),
+      one.new_device && h("em", { className: "tag" }, "New device"), one.times !== undefined && h("em", { className: "tag" }, `${one.times} more`)),
     h("small", {}, ...(one.first !== undefined && one.last !== undefined ? [time(one.first), " to ", time(one.last)] : [time(one.time)])),
     h("small", {}, said.join(" · ")),
     one.was !== undefined && h("small", { className: "side" }, `Was: ${one.was}`), one.is !== undefined && h("small", { className: "side" }, `Is: ${one.is}`)));

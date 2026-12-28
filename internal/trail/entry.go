@@ -58,8 +58,7 @@ type Entry struct {
 	Change string `json:"change,omitempty"`
 	Was    string `json:"was,omitempty"`
 	Is     string `json:"is,omitempty"`
-	// Older means that a version without a trail did it, and Version is what started.
-	Older   bool   `json:"older,omitempty"`
+	// Version is what started or stopped.
 	Version string `json:"version,omitempty"`
 
 	// Times is set if this stands for that many more, from First to Last, which didn't get their own. They're alike in all that it has, and Cause

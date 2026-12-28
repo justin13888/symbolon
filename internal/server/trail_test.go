@@ -589,14 +589,14 @@ func TestNoRequestWaitsForTheTrail(t *testing.T) {
 	find(t, s.trail(t, from), "app_request_refused", func(e trail.Entry) bool { return e.Times == 0 })
 }
 
-// The trail has what an older version did as far as it can be known, says that one ran, and stays whole.
+// The trail says that an older version ran, and stays whole.
 func TestOlderVersionIsAGap(t *testing.T) {
 	s := start(t)
 	b, _ := s.admin(t)
 	from := s.next(t)
 	s.write(t, "UPDATE meta SET value = value WHERE key = 'written'") // as an older version does when it starts
 	b.portal()
-	if e := find(t, s.trail(t, from), trail.OlderVersion, always); !e.Older || e.Person != "" {
+	if e := find(t, s.trail(t, from), trail.OlderVersion, always); e.Person != "" {
 		t.Errorf("got %+v", e)
 	}
 	// This one, started again and changing an account, doesn't look like it.
@@ -605,7 +605,7 @@ func TestOlderVersionIsAGap(t *testing.T) {
 	ben.Name = "Benjamin"
 	s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &ben})
 	again := &site{run(t, s.config), s.config}
-	if all := again.trail(t, from); slices.ContainsFunc(all, func(e trail.Entry) bool { return e.Older }) {
+	if all := again.trail(t, from); slices.ContainsFunc(all, func(e trail.Entry) bool { return e.Event == trail.OlderVersion }) {
 		t.Errorf("got %s", shown(all))
 	}
 }
@@ -683,7 +683,7 @@ func TestHistoryInThePortal(t *testing.T) {
 }
 
 // TestTrailBesideTheRealThing has the last release share a database with this version, then go on alone, and then this one again. The trail is
-// whole at the end, and says what the last release did, or that it ran.
+// whole at the end, and says when the last release ran.
 func TestTrailBesideTheRealThing(t *testing.T) {
 	released, this := versions(t)
 	t.Parallel()
@@ -720,44 +720,52 @@ func TestTrailBesideTheRealThing(t *testing.T) {
 		}
 		return all
 	}
-	opened := func(all []trail.Entry, session string) (count int, older bool) {
-		for _, e := range all {
-			if e.Session == session && (e.Event == "signed_in" || e.Event == "app_opened") {
-				count, older = count+1, older || e.Older
+	has := func(session string) {
+		wait(t, func() bool {
+			return slices.ContainsFunc(read(), func(e trail.Entry) bool { return e.Session == session && e.Event == "app_opened" })
+		})
+	}
+	ran := func() (older []time.Time) {
+		for _, e := range read() {
+			if e.Event == trail.OlderVersion {
+				older = append(older, e.Time)
 			}
 		}
-		return count, older
+		return older
 	}
-	has := func(session string) { wait(t, func() bool { count, _ := opened(read(), session); return count == 2 }) }
 
-	before := signIn(now[0])
-	has(before)
+	has(signIn(now[0]))
+	if got := ran(); len(got) > 0 {
+		t.Errorf("an older version ran at %v", got)
+	}
+	began := time.Now().Truncate(time.Millisecond)
 	old := launch(t, [2]string{released, released}, a, b)
-	beside, during := signIn(old[0]), signIn(now[0])
-	has(beside)
-	has(during)
+	signIn(old[0])
+	has(signIn(now[0]))
+	wait(t, func() bool { return len(ran()) > 0 })
+	beside := len(ran())
 	now[0].stop()
 	now[1].stop()
-	alone := signIn(old[0])
+	old[0].stop()
+	old[1].stop()
+	old = launch(t, [2]string{released, released}, a, b)
+	signIn(old[0])
 	old[0].stop()
 	old[1].stop()
 	launch(t, [2]string{this, this}, a, b)
-	after := func() []trail.Entry { has(alone); return read() }()
-	for session, want := range map[string]bool{before: false, during: false, beside: true, alone: true} {
-		if count, older := opened(after, session); count != 2 || older != want {
-			t.Errorf("%d entries, by an older version %v, not %v", count, older, want)
+	wait(t, func() bool { return len(ran()) > beside })
+	for _, at := range ran() {
+		if at.Before(began) {
+			t.Errorf("an older version ran at %v, before %v", at, began)
 		}
 	}
-	starts, ran := 0, 0
-	for _, e := range after {
-		switch e.Event {
-		case "server_started":
+	starts := 0
+	for _, e := range read() {
+		if e.Event == "server_started" {
 			starts++
-		case trail.OlderVersion:
-			ran++
 		}
 	}
-	if starts != 2 || ran == 0 {
-		t.Errorf("this version started %d times, and an older one ran %d times", starts, ran)
+	if starts != 2 {
+		t.Errorf("this version started %d times", starts)
 	}
 }
