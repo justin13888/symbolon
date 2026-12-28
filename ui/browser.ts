@@ -263,16 +263,18 @@ try {
   await page.click("text=Add an account");
   await page.click("dialog >> text=It's a machine");
   await page.click("text=Continue");
+  // While the fields above are still empty, a row can be added, and typed in at once.
+  await page.click("text=Add a secret");
+  assert.equal(await page.evaluate(() => document.activeElement?.ariaLabel), "Hash");
   await page.fill("dialog >> label:has-text('Username') >> input", "backup");
   await page.fill("dialog >> label:has-text('Name') >> nth=0 >> input", "Backup");
-  await page.click("text=Add a secret");
   await page.fill("dialog >> [aria-label='Hash']", "b2".repeat(32));
   const lastDay = page.locator("dialog >> [aria-label='Last day']");
   await lastDay.fill("2099-01-01");
   assert(await lastDay.evaluate((input: HTMLInputElement) => input.validity.rangeOverflow), "a secret may last for ever");
   await lastDay.fill(new Date(Date.now() + 86_400_000).toISOString().slice(0, 10));
   await page.fill("dialog >> label:has-text('Calls from') >> input", "192.0.2.0/24, 2001:db8::1");
-  await page.click("text=Save for approval");
+  await page.press("dialog >> label:has-text('Calls from') >> input", "Enter"); // it saves, and takes no row away
   await page.waitForSelector("text=must name the servers it works at");
   assert(problems.pop()?.includes("400"));
   await page.click("dialog >> .works >> text=auth2.demo.localhost:28081");

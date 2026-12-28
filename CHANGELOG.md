@@ -19,6 +19,7 @@ What each release changes for whoever runs symbolon. `release.yml` publishes a v
   sends can no longer keep it busy for minutes.
 - **Blocking an admin left the changes they had asked for waiting.** Those now go too.
 - **A new passkey's attestation is never read,** which takes away seven formats that anyone with a link could send. Only EdDSA, ES256 and RS256 are offered. Every existing passkey works.
+- **Adding a row to an account's form asked for a field elsewhere,** and Enter in that form could add or remove a row instead of saving. A new row can now be typed in at once, and Enter saves.
 
 ### New
 

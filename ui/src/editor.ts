@@ -42,7 +42,8 @@ function rows<T>(title: string, add: string, present: T[], make: (value?: T) => 
     return row;
   };
   for (const value of present) append(value);
-  const more = button(add, "quiet small", async () => append().querySelector("input")?.focus());
+  // Not with button, which gives the focus back to what was pressed.
+  const more = h("button", { type: "button", className: "quiet small", onclick: () => append().querySelector("input")?.focus() }, add);
   return { set: h("fieldset", {}, h("legend", {}, title), list, more), read: () => [...live.values()].map((read) => read()) };
 }
 

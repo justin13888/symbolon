@@ -26,9 +26,9 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
-/** Makes a button that runs one task at a time. */
+/** Makes a button that runs one task at a time. In a form, it never submits. */
 export const button = (label: string, className: string, task: () => Promise<unknown>, ...children: Child[]) =>
-  h("button", { className, onclick: () => void run(task) }, ...(children.length ? children : [label]));
+  h("button", { type: "button", className, onclick: () => void run(task) }, ...(children.length ? children : [label]));
 
 /** Puts new content on the page, moving smoothly where the browser can. */
 async function change(update: () => void) {
