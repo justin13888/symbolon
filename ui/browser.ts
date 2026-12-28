@@ -126,7 +126,9 @@ try {
     assert(tries < 50, "the server didn't start");
     await new Promise((done) => setTimeout(done, 100));
   }
-  const context = await browser.newContext({ viewport: { width: 760, height: 720 }, colorScheme: "dark", deviceScaleFactor: 2 });
+  // Motion covers the page, and a busy machine makes it last, so that clicks would wait for both. One check below has it.
+  const reducedMotion = "reduce";
+  const context = await browser.newContext({ reducedMotion, viewport: { width: 760, height: 720 }, colorScheme: "dark", deviceScaleFactor: 2 });
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
   const problems: string[] = [];
@@ -200,6 +202,7 @@ try {
   await page.reload();
   await page.waitForSelector("text=Tell your admin now");
   assert.deepEqual(approve(), [`New passkey for "Ada Lovelace", account "1"`]);
+  await page.waitForSelector("text=Go to your account"); // once the page has asked again
   await page.click("text=Go to your account");
   await page.waitForURL(`${account}/`);
   await devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified: false });
@@ -340,7 +343,7 @@ try {
   await page.click("text=Make the link");
   const invitation = await page.textContent("dialog code");
   await page.click("dialog >> text=Close");
-  const guests = await browser.newContext();
+  const guests = await browser.newContext({ reducedMotion });
   const guest = await guests.newPage();
   guest.setDefaultTimeout(10_000);
   const theirs = await guests.newCDPSession(guest);
@@ -480,11 +483,13 @@ try {
   // Leaving: the app's device from the portal, then the portal, then the sign-in page's own list.
   await page.click("li:has-text('Notes') >> text=End");
   await page.waitForSelector("li:has-text('Notes')", { state: "detached" });
+  await page.emulateMedia({ reducedMotion: "no-preference" }); // as most people have it
   await page.click("text=Sign out");
   await page.waitForSelector("text=Use a signed line");
   await page.goto(request);
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Continue as Ada Lovelace");
+  await page.emulateMedia({ reducedMotion });
   // One that wants a fresh passkey takes only the answer to its own prompt, which a reload doesn't lose.
   await page.goto(`${request}&prompt=login`);
   await page.click("text=Use your passkey");
