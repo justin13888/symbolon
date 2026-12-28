@@ -32,9 +32,9 @@ func useDevice(ctx context.Context, tx *sql.Tx, in SignIn, made *Session) error 
 		return err
 	}
 	id := rand.Text()
-	if err := tx.QueryRowContext(ctx, `INSERT INTO devices (id, person, shared, created, expires) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (shared, person) DO UPDATE SET expires = excluded.expires RETURNING id, created`,
-		id, in.Person, in.Shared, made.Created, made.Created+CookieLifetime.Milliseconds()).Scan(&made.Device, &made.Since); err != nil {
+	if err := tx.QueryRowContext(ctx, `INSERT INTO devices (id, person, shared, created, expires, certificate) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (shared, person) DO UPDATE SET expires = excluded.expires, certificate = excluded.certificate RETURNING id, created`,
+		id, in.Person, in.Shared, made.Created, made.Created+CookieLifetime.Milliseconds(), in.Certificate).Scan(&made.Device, &made.Since); err != nil {
 		return err
 	}
 	made.New = made.Device == id
