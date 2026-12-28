@@ -163,7 +163,7 @@ const deeds: Record<Schemas["Change"]["purpose"], string> = {
   "set-account": "Change", "remove-account": "Remove", unblock: "Unblock", "add-passkey": "New passkey for", "start-over": "Start over for",
 };
 
-const labels: Record<string, string> = { name: "name", username: "username", email: "email", admin: "admin", apps: "apps", attributes: "attributes", from: "where it calls from", secrets: "secrets" };
+const labels: Record<string, string> = { name: "name", username: "username", email: "email", admin: "admin", apps: "apps", attributes: "attributes", from: "where it calls from", keys: "keys", secrets: "secrets", legacy_without_dpop: "that it uses no key" };
 
 /** Names the fields that a change touches. The approver sees what they'd be. */
 function touched({ record }: Schemas["Change"], old?: Account) {
@@ -290,7 +290,8 @@ function person(one: Schemas["Person"], changes: Schemas["Change"][], portal: Ar
         h("strong", {}, one.name, one.machine && h("em", { className: "tag" }, "Machine"),
           one.blocked && h("em", { className: "tag danger" }, "Blocked"), one.clash && h("em", { className: "tag danger" }, "Name taken twice")),
         h("small", {}, one.machine ? one.email : `${one.email} · ${count(one.passkeys, "passkey")}`),
-        ...(one.secrets ?? []).map(({ name, used }) => h("small", {}, "Secret ", h("code", {}, name), ...(used ? [" · used here ", time(used)] : [" · never used here"])))),
+        ...[...(one.keys ?? []).map((key) => ({ kind: "Key ", ...key })), ...(one.secrets ?? []).map((secret) => ({ kind: "Secret ", ...secret }))]
+          .map(({ kind, name, used }) => h("small", {}, kind, h("code", {}, name), ...(used ? [" · used here ", time(used)] : [" · never used here"])))),
       !waits && button("Edit", "quiet", () => edit(one, portal)),
       !waits && one.blocked && button("Unblock", "quiet", () => suggest({ unblock: one.id })),
       !one.blocked && !one.self && button("Block", "quiet danger", () => block(one))),
@@ -314,7 +315,7 @@ async function edit(one: Schemas["Person"] | undefined, portal: Around) {
   if (one) return editor(`Edit ${one.name}`, one.record, one, portal);
   const machine = h("input", { type: "checkbox" });
   const go = await ask({ title: "Add an account", accept: "Continue", more: [h("label", { className: "tick" }, machine,
-    h("span", {}, "It's a machine", h("small", {}, "It signs in with a secret, and has no passkeys")))] }, async () => true);
+    h("span", {}, "It's a machine", h("small", {}, "It has keys or secrets, and no passkeys")))] }, async () => true);
   // Random, so that nobody gets the ID of someone who left.
   const id = [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   if (go) editor(machine.checked ? "New machine" : "New person", { id, username: "", name: "", ...(machine.checked && { machine: true }) }, undefined, portal);

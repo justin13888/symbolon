@@ -2,6 +2,7 @@
 // `node browser.ts FILE.jpg` also saves the picture in the README.
 import { strict as assert } from "node:assert";
 import { execFileSync, spawn } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -274,7 +275,12 @@ try {
   await page.click("text=Add an account");
   await page.click("dialog >> text=It's a machine");
   await page.click("text=Continue");
-  // While the fields above are still empty, a row can be added, and typed in at once.
+  // It has keys, unless someone chooses secrets. While the fields above are still empty, a row can be added, and typed in at once.
+  assert(!await page.isVisible("text=Add a secret"), "a secret is as good as a key");
+  await page.click("text=Add a key");
+  assert.equal(await page.evaluate(() => document.activeElement?.ariaLabel), "Public key");
+  await page.click("dialog >> text=It can't use a key"); // the empty key doesn't keep the form from being sent
+  assert(!await page.isVisible("text=Add a key"), "it can have both");
   await page.click("text=Add a secret");
   assert.equal(await page.evaluate(() => document.activeElement?.ariaLabel), "Hash");
   await page.fill("dialog >> label:has-text('Username') >> input", "backup");
@@ -307,24 +313,51 @@ try {
   assert.equal(await page.inputValue("dialog >> label:has-text('Calls from') >> input"), "192.0.2.0/24, 2001:db8::1");
   assert.deepEqual(await page.locator("dialog .works label:has(:checked)").allTextContents(), ["auth2.demo.localhost:28081"]);
 
+  // It gets a key in place of the secret, which goes.
+  const publicly = `{"kty":"OKP","crv":"Ed25519","x":"${generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }).x}"}`;
+  await page.click("dialog >> text=It can't use a key");
+  await page.click("text=Add a key");
+  await page.fill("dialog >> [aria-label='Public key']", publicly);
+  if (shots) await page.screenshot({ path: join(shots, "machine-key.png") });
+  await page.click("text=Save for approval");
+  await page.waitForSelector("text=keys, secrets, that it uses no key");
+  assert.equal(approve().length, 1);
+  await page.waitForSelector("li:has-text('Backup') >> text=/^Key .{12} · never used here$/");
+  if (shots) await page.locator("li:has-text('Backup')").screenshot({ path: join(shots, "machine-key-row.png") });
+  await page.click("li:has-text('Backup') >> text=Edit");
+  assert.equal(await page.inputValue("dialog >> [aria-label='Public key']"), publicly);
+  await page.click("dialog >> text=It can't use a key");
+  await page.click("text=Add a secret");
+  await page.fill("dialog >> [aria-label='Hash']", "b2".repeat(32));
+  await lastDay.fill(new Date(Date.now() + 86_400_000).toISOString().slice(0, 10));
+  await page.click("dialog >> .works >> text=auth2.demo.localhost:28081");
+  await page.click("text=Save for approval");
+  await page.waitForSelector("text=Change Backup");
+  assert.equal(approve().length, 1);
+  await page.waitForSelector("li:has-text('Backup') >> text=Secret b2b2b2b2b2b2");
+  await page.click("li:has-text('Backup') >> text=Edit");
+
   // A server that joined since can't read what a machine's account says. So the form can't say it anew, and keeps what's there.
   const known = "**/api/portal*";
   await page.route(known, async (route) => {
     const response = await route.fetch();
     const { portal, ...rest } = await response.json() as { portal?: object };
-    await route.fulfill({ response, json: { ...rest, portal: { ...portal, lacking: ["auth3.demo.localhost"] } } });
+    await route.fulfill({ response, json: { ...rest, portal: { ...portal, lacking: ["auth3.demo.localhost"], lackingKeys: ["auth3.demo.localhost"] } } });
   });
   await page.reload();
   await page.click("li:has-text('Backup') >> text=Edit");
   await page.waitForSelector("dialog >> text=can be said once these servers are upgraded: auth3.demo.localhost.");
   assert.equal(await page.locator("dialog >> label:has-text('Calls from')").count(), 0);
   assert.equal(await page.locator("dialog .works").count(), 0);
+  await page.waitForSelector("dialog >> text=can have keys in place of secrets once these servers are upgraded: auth3.demo.localhost.");
+  assert.equal(await page.locator("dialog >> text=It can't use a key").count(), 0);
   if (shots) await page.screenshot({ path: join(shots, "machine-lacking.png") });
   await page.fill("dialog >> label:has-text('Name') >> nth=0 >> input", "Nightly backup");
   const suggested = page.waitForRequest("**/api/changes/suggest");
   await page.click("text=Save for approval");
-  const { account: kept } = (await suggested).postDataJSON() as { account: { from: string[]; secrets: { servers: string[] }[] } };
+  const { account: kept } = (await suggested).postDataJSON() as { account: { from: string[]; secrets: { servers: string[] }[]; legacy_without_dpop?: boolean } };
   assert.deepEqual([kept.from, kept.secrets.map(({ servers }) => servers)], [["192.0.2.0/24", "2001:db8::1"], [["auth2.demo.localhost:28081"]]]);
+  assert.equal(kept.legacy_without_dpop, true);
   await page.waitForSelector("text=Change Backup");
   await page.click("li:has-text('Change Backup') >> text=Cancel");
   await page.waitForSelector("text=Waiting for approval", { state: "detached" });

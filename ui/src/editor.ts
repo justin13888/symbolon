@@ -4,7 +4,7 @@ import { button, h } from "./page";
 export type Record = Schemas["Record"];
 
 /** What of the portal the form needs. */
-export type Around = Pick<Schemas["Portal"], "apps" | "servers" | "lacking">;
+export type Around = Pick<Schemas["Portal"], "apps" | "servers" | "lacking" | "lackingKeys">;
 
 /** Makes a labelled field. */
 const field = (label: string, properties: Partial<HTMLInputElement>, hint?: string) => {
@@ -62,7 +62,7 @@ function pairs<T>(what: string, list: [string, T][]): { [name: string]: T } {
  * Makes the form for an account, or for a new person or machine. read gives the account as it's filled in. The server
  * checks it again, and says what's wrong with it.
  */
-export function accountForm(account: Record, isNew: boolean, { apps = [], servers = [], lacking }: Around) {
+export function accountForm(account: Record, isNew: boolean, { apps = [], servers = [], lacking, lackingKeys }: Around) {
   const id = field("ID", { value: account.id, required: true, maxLength: 64, readOnly: !isNew },
     isNew ? "What apps know the account by. It can never change, or be given to someone else." : "It can't change.");
   const name = field("Name", { value: account.name, required: true, autofocus: isNew });
@@ -98,7 +98,7 @@ export function accountForm(account: Record, isNew: boolean, { apps = [], server
     return { cells: [key, text], read: () => [key.value.trim(), text.value] };
   });
   const from = field("Calls from", { value: account.from?.join(", ") ?? "", required: true, autocapitalize: "off" },
-    "Addresses and networks, with commas. If it can't be said, write anywhere: then a stolen secret works from anywhere too.");
+    "Addresses and networks, with commas. If it can't be said, write anywhere: then a stolen key or secret works from anywhere too.");
   // 400 days, as the server has it. A later end that was signed before stays as it is.
   const latest = new Date(Date.now() + 400 * 86_400_000).toISOString().slice(0, 10);
   const secrets = rows<Schemas["Secret"]>("Secrets", "Add a secret", account.secrets ?? [], (value) => {
@@ -116,11 +116,27 @@ export function accountForm(account: Record, isNew: boolean, { apps = [], server
     }) };
   });
 
+  const keys = rows<string>("Keys", "Add a key", account.keys ?? [], (value) => {
+    const key = h("input", { required: true, value: value ?? "", placeholder: "Public key", ariaLabel: "Public key", pattern: "\\s*\\{.*\\}\\s*",
+      title: "What `symbolon keygen app` prints between the quotes", autocapitalize: "off", spellcheck: false });
+    return { cells: [key], read: () => key.value.trim() };
+  });
+  // It has one or the other. What's hidden is disabled too, or its empty fields would keep the form from being sent.
+  const bySecret = tick("It can't use a key", account.secrets !== undefined || (lackingKeys !== undefined && !account.keys),
+    "Then it has secrets. Whoever sees one can be the machine, and its tokens work for whoever steals them.");
+  const choose = () => {
+    for (const [set, shown] of [[secrets.set, bySecret.input.checked], [keys.set, !bySecret.input.checked]] as const) set.hidden = set.disabled = !shown;
+  };
+  bySecret.input.onchange = choose;
+  choose();
+  /** Gives what a machine proves itself with. Secrets are said to be a choice once every server can read that, and stay so. */
+  const proves = () => bySecret.input.checked ? { secrets: secrets.read(), ...((!lackingKeys || account.legacy_without_dpop) && { legacy_without_dpop: true }) } : { keys: keys.read() };
+
   const read = (): Record => ({
     id: id.input.value.trim(),
     username: username.input.value.trim(),
     name: name.input.value.trim(),
-    ...(account.machine ? { machine: true, from: words(from.input.value), secrets: secrets.read() } : { email: email.input.value.trim(), admin: admin.input.checked }),
+    ...(account.machine ? { machine: true, from: words(from.input.value), ...proves() } : { email: email.input.value.trim(), admin: admin.input.checked }),
     apps: pairs("The app", [...allowed.filter(({ use }) => use.checked).map(({ app, list }): [string, string[]] => [app, words(list.value)]), ...others.read()]),
     attributes: pairs("The attribute", attributes.read()),
   });
@@ -128,7 +144,9 @@ export function accountForm(account: Record, isNew: boolean, { apps = [], server
     read,
     fields: [name.row, username.row, ...(account.machine ? [] : [email.row]), id.row, ...(account.machine ? [lacking
       ? h("p", { className: "note" }, `Where it calls from, and where its secrets work, can be said once these servers are upgraded: ${lacking.join(", ")}.`)
-      : from.row, secrets.set] : [admin.row]),
+      : from.row, lackingKeys
+      ? h("p", { className: "note" }, `It can have keys in place of secrets once these servers are upgraded: ${lackingKeys.join(", ")}.`)
+      : bySecret.row, keys.set, secrets.set] : [admin.row]),
       h("fieldset", {}, h("legend", {}, "Apps"), ...allowed.map(({ row }) => row), others.set), attributes.set],
   };
 }
