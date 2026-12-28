@@ -88,7 +88,7 @@ func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 		"require_pushed_authorization_requests": !slices.ContainsFunc(p.config.Apps, func(app *config.App) bool { return !app.MustPush() }),
 
 		"scopes_supported":         []string{scopeOpenID, scopeProfile, scopeEmail, scopeOffline},
-		"claims_supported":         []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "amr", "name", "preferred_username", "email", "email_verified", "groups", "attributes", "apps"},
+		"claims_supported":         []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "amr", "name", "preferred_username", "email", "email_verified", "groups", "attributes", "apps", "sid"},
 		"response_types_supported": []string{"code"},
 		"response_modes_supported": []string{"query"},
 		"grant_types_supported":    []string{grantCode, grantRefresh, grantMachine},
@@ -186,7 +186,8 @@ func (p *Provider) Continue(ctx context.Context, r *Request, app *config.App, s 
 	if err := p.store.Continue(ctx, Browser(ctx), r.ID, r.Pushed, s, app.ID, r.Scopes, app.SessionLength()); err != nil {
 		return "", err
 	}
-	p.events.Record(ctx, telemetry.AppOpened, "person", s.Person, "app", app.ID)
+	// The app knows the sign-in by its sid alone. This line leads from there to the rest.
+	p.events.Record(ctx, telemetry.AppOpened, "person", s.Person, "app", app.ID, "sid", store.SID(s.ID, app.ID), "session", s.ID, "passkey", s.Passkey)
 	return "/authorize/callback?id=" + r.ID, nil
 }
 

@@ -54,7 +54,7 @@ func (p *Provider) idToken(app *config.App, g *store.Grant, person *accounts.Acc
 	maps.Copy(all, map[string]any{
 		"iss": p.config.Issuer, "aud": []string{app.ID}, "azp": app.ID, "client_id": app.ID, "amr": methods,
 		"iat": now.Unix(), "exp": now.Add(tokenLifetime).Unix(), "auth_time": g.Created / 1000, // when the passkey was used
-		"at_hash": half(key.Algorithm, access),
+		"at_hash": half(key.Algorithm, access), "sid": store.SID(g.Session, app.ID),
 	})
 	if code != "" {
 		all["c_hash"] = half(key.Algorithm, code)

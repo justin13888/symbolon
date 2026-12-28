@@ -41,6 +41,7 @@ var (
 	anyName = regexp.MustCompile(`[A-Z2-7]{26,}`)
 	anyLong = regexp.MustCompile(`x{100,}`)
 	anyHash = regexp.MustCompile(`[0-9a-f]{64}`)
+	anySID  = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 
 // plain replaces what's random by what it is.
@@ -99,6 +100,9 @@ func (p *tape) idToken(token, access, code string) {
 	now, issued, used := float64(time.Now().Unix()), claims["iat"].(float64), claims["auth_time"].(float64)
 	if issued <= now && now-issued < 60 && used <= issued && now-used < 60 {
 		claims["exp"], claims["iat"], claims["auth_time"] = claims["exp"].(float64)-issued, "<now>", "<now>"
+	}
+	if sid, _ := claims["sid"].(string); anySID.MatchString(sid) {
+		claims["sid"] = "<its sid>"
 	}
 	header, _ := base64.RawURLEncoding.DecodeString(strings.Split(token, ".")[0])
 	text, _ := json.Marshal(claims)

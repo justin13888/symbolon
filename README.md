@@ -77,6 +77,19 @@ the server never needs.
 `symbolon keygen secret` makes a secret for a machine, or for an app that can't use a key, and prints the hash to configure. The server never needs
 the secret itself. Don't choose one yourself: the hash protects only a random one. Each starts with `symbolon_secret_`, so that [scanners](docs/deployment.md#finding-leaked-secrets) can find one that leaked.
 
+## What an app should log
+
+Each ID token has a `sid`, which names the sign-in to that app. It stays the same when the app renews, and each app gets another one, so two apps can't tell by it that they have the same person.
+
+**Write it into the app's own log,** with every sign-in and every change that someone makes. If something went wrong there, that one value leads to who it was, with which passkey: symbolon's log has it in the event `app_opened`, beside the
+account's ID, the session, and the passkey, named by the first 16 characters of the SHA-256 of its ID.
+
+```sh
+grep '"sid":"SID"' symbolon.log
+```
+
+Keep symbolon's log for as long as the app's. Once a sign-in has ended, only the log knows it.
+
 ## Machines
 
 A machine has an account with the hash of its secret. The machine trades it for a token that
