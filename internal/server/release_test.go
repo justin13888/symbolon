@@ -301,6 +301,30 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 			app.open(app.begin(), session)
 		}
 	}
+	// signsOut returns a browser where Ben and then Ada opened the app, which then revoked Ada's token, all at one of them.
+	signsOut := func(at *process) *browser {
+		t.Helper()
+		b := at.browse()
+		for _, name := range []string{"ben", "ada"} {
+			_, session := b.signIn(testkit.Issuer, keys[name])
+			got := trade(t, at, testkit.Secret, "code", b.open(b.begin(), session))
+			if name == "ada" {
+				if status, _ := postForm(t, at, "/oauth/revoke", nil, "client_id", "notes", "client_secret", testkit.Secret, "token", got.Access); status != http.StatusOK {
+					t.Fatalf("revoking: %d", status)
+				}
+			}
+		}
+		return b
+	}
+	// staysOut fails if the app then gets Ben at this version, without a page.
+	staysOut := func(when string, b *browser, at *process) {
+		t.Helper()
+		b.client.Transport = at
+		_, step, _ := b.get(testkit.Issuer + "/login?request=" + b.begin("prompt", "none"))
+		if step == nil || step.Query().Get("error") != "login_required" {
+			t.Errorf("%s, a silent sign-in after the app revoked its token leads to %v", when, step)
+		}
+	}
 
 	// Beside each other.
 	now := launch(t, [2]string{this, this}, a, b)
@@ -309,6 +333,7 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 		everyone(t, "during the swap", keys, "ada ben dee", both[0], both[1])
 	}
 	signedIn("during the swap", now[0], old[0], now[0])
+	staysOut("during the swap", signsOut(old[0]), now[0])
 	ada.block(testkit.Portal, "4", keys["ada"])
 	if signsIn(t, now[0], testkit.Issuer, keys["dee"]) {
 		t.Error("whom the old one blocks gets in at the new one")
@@ -357,6 +382,7 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 	agree(t, old)
 	everyone(t, "after going back", keys, "ada ben eve", old[0], old[1])
 	signedIn("after going back", old[0])
+	left := signsOut(old[0])
 	ada.client.Transport = old[0]
 	unblock("4")
 	approves(t, released, old)
@@ -368,6 +394,7 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 	agree(t, now)
 	everyone(t, "up again", keys, "ada ben dee eve", now[0], now[1])
 	signedIn("up again", now[0])
+	staysOut("up again", left, now[0])
 }
 
 // TestNewDatabaseGoesBackToTheRealThing has the last release go on with databases that it never made, since they began with this version.
