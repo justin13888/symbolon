@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -16,51 +17,66 @@ import (
 // introspection is where an app asks what a token is worth (RFC 7662).
 const introspection = "/oauth/introspect"
 
-// machineToken gives a machine access to one app for a short time, in return for its secret.
+// machineToken gives a machine access to one app for a short time. One that proved itself with a key must prove one here too, which the token
+// then works only with (RFC 9449).
 func (p *Provider) machineToken(w http.ResponseWriter, r *http.Request) {
-	ctx, db := r.Context(), p.store
+	ctx := r.Context()
 	refuse := func(err error) { p.refuse(w, r, err) }
-	machine, secret, why, err := p.machine(r)
+	by, err := p.machine(r)
 	if err != nil {
 		refuse(err)
 		return
 	}
-	if why != "" {
-		p.refuseMachine(w, r, machine, secret, why)
+	if by.why != "" {
+		p.refuseMachine(w, r, by)
 		return
 	}
 	// A token works at one app only, so that no app can use it at another.
 	app := r.PostFormValue("audience")
-	if p.config.App(app) == nil || !machine.CanUse(app) {
-		p.events.Record(ctx, telemetry.AppRefused, "person", machine.ID, "app", app, "secret", secret.Name())
+	if p.config.App(app) == nil || !by.CanUse(app) {
+		p.events.Record(ctx, telemetry.AppRefused, "person", by.ID, "app", app, by.kind, by.name)
 		refuse(refusal(accessDenied, "audience must be the ID of an app this account may use"))
 		return
 	}
-	token, err := db.CreateMachineToken(ctx, machine.ID, secret.Hash, app, tokenLifetime, p.config.MachineTokens)
-	if errors.Is(err, store.ErrBlocked) {
-		refuse(refusal(accessDenied, "this account is blocked"))
-		return
+	out := tokens{Type: "Bearer", Lasts: int64(tokenLifetime / time.Second)}
+	access := store.MachineAccess{Account: by.ID, Credential: by.credential, App: app}
+	if by.assertion != nil {
+		sent, err := p.readProof(r, "")
+		if err == nil && sent == nil {
+			err = badProof(proofMissing, "a machine with a key must send a proof")
+		}
+		if err != nil {
+			refuse(err)
+			return
+		}
+		out.Type, access.Key, access.Proofs = "DPoP", sent.Key, []store.Proof{*by.assertion, {ID: sent.id, Expires: sent.expires, Used: badProof(proofReplayed, "already used")}}
 	}
-	if errors.Is(err, store.ErrTokens) {
-		p.events.Record(ctx, telemetry.MachineRefused, "person", machine.ID, "reason", tooManyTokens, "secret", secret.Name())
-		refuse(refusal(accessDenied, "this machine has as many tokens as it may. Use each until it ends"))
-		return
-	}
-	if errors.Is(err, store.ErrBusy) {
+	out.Access, err = p.store.CreateMachineToken(ctx, access, tokenLifetime, p.config.MachineTokens)
+	var why reason
+	switch {
+	case errors.As(err, &why):
+		p.events.Record(ctx, telemetry.ProofReplayed)
+		if by.why = string(why); why == assertionReplayed {
+			p.refuseMachine(w, r, by)
+			return
+		}
 		refuse(err)
-		return
-	}
-	if err != nil {
+	case errors.Is(err, store.ErrBlocked):
+		refuse(refusal(accessDenied, "this account is blocked"))
+	case errors.Is(err, store.ErrTokens):
+		p.events.Record(ctx, telemetry.MachineRefused, "person", by.ID, "reason", tooManyTokens, by.kind, by.name)
+		refuse(refusal(accessDenied, "this machine has as many tokens as it may. Use each until it ends"))
+	case errors.Is(err, store.ErrBusy):
+		refuse(err)
+	case err != nil:
 		refuse(failure(err))
-		return
+	default:
+		p.events.Record(ctx, telemetry.AppOpened, "person", by.ID, "app", app, by.kind, by.name)
+		answer(w, r, out)
 	}
-	p.events.Record(ctx, telemetry.AppOpened, "person", machine.ID, "app", app, "secret", secret.Name())
-	answer(w, r, tokens{
-		Access: token, Type: "Bearer", Lasts: int64(tokenLifetime / time.Second),
-	})
 }
 
-// Why a machine is refused, for the event only.
+// Why a machine is refused, for the event only. For one that signs, it's a reason.
 const (
 	secretUnknown   = "unknown"
 	secretEnded     = "ended"
@@ -69,44 +85,104 @@ const (
 	tooManyTokens   = "too_many_tokens"
 )
 
-// machine returns the machine that a request names, the secret that it sent, and why that doesn't prove it, or nothing. Neither the account
-// nor the secret is nil, but each is empty if there's none.
-func (p *Provider) machine(r *http.Request) (*accounts.Account, *accounts.Secret, string, error) {
-	none := &accounts.Secret{}
+// caller is the machine that a request names, and what it sent to prove that.
+type caller struct {
+	// Account is empty if there's no such machine.
+	*accounts.Account
+	// kind is "secret" or "key", and name is what the events call that one. It's empty if the account has no such.
+	kind, name string
+	// credential is what the account keeps of it.
+	credential string
+	// assertion is still to be used up. A caller with a secret has none.
+	assertion *store.Proof
+	// why says why all this doesn't prove it, or nothing.
+	why string
+}
+
+// machine returns who a request says it's from, or an error if it says nothing that could be checked.
+func (p *Provider) machine(r *http.Request) (*caller, error) {
+	if asserts(r) {
+		return p.machineByAssertion(r)
+	}
 	username, text, err := credentials(r)
 	if err != nil {
-		return nil, none, "", err
+		return nil, err
 	}
-	machine, err := p.store.FindAccount(r.Context(), username)
+	by, err := p.named(r, username, "secret")
+	if err != nil {
+		return nil, err
+	}
+	secret := by.Secret(text)
+	if secret == nil {
+		by.why = secretUnknown
+		return by, nil
+	}
+	by.name, by.credential = secret.Name(), secret.Hash
+	switch {
+	case secret.Ended():
+		by.why = secretEnded
+	case !secret.WorksAt(p.config.Name()):
+		by.why = secretElsewhere
+	case !by.CallsFrom(telemetry.Client(r.Context())):
+		by.why = fromElsewhere
+	}
+	return by, nil
+}
+
+// named finds the account that a machine says it has.
+func (p *Provider) named(r *http.Request, username, kind string) (*caller, error) {
+	found, err := p.store.FindAccount(r.Context(), username)
 	if errors.Is(err, store.ErrNotFound) {
-		machine, err = &accounts.Account{}, nil
+		found, err = &accounts.Account{}, nil
 	}
 	if err != nil {
-		return nil, none, "", failure(err)
+		return nil, failure(err)
 	}
-	why, secret := "", machine.Secret(text)
-	switch {
-	case secret == nil:
-		why, secret = secretUnknown, none
-	case secret.Ended():
-		why = secretEnded
-	case !secret.WorksAt(p.config.Name()):
-		why = secretElsewhere
-	case !machine.CallsFrom(telemetry.Client(r.Context())):
-		why = fromElsewhere
+	return &caller{Account: found, kind: kind}, nil
+}
+
+// machineByAssertion is machine for one that signs, with the checks that an app's assertion gets.
+func (p *Provider) machineByAssertion(r *http.Request) (*caller, error) {
+	token, claims, err := readAssertion(r)
+	if err != nil {
+		return nil, err
 	}
-	return machine, secret, why, nil
+	by, err := p.named(r, claims.Subject, "key")
+	if err != nil {
+		return nil, err
+	}
+	var keys []ed25519.PublicKey
+	for _, key := range by.Keys {
+		public, err := key.Public()
+		if err != nil {
+			return nil, failure(err)
+		}
+		keys = append(keys, public)
+	}
+	signer, err := p.checkAssertion(r, token, claims, keys)
+	if err != nil {
+		var why reason
+		errors.As(err, &why)
+		by.why = string(why)
+		return by, nil
+	}
+	by.name, by.credential = by.Keys[signer].Name(), string(by.Keys[signer])
+	by.assertion = &store.Proof{ID: "machine assertion " + by.ID + " " + claims.ID, Expires: claims.Expires.Time(), Used: badAssertion(assertionReplayed, "already used")}
+	if !by.CallsFrom(telemetry.Client(r.Context())) {
+		by.why = fromElsewhere
+	}
+	return by, nil
 }
 
 // refuseMachine records why a machine didn't prove itself. The answer is the same whatever that is, or a thief would learn it. Anyone can make
 // up a name, so what names no machine counts apart.
-func (p *Provider) refuseMachine(w http.ResponseWriter, r *http.Request, machine *accounts.Account, secret *accounts.Secret, why string) {
+func (p *Provider) refuseMachine(w http.ResponseWriter, r *http.Request, by *caller) {
 	event := telemetry.MachineRefused
-	if !machine.Machine {
+	if !by.Machine {
 		event = telemetry.MachineUnknown
 	}
-	p.events.Record(r.Context(), event, "person", machine.ID, "reason", why, "secret", secret.Name())
-	p.refuse(w, r, refusal(invalidClient, "wrong client ID or secret"))
+	p.events.Record(r.Context(), event, "person", by.ID, "reason", by.why, by.kind, by.name)
+	p.refuse(w, r, refusal(invalidClient, "wrong client ID or %s", by.kind))
 }
 
 // Introspection tells an app whose token it holds. An inactive token gets no other field.
@@ -154,7 +230,7 @@ func (p *Provider) introspect(w http.ResponseWriter, r *http.Request) {
 	}
 	app := asker.ID
 	token := strings.TrimSpace(r.PostFormValue("token"))
-	machine, expires, err := p.store.MachineToken(ctx, token, app, p.config.Name())
+	found, err := p.store.MachineToken(ctx, token, app, p.config.Name())
 	if errors.Is(err, store.ErrNotFound) {
 		var about Introspection
 		if about, err = p.introspectPerson(ctx, token, app); err == nil {
@@ -168,10 +244,15 @@ func (p *Provider) introspect(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		tell(w, r, failure(err))
 	default:
-		answer(w, r, Introspection{
+		machine := found.Machine
+		about := Introspection{
 			Active: true, App: app, Issuer: p.config.Issuer, Subject: machine.ID, Username: machine.Username, Name: machine.Name,
-			Groups: machine.Apps[app], Attributes: machine.Attributes, Expires: expires / 1000, Machine: true,
-		})
+			Groups: machine.Apps[app], Attributes: machine.Attributes, Expires: found.Expires / 1000, Machine: true,
+		}
+		if found.Key != "" {
+			about.Type, about.Bound = "DPoP", &Bound{found.Key}
+		}
+		answer(w, r, about)
 	}
 }
 

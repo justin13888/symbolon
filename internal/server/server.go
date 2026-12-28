@@ -161,7 +161,11 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 				used := float64(uses[store.SecretUse{Account: a.ID, Secret: secret.Hash}]) / 1000
 				gauges[telemetry.Series("symbolon_machine_secret_used_timestamp_seconds", "account", a.ID, "secret", secret.Name())] = used
 			}
-			if a.Machine && (!last.IsZero() || len(a.Secrets) == 0) { // others may be for other servers alone
+			for _, key := range a.Keys {
+				used := float64(uses[store.SecretUse{Account: a.ID, Secret: string(key)}]) / 1000
+				gauges[telemetry.Series("symbolon_machine_key_used_timestamp_seconds", "account", a.ID, "key", key.Name())] = used
+			}
+			if a.Machine && len(a.Keys) == 0 && (!last.IsZero() || len(a.Secrets) == 0) { // others may be for other servers alone, and a key has no end
 				gauges[fmt.Sprintf("symbolon_machine_secret_expires_timestamp_seconds{account=%q}", a.ID)] = float64(max(last.Unix(), 0))
 			}
 		}

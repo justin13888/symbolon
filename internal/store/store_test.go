@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -23,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/testkit"
@@ -223,8 +225,8 @@ func TestEndingEverything(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
 	_, code := signIn(t, s, "1", "a")
-	machine := must[string](t)(s.CreateMachineToken(ctx, "3", testkit.Accounts()[2].Secrets[0].Hash, "notes", hour, 100))
-	_, _, err := s.MachineToken(ctx, machine, "notes", "auth.example.com")
+	machine := must[string](t)(s.CreateMachineToken(ctx, MachineAccess{Account: "3", Credential: testkit.Accounts()[2].Secrets[0].Hash, App: "notes"}, hour, 100))
+	_, err := s.MachineToken(ctx, machine, "notes", "auth.example.com")
 	check(t, err, nil)
 	request := must[string](t)(s.CreateRequest(ctx, browser, "data"))
 	prompt := must[string](t)(s.CreateCeremony(ctx, browser, Ceremony{Person: "1"}))
@@ -233,7 +235,7 @@ func TestEndingEverything(t *testing.T) {
 	must[int64](t)(s.EndEverything(ctx))
 	_, _, _, err = s.Redeem(ctx, code, "notes")
 	check(t, err, ErrNotFound)
-	_, _, err = s.MachineToken(ctx, machine, "notes", "auth.example.com")
+	_, err = s.MachineToken(ctx, machine, "notes", "auth.example.com")
 	check(t, err, ErrNotFound)
 	_, _, err = s.Request(ctx, browser, request)
 	check(t, err, ErrNotFound)
@@ -459,7 +461,7 @@ func TestFloodIsTurnedAway(t *testing.T) {
 	check(t, err, ErrBusy)
 	_, err = s.CreateCeremony(ctx, browser, Ceremony{})
 	check(t, err, ErrBusy)
-	_, err = s.CreateMachineToken(ctx, "3", "hash", "notes", hour, 100)
+	_, err = s.CreateMachineToken(ctx, MachineAccess{Account: "3", Credential: "hash", App: "notes"}, hour, 100)
 	check(t, err, ErrBusy)
 	_, err = s.TakeCeremony(ctx, browser, prompt)
 	check(t, err, ErrBusy)
@@ -559,6 +561,30 @@ func TestProofsAreForgotten(t *testing.T) {
 	}
 }
 
+// What a machine signed counts for one token, also if two ask with it at once, and isn't used up by a request that gets none.
+func TestMachineProofsCountOnce(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	first, second := errors.New("the first was used"), errors.New("the second was used")
+	ask := func(most int, one, two string) error {
+		_, err := s.CreateMachineToken(ctx, MachineAccess{Account: "3", Credential: "key", App: "notes", Key: "print", Proofs: []Proof{
+			{one, time.Now().Add(hour), first}, {two, time.Now().Add(hour), second},
+		}}, hour, most)
+		return err
+	}
+	check(t, ask(0, "a", "b"), ErrTokens)
+	given := make(chan error, 2)
+	for range cap(given) {
+		go func() { given <- ask(100, "a", "b") }()
+	}
+	if one, two := <-given, <-given; errors.Join(one, two) == nil || one != nil && two != nil || !errors.Is(errors.Join(one, two), first) {
+		t.Errorf("got %v and %v", one, two)
+	}
+	check(t, ask(100, "c", "b"), second)
+	check(t, ask(100, "c", "d"), nil)
+	check(t, s.Block(ctx, "3"), nil)
+	check(t, ask(100, "e", "f"), ErrBlocked)
+}
+
 // Codes, access tokens and refresh tokens end by themselves, and nobody can guess one.
 func TestTokensExpire(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
@@ -642,6 +668,7 @@ func TestStepsAreUnchanged(t *testing.T) {
 		"42ed64897078b1fabb48f40fd6174509666534327b71367be653b3ad24e6a1ad",
 		"43ec3b45dd0199a0253137776ff3a010cd1bc8636e795424034b62feb5f4c332",
 		"0f0ab1662fbe0ec719be142efcbdc19a44949b7d2720133393aabaa4546f4f40",
+		"a28b06298885ef5675518eeb9ff20d08b4cf547c123d744d71e0812e26280a1b",
 	}
 	if len(pinned) != len(migrations) || releases[len(releases)-1].steps != latest {
 		t.Fatalf("%d steps, of which %d are pinned, and %d are in releases", len(migrations), len(pinned), releases[len(releases)-1].steps)
@@ -728,9 +755,9 @@ func TestWrongDatabaseIsLeftAlone(t *testing.T) {
 		"one from 0.5":               {released(t, 6), ErrTooOld},
 		"one from 0.5 in use":        {"PRAGMA journal_mode = WAL; " + released(t, 6), ErrTooOld},
 		"another's with a 5":         {"CREATE TABLE notes (id); CREATE TABLE meta (key, value); PRAGMA user_version = 5", ErrForeign},
-		"one marked by a later one":  {all + "; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '13')", ErrTooNew},
-		"one marked, a column gone":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '13')", ErrTooNew},
-		"one marked, a table gone":   {all + "; DROP TABLE later; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '13')", ErrTooNew},
+		"one marked by a later one":  {all + "; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '14')", ErrTooNew},
+		"one marked, a column gone":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '14')", ErrTooNew},
+		"one marked, a table gone":   {all + "; DROP TABLE later; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '14')", ErrTooNew},
 		"another's with a meta":      {"CREATE TABLE meta (key, value); PRAGMA user_version = 99", ErrForeign},
 		"another's with another":     {"CREATE TABLE meta (id); PRAGMA user_version = 99", ErrForeign},
 		"a later one's":              {all + "; CREATE TABLE more (id); PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '9')", nil},
@@ -946,7 +973,7 @@ func TestTryChangesNothing(t *testing.T) {
 	old := from06(t, path)
 	before := must[[]byte](t)(os.ReadFile(path + "-wal"))
 	got := try(key)
-	if got.From != "0.6" || got.Back != "0.6" || got.Lost != "" || !got.Waits || !slices.Equal(got.Gains, []string{"cookies.browser", "cookies.shared", "devices.created", "devices.expires", "devices.id", "devices.name", "devices.person", "devices.shared", "later.text", "logouts.app", "logouts.expires", "logouts.next", "logouts.person", "logouts.session", "logouts.tries", "peers.reads", "peers.version", "secret_uses.account", "secret_uses.secret", "secret_uses.used", "sessions.address", "sessions.device", "visits.app", "visits.person", "visits.session"}) {
+	if got.From != "0.6" || got.Back != "0.6" || got.Lost != "" || !got.Waits || !slices.Equal(got.Gains, []string{"cookies.browser", "cookies.shared", "devices.created", "devices.expires", "devices.id", "devices.name", "devices.person", "devices.shared", "later.text", "logouts.app", "logouts.expires", "logouts.next", "logouts.person", "logouts.session", "logouts.tries", "machine_tokens.key", "peers.reads", "peers.version", "secret_uses.account", "secret_uses.secret", "secret_uses.used", "sessions.address", "sessions.device", "visits.app", "visits.person", "visits.session"}) {
 		t.Errorf("one from 0.6, with a passkey that nobody signed: %+v", got)
 	}
 	if steps := stepsOf(t, path); steps != 7 || !bytes.Equal(must[[]byte](t)(os.ReadFile(path+"-wal")), before) {
@@ -971,6 +998,11 @@ func TestTryChangesNothing(t *testing.T) {
 	check(t, s.Learn(t.Context(), []facts.Line{testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &machine})}, nil), nil)
 	if got := try(key); got.Back != "0.7.0-rc.1" || got.Lost != "0.6" || got.Waits {
 		t.Errorf("0.6 would let a machine in from anywhere, and it says: %+v", got)
+	}
+	machine = accounts.Account{ID: "3", Username: "backup", Name: "Backup", Machine: true, Keys: []accounts.Key{accounts.NewKey(testkit.AppKey.Public().(ed25519.PublicKey))}}
+	check(t, s.Learn(t.Context(), []facts.Line{testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &machine})}, nil), nil)
+	if got := try(key); got.Back != "0.7.0-rc.1" || got.Lost != "0.6" || got.Waits {
+		t.Errorf("0.6 would lose a machine's key, and it says: %+v", got)
 	}
 	run(t, old, "DELETE FROM signed; DELETE FROM accounts")
 	run(t, old, "INSERT INTO meta VALUES ('oldest', '8')")

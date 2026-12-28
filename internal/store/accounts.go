@@ -69,27 +69,54 @@ func putAccount(ctx context.Context, tx *sql.Tx, a accounts.Account) error {
 	return err
 }
 
-// CreateMachineToken records that a machine proved a secret, to use one app. It refuses one more than most that haven't expired, and ends
-// none of them early.
-func (s *Store) CreateMachineToken(ctx context.Context, account, secret, app string, length time.Duration, most int) (string, error) {
+// Proof is something signed that counts once.
+type Proof struct {
+	// ID names it, and it's refused for its age from Expires on.
+	ID      string
+	Expires time.Time
+	// Used is what to return if it was used before.
+	Used error
+}
+
+// MachineAccess is what a machine gets a token for.
+type MachineAccess struct {
+	Account string
+	// Credential is what it proved itself with: the hash of a secret, or a key as its account has it.
+	Credential string
+	App        string
+	// Key is the thumbprint of the key that the token needs. It's empty for a secret, and never for a key.
+	Key string
+	// Proofs are used up, unless there's no token.
+	Proofs []Proof
+}
+
+// CreateMachineToken returns a token that works for this long. It refuses one more than most that haven't expired, and ends none of them early.
+func (s *Store) CreateMachineToken(ctx context.Context, access MachineAccess, length time.Duration, most int) (string, error) {
 	token := NewToken()
 	return token, s.machines.take(func() error {
 		return s.tx(ctx, func(tx *sql.Tx) error {
-			if out, err := blocked(ctx, tx); err != nil || slices.Contains(out, account) {
+			if out, err := blocked(ctx, tx); err != nil || slices.Contains(out, access.Account) {
 				return cmp.Or(err, ErrBlocked)
 			}
+			for _, proof := range access.Proofs {
+				if err := useProof(ctx, tx, proof.ID, proof.Expires); errors.Is(err, ErrUsed) {
+					return proof.Used
+				} else if err != nil {
+					return err
+				}
+			}
 			var held int
-			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM machine_tokens WHERE account = ? AND expires > ?", account, now()).Scan(&held); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM machine_tokens WHERE account = ? AND expires > ?", access.Account, now()).Scan(&held); err != nil {
 				return err
 			}
 			if held >= most {
 				return ErrTokens
 			}
-			if _, err := tx.ExecContext(ctx, "INSERT INTO machine_tokens (id, account, secret, app, expires) VALUES (?, ?, ?, ?, ?)",
-				hash(token), account, secret, app, now()+length.Milliseconds()); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO machine_tokens (id, account, secret, app, expires, key) VALUES (?, ?, ?, ?, ?, ?)",
+				hash(token), access.Account, access.Credential, access.App, now()+length.Milliseconds(), access.Key); err != nil {
 				return err
 			}
-			_, err := tx.ExecContext(ctx, "INSERT INTO secret_uses (account, secret, used) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET used = excluded.used", account, secret, now())
+			_, err := tx.ExecContext(ctx, "INSERT INTO secret_uses (account, secret, used) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET used = excluded.used", access.Account, access.Credential, now())
 			return err
 		})
 	})
@@ -101,10 +128,10 @@ func (s *Store) EndMachineToken(ctx context.Context, token, account string) erro
 	return err
 }
 
-// SecretUse is a machine's secret, by its hash.
+// SecretUse is a machine's secret, by its hash, or its key.
 type SecretUse struct{ Account, Secret string }
 
-// SecretUses returns when a token was last given here for each secret that ever got one, in Unix milliseconds.
+// SecretUses returns when a token was last given here for each secret or key that ever got one, in Unix milliseconds.
 func (s *Store) SecretUses(ctx context.Context) (map[SecretUse]int64, error) {
 	type use struct {
 		SecretUse
@@ -118,22 +145,30 @@ func (s *Store) SecretUses(ctx context.Context) (map[SecretUse]int64, error) {
 	return uses, err
 }
 
-// MachineToken returns the account behind a live token for app, and when the token ends. The secret that it was given for must still work at
-// this server, by its name.
-func (s *Store) MachineToken(ctx context.Context, token, app, server string) (*accounts.Account, int64, error) {
-	var id, secret string
-	var expires int64
-	if err := s.read.QueryRowContext(ctx, `SELECT account, secret, expires FROM machine_tokens
+// MachineToken is a machine's live token.
+type MachineToken struct {
+	Machine *accounts.Account
+	Expires int64
+	// Key is as in MachineAccess.
+	Key string
+}
+
+// MachineToken returns what's behind a live token for app. What the machine proved itself with must still count at this server, by its name.
+func (s *Store) MachineToken(ctx context.Context, token, app, server string) (*MachineToken, error) {
+	var id, credential string
+	var found MachineToken
+	if err := s.read.QueryRowContext(ctx, `SELECT account, secret, expires, key FROM machine_tokens
 		WHERE id = ? AND app = ? AND expires > ? AND account NOT IN (SELECT person FROM blocks)`,
-		hash(token), app, now()).Scan(&id, &secret, &expires); err != nil {
-		return nil, 0, notFound(err)
+		hash(token), app, now()).Scan(&id, &credential, &found.Expires, &found.Key); err != nil {
+		return nil, notFound(err)
 	}
 	a, err := s.Account(ctx, id)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	if !a.HasSecret(secret, server) || !a.CanUse(app) {
-		return nil, 0, ErrNotFound
+	if !a.HasSecret(credential, server) && !slices.Contains(a.Keys, accounts.Key(credential)) || !a.CanUse(app) {
+		return nil, ErrNotFound
 	}
-	return a, expires, nil
+	found.Machine = a
+	return &found, nil
 }

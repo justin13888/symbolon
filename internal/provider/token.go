@@ -55,16 +55,24 @@ func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimSpace(r.PostFormValue("token"))
 	app, err := p.authenticate(r)
 	if err != nil {
-		machine, secret, why, bad := p.machine(r)
+		by, bad := p.machine(r)
+		if bad == nil && by.why == "" && by.assertion != nil {
+			var why reason
+			if used := p.useOnce(ctx, by.assertion.ID, by.assertion.Expires, by.assertion.Used); errors.As(used, &why) {
+				by.why = string(why)
+			} else {
+				bad = used
+			}
+		}
 		switch {
 		case IsFault(bad):
 			p.refuse(w, r, bad)
-		case bad != nil || machine.ID == "":
+		case bad != nil || by.ID == "":
 			p.refuse(w, r, err)
-		case why != "":
-			p.refuseMachine(w, r, machine, secret, why)
+		case by.why != "":
+			p.refuseMachine(w, r, by)
 		default:
-			if err := db.EndMachineToken(ctx, token, machine.ID); err != nil {
+			if err := db.EndMachineToken(ctx, token, by.ID); err != nil {
 				p.refuse(w, r, failure(err))
 			}
 		}

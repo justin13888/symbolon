@@ -68,7 +68,7 @@ func TestShortBlockEndsSessionsElsewhere(t *testing.T) {
 	tell(t, a, b)
 	must[Session](t)(b.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Length: hour}))
 	kept := must[Session](t)(b.CreateSession(ctx, SignIn{Browser: browser, Person: "2", Passkey: []byte("b"), Length: hour})).ID
-	token := must[string](t)(b.CreateMachineToken(ctx, "3", testkit.Accounts()[2].Secrets[0].Hash, "notes", hour, 100))
+	token := must[string](t)(b.CreateMachineToken(ctx, MachineAccess{Account: "3", Credential: testkit.Accounts()[2].Secrets[0].Hash, App: "notes"}, hour, 100))
 	for _, id := range []string{"1", "3"} {
 		check(t, a.Block(ctx, id), nil)
 		unblock(t, a, id)
@@ -77,7 +77,7 @@ func TestShortBlockEndsSessionsElsewhere(t *testing.T) {
 	if left := must[[]Session](t)(b.Sessions(ctx)); len(left) != 1 || left[0].ID != kept {
 		t.Errorf("got %+v, want only the other person's session", left)
 	}
-	_, _, err := b.MachineToken(ctx, token, "notes", "auth.example.com")
+	_, err := b.MachineToken(ctx, token, "notes", "auth.example.com")
 	check(t, err, ErrNotFound)
 	// What they start afterwards stays when the same facts come again.
 	must[Session](t)(b.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Length: hour}))

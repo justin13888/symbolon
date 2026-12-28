@@ -41,7 +41,17 @@ func (s *Store) Pushed(ctx context.Context, name, app string) (id, data string, 
 // UseProof notes that something signed was used, or returns ErrUsed if it was before. It's forgotten at expires, so by then it
 // must be refused for its age. It's on disk, so a restart forgets nothing, and neither does another version during a swap.
 func (s *Store) UseProof(ctx context.Context, id string, expires time.Time) error {
-	err := one(s.db.ExecContext(ctx, "INSERT INTO proofs (id, expires) VALUES (?, ?) ON CONFLICT DO NOTHING", tokenKey(id), expires.UnixMilli()))
+	return useProof(ctx, s.db, id, expires)
+}
+
+// execer is a database or a transaction, to write to.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// useProof is UseProof, also within a transaction.
+func useProof(ctx context.Context, db execer, id string, expires time.Time) error {
+	err := one(db.ExecContext(ctx, "INSERT INTO proofs (id, expires) VALUES (?, ?) ON CONFLICT DO NOTHING", tokenKey(id), expires.UnixMilli()))
 	if errors.Is(err, ErrNotFound) {
 		return ErrUsed
 	}

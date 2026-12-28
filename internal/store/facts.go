@@ -465,7 +465,7 @@ func writeTables(ctx context.Context, tx *sql.Tx, from, to facts.State, later bo
 	}
 	for _, gone := range []string{
 		"DELETE FROM machine_tokens WHERE account NOT IN (SELECT id FROM accounts) OR account IN (SELECT person FROM blocks)",
-		"DELETE FROM secret_uses WHERE (account, secret) NOT IN (SELECT a.id, s.value ->> 'hash' FROM accounts a, json_each(a.data, '$.secrets') s)",
+		"DELETE FROM secret_uses WHERE (account, secret) NOT IN (SELECT a.id, s.value ->> 'hash' FROM accounts a, json_each(a.data, '$.secrets') s UNION ALL SELECT a.id, k.value FROM accounts a, json_each(a.data, '$.keys') k)",
 		"DELETE FROM visits WHERE person NOT IN (SELECT id FROM accounts)", // which tells the apps
 	} {
 		if _, err := tx.ExecContext(ctx, gone); err != nil {
