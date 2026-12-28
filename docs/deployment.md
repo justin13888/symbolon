@@ -366,13 +366,14 @@ server to 0.7 before any goes further. 0.7 holds back what's new until then: [Ve
 **From 0.7.0-rc.1,** the same steps apply, in both directions and at any time. It leaves [devices](#devices) and their names as they are, and neither shows nor makes any. Take `backchannel_logout_uri` and [`[beta]`](#one-device-at-several-servers-beta) out of the configuration to go back, since neither version knows them. Whoever is signed out while an older version runs alone is told to the apps once this
 one runs again, within 3 days.
 
-Only an app that strays from the standards may notice something:
+Only an app that strays from the standards, or asks for more without a page than with one, may notice something:
 
 | Changed | From | To |
 | --- | --- | --- |
 | A PKCE verifier that isn't 43 to 128 letters, digits or any of `-._~` | Taken | `invalid_grant` |
 | An app with `public = true` that names another scheme, host or user on the device than in `redirect_uris` or `post_logout_redirect_uris`, such as `localhost` for `127.0.0.1` | Taken, if the path is the same | 400. Only the port may differ. Add the address it uses |
 | `DPOP_JKT`, or `dpop_jkt` in any other case | Ignored | Binds the code to that key |
+| `prompt=none` with a scope, such as `email`, that the app hadn't asked for since the person last used their passkey | Everything it asks for | `login_required`, and the app's usual sign-in shows the page. Sign-ins from before the upgrade count |
 
 ### Machines from 0.7 on
 

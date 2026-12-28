@@ -56,6 +56,9 @@ Going back to 0.7.0-rc.1 is always possible, but it lets in no machine that has 
   - A public app at `http://NAME.localhost`, which the configuration always accepted, can now sign in.
   - `symbolon_app_refusals_total` counts a few refusals of pushed requests as `invalid_request` instead of `other`, and a sign-in that failed because of this server the other way round.
 - **The sign-in page shows what the app learns** about whoever continues, such as their email and groups, each time it's shown. Continuing takes no more clicks than before.
+- **An app that signs someone in without a page (`prompt=none`) gets no more than pages have shown them.** If it asks for a scope that it hadn't asked for since they last used their passkey, such as `email`, it gets `login_required`, and its usual sign-in
+  then shows the page. Before, it got everything. Sign-ins from 0.6.1 and 0.7.0-rc.1 count, so after the upgrade nobody sees a page for what their app already has. An app that always asks for more this way than on the page needs that page once
+  for each new sign-in. It avoids that by asking for all of it at first.
 - **Every redirect is a 303,** as FAPI 2.0 and RFC 9700 advise, and no longer a 302. Browsers do the same with both. A script that compares the number needs the new one.
 - **Releases** need an approval, and an image is signed only if a second build gives the same binary. Their notes say how many lines there are to audit.
 - **The OpenID Foundation's test suite** ran on this version, and anyone can [repeat that with one command](https://github.com/justin13888/symbolon/blob/master/docs/conformance.md#running-it).
@@ -64,8 +67,8 @@ Going back to 0.7.0-rc.1 is always possible, but it lets in no machine that has 
 
 ### May need a change
 
-An app that strays from the standards in one of two small ways is now refused, and a `dpop_jkt` in another case, once ignored, now binds the code to that key.
-[The table](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#from-06-to-07) has all three.
+An app that strays from the standards in one of two small ways is now refused, one that asks for more without a page than with one gets `login_required`, and a `dpop_jkt` in another case, once ignored, now binds the code to that key.
+[The table](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#from-06-to-07) has them all.
 
 A machine that asks for more than 100 tokens within ten minutes needs a higher `machine_tokens`, or keeps each until it ends. `symbolon keygen secret --days` takes at most 400. If a machine's secrets are all for other servers,
 `symbolon_machine_secret_expires_timestamp_seconds` isn't there for it.
