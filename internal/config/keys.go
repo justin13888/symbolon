@@ -66,16 +66,3 @@ func (c *Config) SigningKey(algorithm jose.SignatureAlgorithm) *SigningKey {
 	}
 	return nil
 }
-
-// parseAppKey reads an app's public key from its JWK. An error never repeats the text, which may be the private key.
-func parseAppKey(text string) (ed25519.PublicKey, error) {
-	var key jose.JSONWebKey
-	if err := key.UnmarshalJSON([]byte(text)); err != nil {
-		return nil, errors.New("not a JSON Web Key")
-	}
-	public, ok := key.Key.(ed25519.PublicKey)
-	if !ok {
-		return nil, errors.New("must be the public half of an Ed25519 key")
-	}
-	return public, nil
-}

@@ -2,11 +2,13 @@ package provider
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -117,8 +119,8 @@ var errTwoMethods = because(twoMethods, refusal(invalidRequest, "client authenti
 // authenticate returns the app that sent a request, once it has proved itself in the one way it's configured for. A public app
 // can't, so the caller decides whether its word will do.
 func (p *Provider) authenticate(r *http.Request) (*config.App, error) {
-	if r.PostFormValue("client_assertion") != "" || r.PostFormValue("client_assertion_type") != "" {
-		return p.checkAssertion(r)
+	if asserts(r) {
+		return p.appByAssertion(r)
 	}
 	id, secret, err := credentials(r)
 	if err != nil {
@@ -152,59 +154,78 @@ type assertion struct {
 	Issued    *jwt.NumericDate `json:"iat"`
 }
 
-// checkAssertion returns the app that signed the request's client assertion.
-func (p *Provider) checkAssertion(r *http.Request) (*config.App, error) {
-	wrong := func(why reason, text string) error {
-		return because(why, refusal(invalidClient, "client_assertion: %s", text))
-	}
+// asserts reports whether a request comes with a client assertion.
+func asserts(r *http.Request) bool {
+	return r.PostFormValue("client_assertion") != "" || r.PostFormValue("client_assertion_type") != ""
+}
+
+// badAssertion is the error for a client assertion that proves nothing.
+func badAssertion(why reason, text string) error {
+	return because(why, refusal(invalidClient, "client_assertion: %s", text))
+}
+
+// readAssertion reads the request's client assertion. What it claims, such as whose keys to check it with, is worth nothing before
+// checkAssertion.
+func readAssertion(r *http.Request) (*jwt.JSONWebToken, *assertion, error) {
 	if r.Header.Get("Authorization") != "" || r.PostFormValue("client_secret") != "" {
-		return nil, errTwoMethods
+		return nil, nil, errTwoMethods
 	}
 	if r.PostFormValue("client_assertion_type") != assertionType {
-		return nil, wrong(assertionMalformed, "unknown type")
+		return nil, nil, badAssertion(assertionMalformed, "unknown type")
 	}
 	token, err := jwt.ParseSigned(r.PostFormValue("client_assertion"), algorithms)
 	if err != nil {
-		return nil, wrong(assertionMalformed, "must be a JWT signed with EdDSA")
+		return nil, nil, badAssertion(assertionMalformed, "must be a JWT signed with EdDSA")
 	}
-	var claims assertion
-	if err := token.UnsafeClaimsWithoutVerification(&claims); err != nil { // only to find the app whose keys to check it with
-		return nil, wrong(assertionMalformed, "can't read the claims; aud must be one string")
+	claims := &assertion{}
+	if err := token.UnsafeClaimsWithoutVerification(claims); err != nil {
+		return nil, nil, badAssertion(assertionMalformed, "can't read the claims; aud must be one string")
 	}
-	app := p.config.App(claims.Subject)
-	if app == nil || !signedBy(token, app) {
-		return nil, wrong(assertionWrongKey, "no such app, or not signed with its key")
-	}
+	return token, claims, nil
+}
+
+// checkAssertion returns which of the keys, all of the claims' subject, signed a client assertion that counts here and now. Whoever takes it
+// must still see to it that it counts once.
+func (p *Provider) checkAssertion(r *http.Request, token *jwt.JSONWebToken, claims *assertion, keys []ed25519.PublicKey) (int, error) {
+	signer := slices.IndexFunc(keys, func(key ed25519.PublicKey) bool { return token.Claims(key) == nil })
 	now := time.Now()
 	switch id := r.PostFormValue("client_id"); {
-	case claims.Issuer != app.ID || id != "" && id != app.ID:
-		return nil, wrong(assertionClaims, "iss, sub and client_id must be the same")
+	case signer < 0:
+		return 0, badAssertion(assertionWrongKey, "no such app, or not signed with its key")
+	case claims.Issuer != claims.Subject || id != "" && id != claims.Subject:
+		return 0, badAssertion(assertionClaims, "iss, sub and client_id must be the same")
 	case claims.Audience != p.config.Issuer:
-		return nil, wrong(assertionClaims, "aud must be the issuer")
+		return 0, badAssertion(assertionClaims, "aud must be the issuer")
 	case claims.ID == "":
-		return nil, wrong(assertionClaims, "jti is required")
+		return 0, badAssertion(assertionClaims, "jti is required")
 	case claims.Expires == nil || !now.Before(claims.Expires.Time()):
-		return nil, wrong(assertionTime, "expired, or without exp")
+		return 0, badAssertion(assertionTime, "expired, or without exp")
 	case claims.Expires.Time().After(now.Add(longestAssertion + ahead)):
-		return nil, wrong(assertionTime, "exp is too far away")
+		return 0, badAssertion(assertionTime, "exp is too far away")
 	case claims.NotBefore != nil && claims.NotBefore.Time().After(now.Add(ahead)), claims.Issued != nil && claims.Issued.Time().After(now.Add(ahead)):
-		return nil, wrong(assertionTime, "from the future")
+		return 0, badAssertion(assertionTime, "from the future")
 	}
-	if err := p.useOnce(r.Context(), "assertion "+app.ID+" "+claims.ID, claims.Expires.Time(), wrong(assertionReplayed, "already used")); err != nil {
+	return signer, nil
+}
+
+// appByAssertion returns the app that signed the request's client assertion, which it uses up.
+func (p *Provider) appByAssertion(r *http.Request) (*config.App, error) {
+	token, claims, err := readAssertion(r)
+	if err != nil {
+		return nil, err
+	}
+	app := p.config.App(claims.Subject)
+	if app == nil {
+		app = &config.App{} // without a key
+	}
+	if _, err := p.checkAssertion(r, token, claims, app.Keys); err != nil {
+		return nil, err
+	}
+	if err := p.useOnce(r.Context(), "assertion "+app.ID+" "+claims.ID, claims.Expires.Time(), badAssertion(assertionReplayed, "already used")); err != nil {
 		return nil, err
 	}
 	p.events.Use(authentications(app, "key", token.Headers[0].Algorithm))
 	return app, nil
-}
-
-// signedBy reports whether one of the app's keys signed the token.
-func signedBy(token *jwt.JSONWebToken, app *config.App) bool {
-	for _, key := range app.Keys {
-		if token.Claims(key) == nil {
-			return true
-		}
-	}
-	return false
 }
 
 // useOnce returns the error used if this was used before. It must be refused for its age from expires on.

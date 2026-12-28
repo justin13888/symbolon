@@ -3,6 +3,7 @@ package accounts
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -16,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/go-jose/go-jose/v4"
 )
 
 // maxSize bounds an account's JSON, which travels in a signed line and between servers.
@@ -259,4 +262,20 @@ func (a *Account) CallsFrom(client netip.Addr) bool {
 func hash(text string) string {
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])
+}
+
+// Key is the public half of a key that an app or a machine proves itself with, as a JSON Web Key.
+type Key string
+
+// Public reads the key. An error never repeats the text, which may be the private key.
+func (k Key) Public() (ed25519.PublicKey, error) {
+	var key jose.JSONWebKey
+	if err := key.UnmarshalJSON([]byte(k)); err != nil {
+		return nil, errors.New("not a JSON Web Key")
+	}
+	public, ok := key.Key.(ed25519.PublicKey)
+	if !ok {
+		return nil, errors.New("must be the public half of an Ed25519 key")
+	}
+	return public, nil
 }

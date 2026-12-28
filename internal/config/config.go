@@ -506,7 +506,7 @@ func (c *Config) checkApps() error {
 			fail("%w", err)
 		}
 		for _, text := range app.KeyTexts {
-			key, err := parseAppKey(text)
+			key, err := accounts.Key(text).Public()
 			if err != nil {
 				fail("keys: %w", err)
 			}
