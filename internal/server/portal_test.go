@@ -690,7 +690,7 @@ func TestHostileServerCantTakeAnEnd(t *testing.T) {
 		}
 	}
 	// Its copy of the session in use ends there, and not here.
-	if status := end("session", bad, ada.portal().Sessions[0].ID, fields{}); status != http.StatusOK || len(at("account.example.com", "1")) != 1 {
+	if status := end("session", bad, at("account.example.com", "1")[0].ID, fields{}); status != http.StatusOK || len(at("account.example.com", "1")) != 1 {
 		t.Errorf("ending the hostile server's: %d", status)
 	}
 	talk()
