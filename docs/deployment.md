@@ -79,14 +79,14 @@ On another server, ending a device ends what this one has heard of. A sign-in fr
 
 ### One device at several servers (beta)
 
-**This is beta: off unless `[beta]` is configured, and named at every start.** It only shows things. Who gets in or stays out is the same with it and without, and its settings may change in any release. There are two ways, which work alone or together:
+**This is beta: off unless `[beta]` is configured, and named at every start.** It only shows things. Who gets in or stays out is the same with it and without: if it fails, the log says so, and all else goes on. Its settings may change in any release. There are two ways, which work alone or together:
 
 | Setting | The portal shows as one device | It takes |
 | --- | --- | --- |
 | `device_header = "X-Client-Cert-SHA256"` | Sign-ins with the same client certificate | A proxy that asks browsers for one, at each server |
 | `device_join = true` | What the person joined with "Join" under "Devices" | Being signed in on that browser at both, and a passkey at both. Each server is joined by itself, the portal's own sign-in page too |
 
-Set it on the portal's server, and on each server whose sign-ins it should recognise. Each place under a device keeps an "End" of its own. A place that only another server vouches for says so: a server can lie about its own sign-ins, but
+Set it on the portal's server, and on each server whose sign-ins it should recognise. The portal offers "Join" only for servers that said in their last answer that they have it on and know this portal. Each place under a device keeps an "End" of its own. A place that only another server vouches for says so: a server can lie about its own sign-ins, but
 [not about anyone else's](peers.md#who-can-do-what).
 
 **The proxy must take the header out of what browsers send,** and set it itself on every request. symbolon believes it from every address in `trusted_proxies` and from no other, so a proxy that lets it through lets anyone pass for the device of another certificate,
@@ -102,6 +102,11 @@ In HAProxy it's `http-request set-header X-Client-Cert-SHA256 %[ssl_c_der,sha2(2
 
 - A renewed certificate makes another device, from the next sign-in on. Whoever copies a certificate and its key passes for its device.
 - A join lasts as long as both devices do. Joining the same two places again replaces it. Cleared cookies end it.
+- **A join counts before a certificate.** A server that you join moves to the portal's device, away from others with the same certificate, unless the portal's device has that one too. Join those as well. Otherwise a server could claim both, and so join two devices that others saw.
+- The event `device_joined` comes from each end by itself. The portal's says that someone came back with an answer, not that the other server confirms it. Only the portal's page shows that.
+
+**A certificate tells servers a little about people.** Each server with a portal and `device_header` hears a hash of the person's ID and the certificate with each sign-in at the others, and nobody is asked first. A server that has seen a certificate itself can make that hash for
+anyone, so it can find out who else uses the same one elsewhere, such as two people at one computer. Leave `device_header` out where that matters. `device_join` tells nothing of the kind. A server that has a setting off is told nothing for it, and keeps nothing.
 - Two portals can't be joined with each other, but a certificate is recognised at both.
 
 **To turn it off,** take `[beta]` out. The portal then shows each place on its own again, and nothing needs what's left in the database.

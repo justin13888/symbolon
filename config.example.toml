@@ -55,7 +55,8 @@ portal = "https://account2.example.com"
 # docs/deployment.md has both ways.
 # [beta]
 # The header in which the proxy names the SHA-256 of the browser's client certificate, in hex. It counts only from trusted_proxies, which must
-# take it out of what browsers send, or anyone can claim any certificate.
+# take it out of what browsers send, or anyone can claim any certificate. Other servers with this on and a portal can then find out which people
+# share a certificate that they have seen.
 # device_header = "X-Client-Cert-SHA256"
 # Let people join their devices from the portal, by a passkey at both servers.
 # device_join = true
