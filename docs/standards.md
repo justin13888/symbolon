@@ -13,7 +13,7 @@ published, but for the two about signing out. What it all serves is in [`goals.m
 
 ## Waiting
 
-Each of these may come. [`deployment.md`](deployment.md#not-yet) has more, and why some of the empty boxes below wait: keys and bound tokens for machines.
+Each of these may come. [`deployment.md`](deployment.md#not-yet) has more.
 
 | What | Once |
 | --- | --- |
@@ -88,12 +88,12 @@ no hybrid for passkeys, so they'd depend on it alone, and each further kind is o
 | 5.3.2.1 | shall | [x] | Refuse the password grant | `TestTokenEndpointRefuses` |
 | 5.3.2.1 | shall | [x] | Only confidential clients | `TestStolenTokens` |
 | 5.3.2.1 | shall | [x] | Only sender-constrained access tokens, for people's sign-ins | `TestStolenTokens` |
-| 5.3.2.1 | shall | [ ] | Only sender-constrained access tokens, for machines | – |
+| 5.3.2.1 | shall | [x] | Only sender-constrained access tokens, for machines | `TestStolenMachineToken`, `TestMachineMustProveAKey` |
 | 5.3.2.1 | shall | [x] | Constrain them with DPoP (or mTLS) | `TestStrictApp` |
 | 5.3.2.1 | shall | [x] | Authenticate apps with `private_key_jwt` (or mTLS) | `TestAssertionsAreChecked` |
-| 5.3.2.1 | shall | [ ] | Authenticate machines with `private_key_jwt` (or mTLS) | – |
+| 5.3.2.1 | shall | [x] | Authenticate machines with `private_key_jwt` (or mTLS) | `TestMachineAssertionIsChecked` |
 | 5.3.2.1 | shall | [x] | No open redirectors | `TestAuthorizeRefuses`, `TestSignOutFromAnApp` |
-| 5.3.2.1 | shall | [x] | Take only the issuer, as a string, as an assertion's `aud` | `TestAssertionsAreChecked` |
+| 5.3.2.1 | shall | [x] | Take only the issuer, as a string, as an assertion's `aud` | `TestAssertionsAreChecked`, `TestMachineAssertionIsChecked` |
 | 5.3.2.1 | shall | [x] | No refresh token rotation | `TestStrictApp` |
 | 5.3.2.1 | may | [ ] | DPoP nonces | – |
 | 5.3.2.1 | shall | [x] | Codes last at most 60 seconds | `TestTokensExpire` |
@@ -347,7 +347,7 @@ lets them choose, and doesn't send them on.
 | --- | --- | --- | --- | --- |
 | 2 | MUST | [x] | Revoke refresh tokens | `TestRevoking` |
 | 2 | SHOULD | [x] | Revoke people's access tokens | `TestRevoking` |
-| 2 | SHOULD | [x] | Revoke machines' access tokens, which the machine asks for itself | `TestMachineRevokesItsToken` |
+| 2 | SHOULD | [x] | Revoke machines' access tokens, which the machine asks for itself | `TestMachineRevokesItsToken`, `TestMachineRevokesItsBoundToken` |
 | 2.1 | MUST | [x] | Check the app's credentials, and that the token is its own | `TestRevoking` |
 | 2.1 | MUST | [x] | Find the token whatever the hint says | `TestRevoking` |
 | 2.1 | SHOULD | [x] | Ending a refresh token ends its access tokens | `TestRevoking` |
@@ -361,8 +361,8 @@ lets them choose, and doesn't send them on.
 | Section | Level | | Requirement | Shown by |
 | --- | --- | --- | --- | --- |
 | 2.1 | – | [ ] | JWTs as grants | – |
-| 2.2 | MUST | [x] | JWTs as client authentication | `TestAssertionsAreChecked` |
-| 3 (1, 2) | MUST | [x] | `iss` and `sub` are the app | `TestAssertionsAreChecked` |
+| 2.2 | MUST | [x] | JWTs as client authentication, for apps and machines | `TestAssertionsAreChecked`, `TestMachineAssertionIsChecked` |
+| 3 (1, 2) | MUST | [x] | `iss` and `sub` are the app or machine | `TestAssertionsAreChecked`, `TestMachineAssertionIsChecked` |
 | 3 (3) | MUST | [x] | `aud` is this server's issuer alone, as [RFC 10070](#rfc-10070-the-audience-of-an-apps-proof) has it now | `TestAssertionsAreChecked` |
 | 3 (4) | MUST | [x] | `exp` is there and hasn't passed | `TestAssertionsAreChecked` |
 | 3 (4) | MAY | [x] | Refuse an `exp` far away | `TestAssertionsAreChecked` |

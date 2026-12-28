@@ -18,7 +18,7 @@ What stands out:
 [`docs/goals.md`](docs/goals.md) has all it promises, each with its exceptions and the tests that try to break it.
 
 It also has **a portal,** for people to manage their passkeys and sessions, and for admins to edit accounts and block someone. **Apps come from a file,** and nothing at runtime can add one. **Machines** get short tokens for one app,
-in return for a secret that ends.
+which work only with a key.
 
 ## Run
 
@@ -71,10 +71,10 @@ symbolon line --key line.key --rp-id example.com invite ada@example.com      # l
 
 ## Secrets
 
-`symbolon keygen app` makes a key for an app, and prints the public half to configure. The app signs with the private half, which
-the server never needs.
+`symbolon keygen app` makes a key for an app or a machine, and prints the public half to configure. The app or machine signs with the private half,
+which the server never needs.
 
-`symbolon keygen secret` makes a secret for a machine, or for an app that can't use a key, and prints the hash to configure. The server never needs
+`symbolon keygen secret` makes a secret for one that can't use a key, and prints the hash to configure. The server never needs
 the secret itself. Don't choose one yourself: the hash protects only a random one. Each starts with `symbolon_secret_`, so that [scanners](docs/deployment.md#finding-leaked-secrets) can find one that leaked.
 
 ## What an app should log
@@ -97,19 +97,33 @@ Keep symbolon's log for as long as the app's. Once a sign-in has ended, only the
 
 ## Machines
 
-A machine has an account with the hash of its secret. The machine trades it for a token that
-lasts 10 minutes and works at one app.
+A machine has an account with its public key, and gets tokens that last 10 minutes and work at one app. It proves itself like an app with `keys` does,
+so a library for that does it. The request goes to `/oauth/token`, and has:
+
+- `grant_type=client_credentials`, and `audience` with the ID of the app;
+- a `client_assertion` ([RFC 7523](docs/standards.md#rfc-7523-jwts-that-prove-an-app)), signed with the key. Its `iss` and `sub` are the machine's username, and its `aud` is the issuer, such as `https://auth.example.com`.
+  So a server can't use at another what it was sent, and one key does for all servers;
+- a DPoP proof ([RFC 9449](docs/standards.md#rfc-9449-dpop)). The token works only with that proof's key, which can be the same or one that the machine makes at each start.
+
+Two keys can overlap while they change over.
+
+**The account says where the machine calls from:** its addresses or networks, or `anywhere` if that can't be said. A stolen key or secret is worth nothing from another address. Behind a proxy, that takes [`trusted_proxies`](docs/deployment.md#what-the-deployment-must-provide).
+
+**The app checks the token** at `/oauth/introspect`, with its own credentials. The answer holds the account's ID, username, groups and attributes, and `"machine": true`, or only `"active": false`. With `"token_type": "DPoP"`, the app must also
+check the request's proof against the key that `cnf` names. [One that doesn't takes a stolen token](docs/deployment.md#known-limits).
+
+A machine that's done early ends its token at `/oauth/revoke`, and proves itself there in the same way.
+
+### Machines that can't use a key
+
+Such a machine has a secret in place of keys, never both, and its account says `legacy_without_dpop = true`. Whoever sees the secret can be the machine, and its tokens work for whoever steals them.
 
 - **A secret names the servers it works at,** and ends within 400 days. Two can overlap while it changes over: the portal and [a gauge](docs/deployment.md#monitoring) say when each was last used. Give each server a secret of its own, since
   each learns the ones that it's sent.
-- **The account says where the machine calls from:** its addresses or networks, or `anywhere` if that can't be said. A stolen secret is worth nothing from another address. Behind a proxy, that takes [`trusted_proxies`](docs/deployment.md#what-the-deployment-must-provide).
 
 ```sh
 curl -u backup:SECRET -d grant_type=client_credentials -d audience=notes https://auth.example.com/oauth/token
 ```
-
-The app checks the token at `/oauth/introspect` with its own ID and secret. The answer holds the account's ID,
-username, groups and attributes, and `"machine": true`, or only `"active": false`. A machine that's done early ends its token at `/oauth/revoke`, with the same ID and secret.
 
 ## Apps on people's devices
 

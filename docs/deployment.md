@@ -21,7 +21,8 @@ What symbolon assumes, what it needs from where it runs, and what each failure c
 | `legacy_without_pkce` | one app | A stolen code can be slipped into someone else's sign-in at that app. A `plain` challenge is refused even so |
 | `public` | one app | Any program on a person's device can claim to be the app. The person still has to press Continue, every time |
 | `allow_long_session`, for over 24h | one app, or all | A stolen session lasts as long |
-| `from = ["anywhere"]` | one machine's account | A stolen secret works from any address |
+| `legacy_without_dpop`, with `secrets` in place of `keys` | one machine's account | Whoever sees a secret can be the machine, and a stolen token works for whoever has it, for up to 10 minutes |
+| `from = ["anywhere"]` | one machine's account | A stolen key or secret works from any address |
 
 An app with `keys` gets every protection unless it says otherwise. One without must say `true` or `false` for each `legacy_` setting but
 the last, so that nobody finds out later what it goes without. [`standards.md`](standards.md) lists what all this adds up to.
@@ -94,7 +95,7 @@ A server that starts asks the others first, for up to 10 seconds. Alert on a ser
 | What an attacker gets | What they can do |
 | --- | --- |
 | **The line key** | Become anyone, everywhere. Keep it off every server |
-| **One server's host** | Become anyone at that server's apps. At the others: lock people out, but let nobody in, with [three exceptions](goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere). They see any machine's secret that's sent there, so give a machine a secret of its own for each server. With a portal, they can show an admin a change that nobody asked for, or their own passkey as someone's new one, so approve only what the person behind it is asking for. They can hide who was removed from a server that starts new, empty or from a backup, so take theirs out of its list first. [`peers.md`](peers.md#who-can-do-what) has the whole list |
+| **One server's host** | Become anyone at that server's apps. At the others: lock people out, but let nobody in, with [three exceptions](goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere). They see any machine's secret that's sent there, so give a machine a key, or a secret of its own for each server. With a portal, they can show an admin a change that nobody asked for, or their own passkey as someone's new one, so approve only what the person behind it is asking for. They can hide who was removed from a server that starts new, empty or from a backup, so take theirs out of its list first. [`peers.md`](peers.md#who-can-do-what) has the whole list |
 | **An admin's passkey, and what unlocks it** | Be that admin everywhere, and keep anyone out. They can only ask for a change of an account, a new passkey or the end of a block: those take the line key. [What to do](peers.md#who-can-do-what) |
 | **An admin's open portal** | Read what's in it: people, groups, sign-ins and servers. Ask for changes and cancel them. Everything that counts at once takes the passkey again, but for ending that admin's own sign-ins |
 | **A signing key** | Make ID tokens for that server's apps, until it's replaced and the apps have fetched the new keys |
@@ -104,6 +105,7 @@ A server that starts asks the others first, for up to 10 seconds. Alert on a ser
 | **A copy of the database** | Read names, emails, groups, attributes, who was signed in from which address, and what people call their devices. Nothing in it signs anyone in: cookies, codes, tokens and secrets are hashed, and session and request IDs work only with the browser's cookie |
 | **A way to write the database** | The same as with that server's host, but for its signing keys |
 | **An app's key or secret** | Act as the app: use a code or refresh token stolen from it, and check machine tokens for it. It signs nobody in |
+| **A machine's key** | Be that machine until the key is removed from its account, from the addresses that the account lists. It's never sent, so no server and no proxy has it |
 | **A machine's secret** | Be that machine until the secret ends, at the servers that it names and from the addresses that the account lists. One from before 0.7 names neither, so everywhere |
 | **This repository or GitHub's builds** | Everything. Deploy by digest, and read what you deploy |
 
@@ -291,6 +293,7 @@ server on it before any goes further.
 | Versions | Between servers | `approve` with a server | On one database, and back |
 | --- | --- | --- | --- |
 | 0.6.1 and 0.7 | Yes. 0.6.1 doesn't say its version, so whatever is new waits for it | Yes, either way | Yes, until a machine's account says [where it may be used](#machines-from-07-on) |
+| 0.7.0-rc.1 and later 0.7 | Yes. A machine's [keys](#machines-from-07-on) wait until every server has 0.7.0-rc.2 | Yes, but only 0.7.0-rc.2 or later approves an account with keys | Yes. 0.7.0-rc.1 lets in no machine that has keys |
 | 0.7 and 0.8 | Yes. What only 0.8 can read waits until every server has it | 0.8's with both. 0.7's too, but for what only 0.8 can read | Yes. Once something new is used, see below |
 | 0.6.1 and 0.8 | Unsupported: `outdated` | Unsupported | No: go through 0.7 |
 
@@ -339,15 +342,19 @@ Only an app that strays from the standards may notice something:
 
 ### Machines from 0.7 on
 
-**Machines that work today go on as they are.** Each start of a server and `symbolon check` name those whose account says neither where the machine calls from nor which servers its secrets are for, and each secret that lasts longer than a new one may.
+**Machines that work today go on as they are.** Each start of a server and `symbolon check` name those whose account says neither where the machine calls from nor which servers its secrets are for, those that have secrets in place of keys, and each secret that lasts longer than a new one may.
 
 **Once every server has 0.7,** a new or changed account of a machine must say both, and the portal, `/line` and `approve` refuse one that doesn't, also [in a `baseline`](peers.md#waiting-for-a-baseline). Before that none can, and the form and `approve` name the servers to upgrade. A new secret ends within 400 days in either case.
 
-**The first such account ends the way back to 0.6.1,** which can't read it, and doesn't start on that database. `symbolon check` then says `going back: NOT POSSIBLE to 0.6`. 0.7.0-rc.1 can still use it. So change machines' accounts only once you won't go back. Then, for each one that's named:
+**Once every server and `approve` have 0.7.0-rc.2,** a machine can have keys in place of its secrets. A new or changed account that keeps secrets must then say `legacy_without_dpop = true`. The form does that if you tick that the machine can't use a key. Before that no account can say either.
+
+**The first such account ends the way back to 0.6.1,** which can't read it, and doesn't start on that database. `symbolon check` then says `going back: NOT POSSIBLE to 0.6`. 0.7.0-rc.1 can still use it, but lets in no machine that has keys, and says that their tokens are worth nothing. So change machines' accounts only once you won't go back. Then, for each one that's named:
 
 1. If a proxy is in front, make sure that it's in `trusted_proxies`. The event `app_opened` has the address that the machine calls from, as symbolon sees it.
-2. Make a secret for each server that the machine uses, with `symbolon keygen secret`, and add them to the account in the portal, each with its server. Fill in where it calls from.
-3. Give the machine the new secrets. Once `symbolon_machine_secret_used_timestamp_seconds` of the old one stands still, on every server, remove that one.
+2. If the machine can [prove a key](../README.md#machines), and the app that it calls checks proofs, make one where the machine runs, with `symbolon keygen app`. In the portal, put the public half in the account in place of the secrets, and fill in where it calls from.
+   An account never has both, so switch the machine over once that's approved. Until then it gets no new token, and those that its secrets got have ended.
+3. If it can't, make a secret for each server that it uses, with `symbolon keygen secret`, and add them to the account in the portal, each with its server. Fill in where it calls from. Give the machine the new secrets. Once
+   `symbolon_machine_secret_used_timestamp_seconds` of the old one stands still, on every server, remove that one.
 
 ## Replacing signing keys
 
@@ -471,7 +478,8 @@ Scrape `/metrics` on the internal port. `/healthz` there says whether the databa
 | `symbolon_signing_key_info{kid,alg}` | Each signing key it loaded |
 | `symbolon_logouts_total{app,result}` | What came of telling an app that a sign-in ended: `taken`, `failed` for each attempt that wasn't, or `missed` once symbolon gave up |
 | `symbolon_events_total{event}` | Security events since the start. Each is also a JSON log line with the account's ID and the client's address |
-| `symbolon_machine_secret_expires_timestamp_seconds{account}` | When the machine's last secret for this server ends. Not there if all its secrets are for others |
+| `symbolon_machine_secret_expires_timestamp_seconds{account}` | When the machine's last secret for this server ends. Not there if all its secrets are for others, or if it has keys |
+| `symbolon_machine_key_used_timestamp_seconds{account,key}` | The same as the next, for a machine's key. `key` is its short name, the first 12 characters of its `x` |
 | `symbolon_machine_secret_used_timestamp_seconds{account,secret}` | When the secret was last traded for a token at this server, or 0 if never. `secret` is its short name, the first 12 characters of its hash, as in the portal and the events |
 | `symbolon_state_info{hash}` | Names what the server was told about accounts, passkeys and blocks. Equal on every server once they're in step |
 | `symbolon_peer_in_step{peer}` | 1 if that server had the same when it last answered, and both can read all of it |
@@ -500,7 +508,7 @@ Alert on any increase of these events:
 | `code_replayed` | A code was used twice |
 | `proof_replayed` | Something an app signed, to prove itself or a key, arrived twice: it was copied, or the app sends the same one again |
 | `logout_missed` | An app wasn't told in 3 days that someone's sign-in ended, or that all did if there's no `sid`. End their session at the app itself. Before that, `symbolon_logouts_total` counts `failed` |
-| `machine_refused` | A machine got no token. The log has the secret's short name if it's one of the account's, and the reason: `unknown`, `ended`, `for_another_server` or `from_another_address`, which are a machine that's set up wrong, a thief, or for `unknown` someone who guesses at its name, or [`too_many_tokens`](#known-limits). The machine is told only the last. An attempt that names no machine counts as `machine_unknown`, which needs no alert: anyone can make one up |
+| `machine_refused` | A machine got no token. The log has the short name of the secret or key if it's one of the account's, and the reason: `unknown`, `ended`, `for_another_server`, `from_another_address`, or for a machine with keys one that starts with `assertion_`, which are a machine that's set up wrong, a thief, or for `unknown` someone who guesses at its name, or [`too_many_tokens`](#known-limits). The machine is told only the last. An attempt that names no machine counts as `machine_unknown`, which needs no alert: anyone can make one up |
 | `line_refused` | Someone tried a whole line that's expired, used, forged or out of order. Text that isn't a line counts as `line_malformed`, which needs no alert: anyone can send it |
 | `peer_refused` | Something that isn't one of the other servers talks to this one as if it were, or one of them sends what no honest one would |
 | `internal_error` | A fault of symbolon's or of its disk |
@@ -580,8 +588,8 @@ standard library has SLH-DSA: as of 1.27 it has only ML-DSA. It then comes as a 
 
 - **Signing out or blocking reaches into an app only if the app takes part.** symbolon's tokens end at once, but an app with its own session keeps it
   until it next renews, unless it has a [`backchannel_logout_uri`](#apps-with-sessions-of-their-own). For any other, choose apps that renew, or short sessions in them.
-- **Machines' tokens are bearer tokens,** and machines prove themselves with a secret. Whoever steals a token can use it for up to 10 minutes, from any address: the account's list counts when the token is made, not when an app asks about it. After a
-  change of that list, tokens from before go on until they end. A block ends them at once.
+- **Machines' tokens are bearer tokens if the machine has a secret** in place of keys, also if it sends a DPoP proof. Whoever steals one can use it for up to 10 minutes. A machine with keys only gets tokens that are bound to a key.
+- **The addresses of a machine count when its token is made,** not when an app asks about it. After a change of that list, tokens from before go on until they end. A block ends them at once.
 - **A machine gets no more than 100 tokens at once,** or what `machine_tokens` says, on each server. One that asks for a token for each call should keep it for its 10 minutes, or revoke it at `/oauth/revoke`.
 - **An app that takes other apps' tokens must check their proofs itself.** `/oauth/introspect` says which key a token is bound to. A server that
   ignores that takes a stolen one.
@@ -604,7 +612,6 @@ standard library has SLH-DSA: as of 1.27 it has only ML-DSA. It then comes as a 
 
 | Idea | Why it waits |
 | --- | --- |
-| Keys in place of secrets for machines, and bound tokens | Few apps would check them, and it's a lot of code |
 | Keys in an HSM or TPM | It needs cgo and drivers. It stops a key from being copied, not from being used by whoever has the host |
 
 ### Decided against

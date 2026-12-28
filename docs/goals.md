@@ -21,14 +21,14 @@ It can keep people out everywhere, and do as it likes at its own apps. At the ot
 
 **Except:**
 
-- It has every machine's secret that's sent to it. That works at the other servers that the secret names, for whoever calls from an address that the account lists, so nowhere else if it names only this one. Give each server a secret of its own.
+- It has every machine's secret that's sent to it. A machine with keys sends none, and what it signs for one server is worth nothing at another. A secret works at the other servers that the secret names, for whoever calls from an address that the account lists, so nowhere else if it names only this one. Give each server a secret of its own.
   One that was signed before 0.7 names no servers and works at all of them, until its account is changed. `symbolon check` lists each.
 - An admin can approve what its portal made up: its own passkey as a person's new one, a changed account, the end of a block, or an entry of its own in a `baseline` that's made from it. Who asked is only its word. Approve a
   passkey only while its owner is asking, and a change only if the admin that it names wants it. Give no portal to a server that you trust less.
 - A server that's new, or starts from an empty or old database, knows only what the others tell it. One that was taken over can hold back a removal or a block, and so bring back a removed admin with their passkey.
   [Take it out of the list first](peers.md#which-servers-get-a-portal).
 
-**Tried by:** `TestThreeServersAgree`, `TestAnyOrder`, `TestPeerIsNotTrusted`, `TestHostileServerCantTakeAnEnd`, `FuzzMessage`, `TestServerCantHideAChange`, `TestAnswerFromAnotherServersPageIsRefused`, `TestServersShareNoSignIn`, `TestSecretWorksOnlyWhereItsFor`, `TestRestrictionsTakeANewerLine`
+**Tried by:** `TestThreeServersAgree`, `TestAnyOrder`, `TestPeerIsNotTrusted`, `TestHostileServerCantTakeAnEnd`, `FuzzMessage`, `TestServerCantHideAChange`, `TestAnswerFromAnotherServersPageIsRefused`, `TestServersShareNoSignIn`, `TestSecretWorksOnlyWhereItsFor`, `TestRestrictionsTakeANewerLine`, `TestAssertionIsWorthNothingElsewhere`
 
 ## 3. Keeping someone out works at once, and wins
 
@@ -64,7 +64,7 @@ No password, code, email or support path gets around one. Someone who has lost t
 
 **Except:**
 
-- Machines have a secret, and no pages. A new one names its servers and ends within 400 days, and its account says where the machine calls from.
+- Machines have a key or a secret, and no pages. A new secret names its servers and ends within 400 days, and the account of either says where the machine calls from.
 - A synced passkey is as safe as the account it's synced with.
 - An admin who approves can be talked into it. Nothing shows whose passkey it is.
 
@@ -72,18 +72,18 @@ No password, code, email or support path gets around one. Someone who has lost t
 
 ## 6. Something stolen is worth little
 
-By default a code or token works only with a key that never leaves the app. Each weaker choice is a setting with a name, [a cost](deployment.md#principles), a warning at the start and [a count of its use](deployment.md#what-is-really-used).
+By default a code or token works only with a key that never leaves the app or machine. Each weaker choice is a setting with a name, [a cost](deployment.md#principles), a warning at the start and [a count of its use](deployment.md#what-is-really-used).
 
 **Except:**
 
 - A stolen browser cookie works until the sign-in ends. Until the next sign-in in that browser, and in [two cases](deployment.md#devices) for longer, whoever has it also passes for that device, if they have a passkey too.
 - A stolen passkey, with what unlocks it, works until it's removed.
-- A machine's token works for whoever has it, for 10 minutes, or until the machine revokes it. Its secret works until it ends, for whoever calls from an address that the account lists. An account that says `anywhere` lists them all, and so does one from
+- The token of a machine that has a secret in place of keys works for whoever has it, for 10 minutes, or until the machine revokes it. Its secret works until it ends, and a machine's key until it's removed, for whoever calls from an address that the account lists. An account that says `anywhere` lists them all, and so does one from
   before 0.7 that says nothing. Either has a warning, but no count.
 - A server with nothing signed, or that waits for a `baseline`, takes a machine from one that it has nothing signed about, however weak. `symbolon approve` has compared it with what it could: what was signed, or after a new line key what the chosen server has.
 - `allow_long_session` has a warning, but no count.
 
-**Tried by:** `TestStolenTokens`, `TestCodeIsBoundToItsKey`, `TestPublicAppIsBoundToItsKey`, `TestReplayedCodeEndsItsTokens`, `TestCopiedCookie`, `TestSignInEnds`, `TestEndSession`, `TestDeviceIsNeverGuessed`, `TestSignInsAreGroupedByDevice`, `TestWarnings`, `TestUseIsCounted`, `TestMachineWarnings`, `TestMachineCallsFromItsAddress`, `TestNewMachineMustSayWhereItMayBe`, `TestMachineMustSayWhereItMayBe`, `TestBaselineHoldsMachinesToTheSame`, `TestListHoldsMachinesToTheSame`, `TestLogoutTokenIsNoIDToken`, `TestTokensOfAMachineAreLimited`, `TestMachineRevokesItsToken`, `TestSecretSaysWhenItWasUsed`
+**Tried by:** `TestStolenTokens`, `TestCodeIsBoundToItsKey`, `TestPublicAppIsBoundToItsKey`, `TestReplayedCodeEndsItsTokens`, `TestCopiedCookie`, `TestSignInEnds`, `TestEndSession`, `TestDeviceIsNeverGuessed`, `TestSignInsAreGroupedByDevice`, `TestWarnings`, `TestUseIsCounted`, `TestMachineWarnings`, `TestMachineCallsFromItsAddress`, `TestNewMachineMustSayWhereItMayBe`, `TestMachineMustSayWhereItMayBe`, `TestBaselineHoldsMachinesToTheSame`, `TestListHoldsMachinesToTheSame`, `TestLogoutTokenIsNoIDToken`, `TestTokensOfAMachineAreLimited`, `TestMachineRevokesItsToken`, `TestSecretSaysWhenItWasUsed`, `TestStolenMachineToken`, `TestMachineMustProveAKey`, `TestMachineAssertionIsChecked`, `TestMachineWithAKeyCallsFromItsAddress`, `TestWhatEndsAMachinesBoundToken`, `TestMachineRevokesItsBoundToken`, `TestMachineProofsCountOnce`, `TestKeySaysWhenItWasUsed`
 
 ## 7. The database and the configuration sign nobody in
 
@@ -122,6 +122,7 @@ Before it, `symbolon check` says yes or no. After it, the version before still r
 
 - 0.6.1 can do little of this yet: it doesn't tell the others its version, and has no `/readyz`.
 - Going back to 0.6.1, but not to 0.7.0-rc.1, ends once an account says where its machine calls from or its secrets work, since 0.6.1 would let that machine in from anywhere. `symbolon check` says whether that has happened.
+- 0.7.0-rc.1 lets in no machine that has keys, so after going back to it such a machine waits.
 - An older version goes by the lines that it can read, after going back and also beside a newer one on the same database. No line is lost, but both use the accounts that it writes, and the newer one puts them right
   only when it next starts, or at the next change that it makes or gets from another server. So [use nothing new before the older one has stopped](deployment.md#versions-that-work-together). Until they're right:
   - If the lines that the older one can read say something else about an account, it loses its new fields, also one that restricts it. An account or passkey that they don't have is gone, with its sign-ins.

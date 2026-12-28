@@ -7,11 +7,16 @@ name = "Ada Lovelace"
 email = "ada@example.com"
 # May change accounts, block them and end sessions in the portal.
 admin = true
-# Set this for a machine instead of `email` and `admin`. It signs in with a secret, below.
+# Set this for a machine instead of `email` and `admin`. It signs in with a key or a secret, below.
 # machine = true
-# Where it calls from: addresses and networks. If that can't be said, write ["anywhere"]. A stolen secret then works from anywhere too, and
+# Where it calls from: addresses and networks. If that can't be said, write ["anywhere"]. A stolen key or secret then works from anywhere too, and
 # symbolon warns of it. Behind a proxy, this needs `trusted_proxies`.
 # from = ["192.0.2.7", "2001:db8:1::/48"]
+# What `symbolon keygen app` prints. Its tokens then work only with a key too. Two can overlap while they change over.
+# keys = ['{"kty":"OKP","crv":"Ed25519","x":"…"}']
+# Set this for a machine that can't use a key, and give it secrets instead, below. Whoever sees one can be the machine, and its tokens work for
+# whoever steals them.
+# legacy_without_dpop = true
 
 # The apps it may use, each with the groups it's told. An app with `tell_apps` sees the whole list, so it may also name
 # services that don't sign in here.
@@ -22,7 +27,7 @@ notes = ["editors"]
 [attributes]
 matrix_id = "@ada:example.com"
 
-# For a machine, what `symbolon keygen secret` prints. Two can overlap while it changes over. It may work for 400 days at most.
+# For a machine without `keys`, what `symbolon keygen secret` prints. Two can overlap while it changes over. It may work for 400 days at most.
 # `servers` names where it works, each as its issuer does without https://. Each learns the secret that it's sent, so give each a secret of its own.
 # [[secrets]]
 # hash = "…"
