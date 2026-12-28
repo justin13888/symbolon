@@ -163,8 +163,8 @@ func TestCheckSaysYesOrNo(t *testing.T) {
 	}
 	run("DELETE FROM meta WHERE key = 'oldest'")
 	// What 0.6 leaves has none of what came after it.
-	run("ALTER TABLE peers DROP COLUMN version; ALTER TABLE peers DROP COLUMN reads; DROP TABLE later; DROP TABLE secret_uses; DROP TABLE logouts; DROP TABLE visits; DROP TRIGGER grants_visit; DROP TRIGGER sessions_end; DROP TRIGGER refusals_end; PRAGMA user_version = 7")
-	said("is from 0.6, and gets later.text, logouts.app, logouts.expires, logouts.next, logouts.person, logouts.session, logouts.tries, peers.reads, peers.version, secret_uses.account, secret_uses.secret, secret_uses.used, visits.app, visits.person, visits.session\n", "snapshot: "+store.Snapshot(c.Database)+" is made first\n", "going back: 0.6 can use", goOn)
+	run("ALTER TABLE peers DROP COLUMN version; ALTER TABLE peers DROP COLUMN reads; DROP TABLE later; DROP TABLE secret_uses; DROP TABLE logouts; DROP TABLE visits; DROP TRIGGER grants_visit; DROP TRIGGER sessions_end; DROP TRIGGER refusals_end; DROP TABLE devices; DROP TABLE cookies; DROP INDEX sessions_device; ALTER TABLE sessions DROP COLUMN device; ALTER TABLE sessions DROP COLUMN address; PRAGMA user_version = 7")
+	said("is from 0.6, and gets cookies.browser, cookies.shared, devices.created, devices.expires, devices.id, devices.name, devices.person, devices.shared, later.text, logouts.app, logouts.expires, logouts.next, logouts.person, logouts.session, logouts.tries, peers.reads, peers.version, secret_uses.account, secret_uses.secret, secret_uses.used, sessions.address, sessions.device, visits.app, visits.person, visits.session\n", "snapshot: "+store.Snapshot(c.Database)+" is made first\n", "going back: 0.6 can use", goOn)
 	run("PRAGMA user_version = 6")
 	refused("go through 0.6.1 first")
 	run("PRAGMA user_version = 7")
