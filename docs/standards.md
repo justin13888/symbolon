@@ -271,6 +271,8 @@ lets them choose, and doesn't send them on.
 | 2.5 | – | [x] | POST it as `logout_token`, in a form | `TestBlockReachesApps` |
 | 2.5 | SHOULD NOT | [ ] | Send it again only after a fault that may pass: symbolon does so after any answer but a yes, since the app may still let someone in | – |
 | 2.5 | SHOULD | [x] | Wait before that | `TestAppThatIsDownIsToldLater`, `TestLogoutIsTakenByOne` |
+| 2.7 | SHOULD | [x] | A sign-in that ends takes its refresh tokens without `offline_access` along: it takes all of them | `TestWhatEndsAccess` |
+| 2.7 | SHOULD NOT | [ ] | Those with `offline_access` stay: they end too, or whoever is blocked or signed out would keep their access | – |
 | 2.8 | SHOULD | [x] | Take 204 for a yes, as 200 | `TestAppThatIsDownIsToldLater` |
 | 4 | – | [x] | It lasts at most two minutes | `TestBlockReachesApps` |
 | 4.1 | – | [x] | Refuse one where an ID token belongs | `TestLogoutTokenIsNoIDToken` |
