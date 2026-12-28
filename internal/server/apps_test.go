@@ -432,6 +432,8 @@ func TestSilentGoesBackForOnePerson(t *testing.T) {
 		"someone else's, behind two":       {[]opening{{benKey, "openid email"}, {adaKey, "openid"}, {adaKey, "openid"}}, page},
 		"the last that's looked at":        {older(4), "1"},
 		"too many before it":               {older(5), page},
+		"many that never opened the app":   {append(older(0), slices.Repeat([]opening{{adaKey, ""}}, 6)...), "1"},
+		"many of someone else's":           {append(append(older(0), slices.Repeat([]opening{{benKey, "openid email"}}, 6)...), opening{adaKey, "openid"}), "1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := s.silent(t, tt.signIns, "openid email", func(_, _ []string) {}); got != tt.want {
@@ -449,8 +451,12 @@ func TestSilentGoesBackForOnePerson(t *testing.T) {
 		ada := testkit.Accounts()[0]
 		ada.Apps = map[string][]string{"short": nil}
 		lose := func(_, _ []string) { s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &ada}) }
-		if got := s.silent(t, []opening{{benKey, "openid email"}, {adaKey, "openid email"}}, "openid email", lose); got != page {
+		if got := s.silent(t, []opening{{benKey, "openid email"}, {adaKey, "openid email"}, {adaKey, "openid email"}}, "openid email", lose); got != page {
 			t.Errorf("got %q, want %q", got, page)
+		}
+		w := httptest.NewRecorder()
+		if err := s.events.Write(w, nil); err != nil || !strings.Contains(w.Body.String(), `{event="app_refused"} 1`+"\n") {
+			t.Errorf("one request must count as one refusal: %s", w.Body)
 		}
 	})
 }
