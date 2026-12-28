@@ -462,6 +462,46 @@ func TestJoinTakesBothEnds(t *testing.T) {
 	}
 }
 
+// A session that an older version made has no device to join. The sign-in page says so, before the passkey and after it, and what it says to do
+// helps.
+func TestJoinNeedsADevice(t *testing.T) {
+	sites, talk := linked(t, 2, nil)
+	first, second := sites[0], sites[1]
+	_, key := first.member(t, "ada@example.com")
+	talk()
+	ada := newBrowser(t, first.Server)
+	ada.client.Transport = everywhere(sites, "192.0.2.1:1")
+	ada.signIn(testkit.Portal, key)
+	_, session := ada.signIn(testkit.Other, key)
+	left, there := ada.leaves(testkit.Portal, auth2, key)
+	if left != http.StatusOK {
+		t.Fatalf("starting: %d", left)
+	}
+	origin, asked := question(t, there)
+	var p prompt
+	if status := ada.post(origin+"/api/device/ask", asked, &p); status != http.StatusOK {
+		t.Fatalf("asking with a device: %d", status)
+	}
+	yes := fields{"from": asked["from"], "person": asked["person"], "value": asked["value"], "id": p.ID, "answer": json.RawMessage(key.Answer(t, origin, p.Options))}
+
+	second.write(t, "UPDATE sessions SET device = ''")
+	for path, in := range map[string]fields{"/api/device/ask": asked, "/api/device": yes} {
+		var refused struct{ Detail string }
+		if status := ada.post(origin+path, in, &refused); status != http.StatusConflict || refused.Detail != "This sign-in began at an older version. Sign out and in again first." {
+			t.Errorf("%s: %d, %q", path, status, refused.Detail)
+		}
+	}
+	if all, err := second.store.Joins(t.Context(), true, false); err != nil || len(all) != 0 {
+		t.Errorf("joined %+v, %v", all, err)
+	}
+
+	if status := ada.post(origin+"/api/sign-out", fields{"session": session}, nil); status != http.StatusOK {
+		t.Fatalf("signing out: %d", status)
+	}
+	ada.signIn(origin, key)
+	ada.joins(auth2, key)
+}
+
 // A hostile server says that its sign-ins are on devices that others saw, by everything it can have heard or made up. What the others recorded
 // stays as it is, and what it says is shown as its word.
 func TestHostileServerJoinsNothing(t *testing.T) {
