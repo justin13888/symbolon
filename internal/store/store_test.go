@@ -1217,14 +1217,18 @@ func TestEndingADevice(t *testing.T) {
 	_, _, _, err := s.Redeem(ctx, "code", "notes")
 	check(t, err, ErrNotFound)
 	left := must[[]Session](t)(s.Sessions(ctx))
-	if len(left) != 2 || left[0].ID != elsewhere.ID || left[1].ID != ben.ID {
+	kept := func(id string) bool { return slices.ContainsFunc(left, func(one Session) bool { return one.ID == id }) } // two may be from one millisecond
+	if len(left) != 2 || !kept(elsewhere.ID) || !kept(ben.ID) {
 		t.Errorf("left: %+v", left)
 	}
-	if _, back := arrives(t, s, cookie, "1", "a"); back.Device != ada.Device {
+	_, back := arrives(t, s, cookie, "1", "a")
+	if back.Device != ada.Device {
 		t.Error("the device is forgotten")
 	}
-	if all := must[[]Session](t)(s.Sessions(ctx)); all[0].Name != "Desk" {
-		t.Errorf("its name is %q", all[0].Name)
+	for _, one := range must[[]Session](t)(s.Sessions(ctx)) {
+		if one.ID == back.ID && one.Name != "Desk" {
+			t.Errorf("its name is %q", one.Name)
+		}
 	}
 }
 
