@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/store"
@@ -94,7 +96,7 @@ func question(t *testing.T, address string) (origin string, asked fields) {
 	if err != nil || q.Get("from") == "" {
 		t.Fatalf("got %q, %v", address, err)
 	}
-	return page, fields{"from": q.Get("from"), "value": q.Get("value")}
+	return page, fields{"from": q.Get("from"), "person": q.Get("person"), "value": q.Get("value")}
 }
 
 // says answers a server's page with a passkey, and returns the status and where the browser goes.
@@ -113,8 +115,12 @@ func (b *browser) says(address string, key *testkit.Passkey) (int, string) {
 // returns brings a page's answer back to the portal.
 func (b *browser) returns(address string) int {
 	b.t.Helper()
-	portal, answer, _ := strings.Cut(address, "/#device=")
-	return b.post(portal+"/api/devices/joined", fields{"answer": answer}, nil)
+	portal, back, _ := strings.Cut(address, "/#")
+	q, err := url.ParseQuery(back)
+	if err != nil || q.Get("device") == "" {
+		b.t.Fatalf("got %q, %v", address, err)
+	}
+	return b.post(portal+"/api/devices/joined", fields{"answer": q.Get("device"), "value": q.Get("value")}, nil)
 }
 
 // joins goes all the way, from the first portal.
@@ -310,6 +316,9 @@ func TestJoinTakesBothEnds(t *testing.T) {
 		}
 		return b
 	}
+	if err := sites[1].peers.Talk(t.Context(), auth3); err != nil { // or its portal wouldn't offer that
+		t.Fatal(err)
+	}
 	ada := browse(key, testkit.Portal, testkit.Issuer, testkit.Other, testkit.Third, testkit.Portal2)
 	phone := browse(key, testkit.Other, testkit.Third) // also hers, and not signed in to a portal
 	mallory := browse(benKey, testkit.Portal, testkit.Other)
@@ -360,7 +369,7 @@ func TestJoinTakesBothEnds(t *testing.T) {
 		if status := b.post(origin+"/api/device/ask", asked, &p); status != http.StatusOK {
 			t.Fatalf("asking: %d", status)
 		}
-		in := fields{"from": asked["from"], "value": asked["value"], "id": p.ID, "answer": json.RawMessage(key.Answer(t, page, p.Options))}
+		in := fields{"from": asked["from"], "person": asked["person"], "value": asked["value"], "id": p.ID, "answer": json.RawMessage(key.Answer(t, page, p.Options))}
 		for name, value := range change {
 			in[name] = value
 		}
@@ -371,33 +380,37 @@ func TestJoinTakesBothEnds(t *testing.T) {
 		"an answer for another portal":         answer(ada, fields{"from": auth3}, key, origin),
 		"an answer for another start":          answer(ada, fields{"value": "x"}, key, origin),
 		"an answer from a hostile server page": answer(ada, nil, key, testkit.Third),
+		"another's passkey":                    answer(ada, nil, benKey, origin),
 	} {
 		if status != http.StatusForbidden {
 			t.Errorf("%s: %d", what, status)
 		}
 	}
-	if status := answer(ada, nil, benKey, origin); status != http.StatusConflict {
-		t.Errorf("someone who isn't signed in there: %d", status)
+	if status, _ := mallory.says(there, benKey); status != http.StatusConflict {
+		t.Errorf("a browser with someone else's sign-in: %d", status)
 	}
 	if status, _ := browse(key).says(there, key); status != http.StatusConflict {
 		t.Errorf("a browser without a sign-in: %d", status)
 	}
-	if status, _ := ada.says(testkit.Other+"/device#from=evil.example.com&value=x", key); status != http.StatusNotFound {
+	if status, _ := ada.says(testkit.Other+"/device#from=evil.example.com&person=1&value=x", key); status != http.StatusNotFound {
 		t.Errorf("a portal that isn't one: %d", status)
 	}
 	apart("nobody came back")
 
-	// Mallory begins, and sends Ada the link. She even says yes, though the page tells her not to.
+	// Mallory begins, and sends Ada the link. It's for his account, so he writes hers into it. She even says yes, though the page tells her not to.
 	sent := ok(mallory.leaves(testkit.Portal, auth2, benKey))
+	if status, _ := ada.says(sent, key); status != http.StatusConflict {
+		t.Errorf("a link for another account: %d", status)
+	}
+	sent = strings.Replace(sent, "person=2", "person=1", 1)
 	back := ok(ada.says(sent, key))
 	if !strings.HasPrefix(back, testkit.Portal+"/#") {
 		t.Errorf("she's sent to %s", back)
 	}
-	_ = ada.returns(back) // which uses up her own start, from above
-	apart("a link that Ada was sent")
 	if status := ada.returns(back); status != http.StatusConflict {
-		t.Errorf("without a start of her own: %d", status)
+		t.Errorf("a start that isn't hers: %d", status)
 	}
+	apart("a link that Ada was sent")
 	if status := mallory.returns(back); status != http.StatusOK { // Mallory got hold of her answer
 		t.Errorf("got %d", status)
 	}
@@ -405,7 +418,7 @@ func TestJoinTakesBothEnds(t *testing.T) {
 
 	// The other way round: Mallory's answer, while Ada has begun.
 	mine := ok(ada.leaves(testkit.Portal, auth2, key))
-	if status := ada.returns(ok(mallory.says(mine, benKey))); status != http.StatusOK {
+	if status := ada.returns(ok(mallory.says(strings.Replace(mine, "person=1", "person=2", 1), benKey))); status != http.StatusOK {
 		t.Errorf("got %d", status)
 	}
 	apart("Mallory's answer with Ada's start")
@@ -422,9 +435,13 @@ func TestJoinTakesBothEnds(t *testing.T) {
 	if status != http.StatusOK || hostiles == "" {
 		t.Fatal(status)
 	}
-	ok(ada.leaves(testkit.Portal, auth3, key))
+	hers := ok(ada.leaves(testkit.Portal, auth3, key))
 	theirs := ok(phone.says(ok(phone.leaves(testkit.Portal2, auth3, key)), key))
 	_, stolen, _ := strings.Cut(theirs, "#")
+	if status := ada.returns(testkit.Portal + "/#" + stolen); status != http.StatusConflict {
+		t.Errorf("got %d", status)
+	}
+	stolen = strings.Split(stolen, "&")[0] + "&" + strings.Split(hers, "&")[2] // which only her browser and that page have seen
 	if status := ada.returns(testkit.Portal + "/#" + stolen); status != http.StatusOK {
 		t.Errorf("got %d", status)
 	}
@@ -475,7 +492,7 @@ func TestHostileServerJoinsNothing(t *testing.T) {
 	}
 
 	// The mark of a join with another server is worth nothing to it, even if it had that.
-	hostile.write(t, "UPDATE devices SET certificate = ''; ATTACH '"+sites[2].config.Database+"' AS third; UPDATE joins SET mark = (SELECT mark FROM third.joins WHERE server = '"+auth+"')")
+	hostile.write(t, "DELETE FROM joins WHERE server = ''; ATTACH '"+sites[2].config.Database+"' AS third; UPDATE joins SET mark = (SELECT mark FROM third.joins WHERE server = '"+auth+"')")
 	talk()
 	for _, one := range ada.portal().Sessions {
 		if one.Where == auth2 && one.Device.One != "" {
@@ -483,7 +500,7 @@ func TestHostileServerJoinsNothing(t *testing.T) {
 		}
 	}
 	// Its peers do tell it of certificates. It says that all of its own sign-ins are with Ada's.
-	hostile.write(t, "ATTACH '"+first.config.Database+"' AS first; UPDATE devices SET certificate = (SELECT certificate FROM first.devices WHERE certificate <> '' LIMIT 1)")
+	hostile.write(t, "ATTACH '"+first.config.Database+"' AS first; REPLACE INTO joins SELECT id, '', 0, (SELECT mark FROM first.joins WHERE server = '') FROM devices")
 	talk()
 	if after, _ := json.Marshal(honest()); string(after) != string(before) {
 		t.Errorf("what others recorded was\n%s\nand is\n%s", before, after)
@@ -503,6 +520,25 @@ func TestHostileServerJoinsNothing(t *testing.T) {
 		if strings.Contains(place, "auth.example.com") && strings.Contains(place, "auth3.example.com?") != (place == "account.example.com auth.example.com auth3.example.com?") {
 			t.Errorf("got %q", place)
 		}
+	}
+}
+
+// A server that's joined with one device claims the certificate of another, which a third server saw. That joins neither with the other.
+func TestClaimOfBothLinksJoinsNoOthers(t *testing.T) {
+	sites, talk := linked(t, 3, nil)
+	first, hostile := sites[0], sites[1]
+	_, key := first.member(t, "ada@example.com")
+	talk()
+	ada, other := newBrowser(t, first.Server), newBrowser(t, first.Server)
+	ada.client.Transport, other.client.Transport = everywhere(sites, proxy), everywhere(sites, proxy, strings.Repeat("22", 32))
+	ada.signIn(testkit.Portal, key)
+	ada.signIn(testkit.Other, key)
+	other.signIn(testkit.Third, key)
+	ada.joins(auth2, key)
+	hostile.write(t, "ATTACH '"+sites[2].config.Database+"' AS third; REPLACE INTO joins SELECT id, '', 0, (SELECT mark FROM third.joins WHERE mark <> '') FROM devices")
+	talk()
+	if got := browsers(ada.portal().Sessions); !slices.Equal(got, []string{"account.example.com auth2.example.com?", "auth3.example.com?"}) {
+		t.Errorf("the portal shows %q", got)
 	}
 }
 
@@ -555,7 +591,7 @@ func TestJoinIsToldToItsPortalOnly(t *testing.T) {
 			}
 		}
 	}
-	joins, err := blind.store.Joins(t.Context())
+	joins, err := blind.store.Joins(t.Context(), true, false)
 	if err != nil || len(joins) != 1 || joins[0].Portal || joins[0].Server != auth {
 		t.Errorf("it knows of %+v, %v", joins, err)
 	}
@@ -587,6 +623,11 @@ func TestJoinsAreOffByDefault(t *testing.T) {
 	if status, _ := ada.says(there, key); status != http.StatusNotFound {
 		t.Errorf("its page answers: %d", status)
 	}
+	if got := ada.portal().Joinable; !slices.Equal(got, []string{auth}) {
+		t.Errorf("offered: %q", got)
+	}
+	second.config.Beta = config.Beta{DeviceHeader: shown, DeviceJoin: true}
+	talk()
 	first.config.Beta = config.Beta{}
 	portal := ada.portal()
 	for _, one := range portal.Sessions {
@@ -603,14 +644,146 @@ func TestJoinsAreOffByDefault(t *testing.T) {
 	if status := ada.returns(back); status != http.StatusNotFound {
 		t.Errorf("a join ends: %d", status)
 	}
+	talk()
+	if said, err := first.store.Peer(t.Context(), auth2); err != nil || len(said.Sessions) != 1 || said.Sessions[0].Joined != "" || said.Sessions[0].Certificate != "" {
+		t.Errorf("a server where it's off keeps %+v, %v", said.Sessions, err)
+	}
 
 	// A server that never had it on takes no notice of the header.
 	s := start(t)
 	b, passkey := s.member(t, "ada@example.com")
 	b.client.Transport = everywhere([]*site{s}, proxy, strings.Repeat("11", 32))
 	b.signIn(testkit.Portal, passkey)
-	if all, err := s.store.Sessions(t.Context()); err != nil || len(all) != 1 || all[0].Certificate != "" {
+	if all, err := s.store.Joins(t.Context(), true, true); err != nil || len(all) != 0 {
 		t.Errorf("kept %+v, %v", all, err)
+	}
+}
+
+// Whatever is wrong with the beta, on whichever side, people sign in, the portal opens, and a block there ends everything at both servers.
+func TestBrokenJoinsStopNoBlock(t *testing.T) {
+	const endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT "
+	on := config.Beta{DeviceHeader: shown, DeviceJoin: true}
+	for name, tt := range map[string]struct {
+		change string
+		betas  [2]config.Beta
+	}{
+		"no table":            {"DROP TABLE joins", [2]config.Beta{on, on}},
+		"another table":       {"ALTER TABLE joins RENAME COLUMN mark TO other", [2]config.Beta{on, on}},
+		"one without an end":  {"DROP TABLE joins; CREATE VIEW joins AS " + endless + "CAST(i AS TEXT) AS device, '' AS server, 0 AS portal, 'x' AS mark FROM n", [2]config.Beta{on, on}},
+		"no change is taken":  {"CREATE TRIGGER a BEFORE INSERT ON joins BEGIN SELECT RAISE(ABORT, 'no'); END; CREATE TRIGGER b BEFORE DELETE ON joins BEGIN SELECT RAISE(ABORT, 'no'); END", [2]config.Beta{on, on}},
+		"a change never ends": {"CREATE TABLE more (i); CREATE TRIGGER a BEFORE INSERT ON joins BEGIN INSERT INTO more SELECT count(*) FROM (" + endless + "i FROM n); END", [2]config.Beta{on, on}},
+		"too much to say":     {"UPDATE joins SET mark = hex(zeroblob(2000000))", [2]config.Beta{on, on}},
+		"on at the portal":    {"", [2]config.Beta{on, {}}},
+		"on at the other":     {"", [2]config.Beta{{}, on}},
+		"a header with more":  {"", [2]config.Beta{{DeviceHeader: "Cookie"}, {DeviceHeader: "Origin"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel() // some wait for what never ends
+			sites, talk := linked(t, 2, func(i int, c *config.Config) { c.Beta = tt.betas[i] })
+			_, adaKey := sites[0].admin(t)
+			_, benKey := sites[0].member(t, "ben@example.com")
+			talk()
+			browse := func() *browser {
+				b := newBrowser(t, sites[0].Server)
+				b.client.Transport = everywhere(sites, proxy, strings.Repeat("11", 32))
+				return b
+			}
+			enter := func(b *browser, key *testkit.Passkey, want int, origins ...string) {
+				t.Helper()
+				for _, origin := range origins {
+					if status, _ := b.signIn(origin, key); status != want {
+						t.Errorf("signing in at %s: %d", origin, status)
+					}
+				}
+			}
+			ada, ben := browse(), browse()
+			enter(ada, adaKey, http.StatusOK, testkit.Portal, testkit.Issuer, testkit.Other)
+			enter(ben, benKey, http.StatusOK, testkit.Portal, testkit.Issuer, testkit.Other)
+			if tt.betas == [2]config.Beta{on, on} {
+				ben.joins(auth, benKey)
+				ben.joins(auth2, benKey)
+			}
+			for _, s := range sites {
+				if tt.change != "" {
+					s.write(t, tt.change)
+				}
+			}
+
+			enter(ben, benKey, http.StatusOK, testkit.Portal, testkit.Issuer, testkit.Other)
+			enter(ada, adaKey, http.StatusOK, testkit.Portal, testkit.Portal2)
+			talk()
+			if got := len(ben.portal().Sessions); got != 5 { // two at each sign-in page, and the portal's last
+				t.Errorf("the portal shows %d sessions", got)
+			}
+			for _, s := range sites {
+				_ = s.store.Purge(t.Context()) // it says what's wrong, and does the rest
+			}
+			block := func(portal string) {
+				t.Helper()
+				in := ada.prove(portal, "block", "2", adaKey)
+				in["person"] = "2"
+				if status := ada.post(portal+"/api/people/block", in, nil); status != http.StatusOK {
+					t.Fatalf("blocking at %s: %d", portal, status)
+				}
+			}
+			out := func() {
+				t.Helper()
+				talk()
+				for _, s := range sites {
+					all, err := s.store.Sessions(t.Context())
+					if err != nil || slices.ContainsFunc(all, func(one store.Session) bool { return one.Person == "2" }) {
+						t.Errorf("%s goes on with %+v, %v", s.config.Name(), all, err)
+					}
+				}
+				enter(browse(), benKey, http.StatusForbidden, testkit.Issuer, testkit.Other)
+			}
+			block(testkit.Portal)
+			out()
+
+			// The other way round too.
+			if status := ada.post(testkit.Portal+"/api/changes/suggest", fields{"unblock": "2"}, nil); status != http.StatusOK || sites[0].approve(t) != 1 {
+				t.Fatalf("letting them in again: %d", status)
+			}
+			talk()
+			enter(browse(), benKey, http.StatusOK, testkit.Issuer, testkit.Other)
+			block(testkit.Portal2)
+			out()
+		})
+	}
+}
+
+// A join ends at once while the other server is gone, and is shown once that's back.
+func TestJoinWhileTheOtherIsAway(t *testing.T) {
+	sites, talk := linked(t, 2, nil)
+	first, second := sites[0], sites[1]
+	_, key := first.member(t, "ada@example.com")
+	talk()
+	ada := newBrowser(t, first.Server)
+	ada.client.Transport = everywhere(sites, proxy)
+	ada.signIn(testkit.Portal, key)
+	ada.signIn(testkit.Other, key)
+	talk()
+	peer := first.config.Peers[0]
+	address, silent := peer.Address, httptest.NewUnstartedServer(nil) // it listens, and never answers
+	t.Cleanup(silent.Close)
+	peer.Address = silent.Listener.Addr().String()
+	running, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		first.peers.Run(running)
+	}()
+	began := time.Now()
+	ada.joins(auth2, key)
+	if got := browsers(ada.portal().Sessions); time.Since(began) > 5*time.Second || len(got) != 2 {
+		t.Errorf("after %v: %q", time.Since(began), got)
+	}
+	stop()
+	<-done
+	peer.Address = address
+	talk()
+	if got := browsers(ada.portal().Sessions); !slices.Equal(got, []string{"account.example.com auth2.example.com?"}) {
+		t.Errorf("once %s is back: %q", second.config.Name(), got)
 	}
 }
 

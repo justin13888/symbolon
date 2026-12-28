@@ -1,18 +1,12 @@
--- Beta: which devices at several sites are one browser. It's only ever shown, and nobody gets in or stays out by it.
-
--- Names the client certificate that the browser showed at the last sign-in, to this person alone, or empty.
-ALTER TABLE devices ADD COLUMN certificate TEXT NOT NULL DEFAULT '';
-
--- What a portal session has begun to join: the server's name, a space and a value that's good for one use until then.
-ALTER TABLE sessions ADD COLUMN joining TEXT NOT NULL DEFAULT '';
-ALTER TABLE sessions ADD COLUMN joining_until INTEGER NOT NULL DEFAULT 0;
-
--- One end of each join. Both have the same mark, and only the portal's knows that they belong together.
+-- Beta: what tells that devices at several sites are one browser. It's only ever shown, and nobody gets in or stays out by it. So nothing else
+-- refers to this table, nor it to anything: whatever is wrong with it ends or stops nothing.
 CREATE TABLE joins (
-  device TEXT NOT NULL REFERENCES devices ON DELETE CASCADE,
-  -- The name of the server at the other end.
+  device TEXT NOT NULL,
+  -- The name of the server at the other end of a join, or empty for the client certificate that the browser showed at the last sign-in.
   server TEXT NOT NULL,
+  -- Whether this is the portal's end. Only that one knows which two belong together.
   portal INTEGER NOT NULL,
+  -- The same at both ends, or for the same certificate and person. Empty for none.
   mark   TEXT NOT NULL,
   PRIMARY KEY (device, server)
 ) STRICT;

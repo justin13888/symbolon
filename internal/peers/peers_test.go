@@ -185,6 +185,7 @@ func TestFactsPassOn(t *testing.T) {
 
 func TestPeerIsNotTrusted(t *testing.T) {
 	first, second := testkit.Configs(t)
+	first.Beta = config.Beta{DeviceHeader: "X-Device", DeviceJoin: true}
 	home, ctx := prepare(t, first), t.Context()
 	check(t, home.store.Learn(ctx, testkit.Seed(t), nil))
 	hostile := prepare(t, second) // whose answers are made up
@@ -334,6 +335,76 @@ func TestOutgrown(t *testing.T) {
 	}
 	if len(known(t, servers[1]).Lines) != 0 {
 		t.Error("the other one has a part")
+	}
+}
+
+// What the beta adds never keeps a message from fitting, or a block would wait for it.
+func TestMarksMakeRoom(t *testing.T) {
+	mark := strings.Repeat("a1", 16)
+	said := message{Hash: "x"}
+	for i := range 300 {
+		said.Sessions = append(said.Sessions, store.Session{ID: fmt.Sprint(i), Certificate: mark, Joined: mark})
+	}
+	for name, room := range map[string]int{"enough": 40_000, "too little": 10_000} {
+		said.Wait = strings.Repeat("x", maxSize-room-300*100)
+		raw, err := encode(said)
+		check(t, err)
+		got, err := decode(raw)
+		check(t, err)
+		if (got.Sessions[0].Certificate+got.Sessions[0].Joined != "") != (name == "enough") || len(got.Sessions) != 300 {
+			t.Errorf("%s: %+v", name, got.Sessions[0])
+		}
+	}
+	if said.Sessions[0].Joined == "" {
+		t.Error("it changed what it was given")
+	}
+}
+
+// A server where the beta is off is told no marks, even if it's on here, and keeps none that it's told anyway. One that has no portal for
+// another isn't told that this one joins devices, since nobody could come from there.
+func TestMarksAreForThoseThatTakePart(t *testing.T) {
+	servers, ctx := mesh(t, 2), t.Context()
+	a, b := servers[0], servers[1]
+	on := config.Beta{DeviceHeader: "X-Device", DeviceJoin: true}
+	b.config.Beta = on
+	check(t, b.store.Learn(ctx, testkit.Seed(t), nil))
+	enter(t, b, addPasskey("1", "x"))
+	made, err := b.store.CreateSession(ctx, store.SignIn{Browser: "b", Shared: "s", Person: "1", Passkey: []byte("x"), Length: time.Hour})
+	check(t, err)
+	mark := strings.Repeat("a1", 16)
+	check(t, b.store.SaveJoin(ctx, made.ID, store.Join{Mark: mark}))
+	check(t, b.store.SaveJoin(ctx, made.ID, store.Join{Server: "auth.example.com", Mark: mark}))
+	for _, tt := range []struct {
+		beta                config.Beta
+		certificate, joined string
+	}{{on, mark, mark}, {config.Beta{DeviceJoin: true}, "", mark}, {config.Beta{DeviceHeader: "X-Other"}, mark, ""}, {}} {
+		a.config.Beta = tt.beta
+		answer, err := b.answer(ctx, b.links[0], message{Says: a.says(true)})
+		check(t, err)
+		if got := answer.Sessions; len(got) != 1 || got[0].Certificate != tt.certificate || got[0].Joined != tt.joined {
+			t.Errorf("with %+v it's told %+v", tt.beta, got)
+		}
+		_, held, _, err := b.store.Facts(ctx)
+		check(t, err)
+		told := []store.Session{answer.Sessions[0]}
+		told[0].Certificate, told[0].Joined = mark, mark
+		if got := plausible(told, held.Accounts, tt.beta); len(got) != 1 || got[0].Certificate != tt.certificate || got[0].Joined != tt.joined {
+			t.Errorf("with %+v it keeps %+v", tt.beta, got)
+		}
+	}
+	said := func() bool {
+		t.Helper()
+		check(t, a.Talk(ctx, "auth2.example.com"))
+		got, err := a.store.Peer(ctx, "auth2.example.com")
+		check(t, err)
+		return !got.Lacks([]string{facts.DeviceJoin, facts.DeviceHeader})
+	}
+	if !said() {
+		t.Error("it doesn't say that it takes part")
+	}
+	b.links[0].Portal = ""
+	if said() {
+		t.Error("it takes part with a portal that it doesn't know")
 	}
 }
 

@@ -466,7 +466,7 @@ try {
   // One browser at two servers is one device, once its owner's passkey has said so at both. It says which server's word that is.
   await page.click("text=Join auth2.demo.localhost:28081");
   await page.click("dialog button.primary");
-  await page.waitForSelector("text=Nobody is signed in here on this browser");
+  await page.waitForSelector("text=The account that you came from isn't signed in here");
   assert(problems.pop()?.includes("409"));
   await page.goto(asks(auth2, "lab"));
   await page.click("text=Use your passkey");
@@ -475,10 +475,28 @@ try {
   await page.click("text=Join auth2.demo.localhost:28081");
   await page.click("dialog button.primary");
   await page.waitForSelector("text=Is this one device?");
-  assert.equal(new URL(page.url()).hash, "", "what the page was sent is left in the address");
+  await page.reload(); // which asks the same again
+  await page.waitForSelector("text=Your portal at account.demo.localhost:28080 asks");
+  await page.waitForSelector(".chosen:has-text('Ada Lovelace')");
+  // A passkey that's refused uses up its prompt, and the next try gets another.
+  await page.route("**/api/device", async (route) => {
+    const sent = route.request().postDataJSON() as { answer: { response: { signature: string } } };
+    sent.answer.response.signature = "AAAA";
+    await route.continue({ postData: JSON.stringify(sent) });
+  }, { times: 1 });
+  await page.click("text=Yes, join them");
+  await page.waitForSelector("text=That passkey wasn't accepted");
+  assert(problems.pop()?.includes("403"));
   if (shots) await page.screenshot({ path: join(shots, "join.png") });
   await page.click("text=Yes, join them");
   await page.waitForSelector("text=Joined.");
+  // The portal hears of it from the other server, which may take a moment.
+  for (let tries = 0; !(await page.isVisible("text=One device at 2 places")); tries++) {
+    assert(tries < 20, "the other server's end never came");
+    await page.waitForTimeout(500);
+    await page.reload();
+    await page.waitForSelector("h2:text-is('Devices')");
+  }
   const one = page.locator("section:has(h2:text-is('Devices')) > ul > li:has-text('One device at 2 places')");
   await one.locator("text=Only auth2.demo.localhost:28081 says that it's this device").waitFor();
   assert.equal(await one.locator(".places > li").count(), 2);
@@ -562,12 +580,13 @@ try {
     const response = await route.fetch();
     const { portal } = await response.json() as { portal: { sessions: { device?: object }[] } };
     const { device, ...alike } = { ...portal.sessions[0], current: false };
-    const sessions = [{ ...alike, id: "one" }, { ...alike, id: "two" }, { ...alike, id: "one", where }, { ...alike, id: "three", device }, { ...alike, id: "four", device: { ...device, one: undefined }, where }];
+    const sessions = [{ ...alike, id: "one" }, { ...alike, id: "two" }, { ...alike, id: "one", where }, { ...alike, id: "three", device }, { ...alike, id: "four", device: { ...device, one: "alone", said: true }, where }];
     await route.fulfill({ response, json: { portal: { ...portal, sessions } } });
   });
   await page.reload();
   await mine.nth(4).waitFor();
   assert.deepEqual([await mine.count(), await mine.locator("summary").count()], [5, 0]);
+  assert.equal(await mine.locator("text=says that it's this device").count(), 0, "one that's alone is no other");
   assert.equal(await mine.nth(0).locator(".who").textContent(), await mine.nth(1).locator(".who").textContent());
   for (const [row, path, named] of [[1, "sessions", "two"], [2, "sessions", "one"], [4, "devices", ""]] as const) {
     await page.route(`**/api/${path}/end`, (route) => route.fulfill({ json: {} }), { times: 1 });

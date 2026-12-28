@@ -69,16 +69,18 @@ export async function loginPage() {
 
 /** The page that a portal sends people to, who say there that it's the same device. Beta. Whoever got a link to it is told to say no. */
 export async function devicePage() {
-  const sent = new URLSearchParams(location.hash.slice(1));
-  const question = { from: sent.get("from") ?? "", value: sent.get("value") ?? "" };
-  history.replaceState(null, "", location.pathname);
-  const prompt = await ok(api.POST("/api/device/ask", { body: question }));
+  const sent = new URLSearchParams(location.hash.slice(1)); // it stays there, for a reload
+  const body = { from: sent.get("from") ?? "", person: sent.get("person") ?? "", value: sent.get("value") ?? "" };
+  const question = () => ok(api.POST("/api/device/ask", { body }));
+  const { portal, account } = await question();
+  const prompt = ahead(question);
   const yes = button("Yes, join them", "primary", async () => {
-    const { next } = await ok(api.POST("/api/device", { body: { ...question, ...(await usePasskey(prompt)) } }));
+    const { next } = await ok(api.POST("/api/device", { body: { ...body, ...(await usePasskey(prompt())) } }));
     await join();
     await leave(next);
   });
-  await showCard("Is this one device?", "", h("p", { className: "lead" }, "Your portal at ", h("strong", {}, question.from), " asks to show this browser's sign-ins here as those of the device you came from."),
+  await showCard("Is this one device?", "", h("p", { className: "lead" }, "Your portal at ", h("strong", {}, portal), " asks to show this browser's sign-ins here as those of the device you came from."),
+    h("p", { className: "chosen" }, avatar(account.name), who(account)),
     h("p", {}, "Say yes only if you pressed “Join” there just now, in this browser. If someone sent you here, say no."), yes, h("a", { className: "quiet", href: "/" }, "No"));
 }
 

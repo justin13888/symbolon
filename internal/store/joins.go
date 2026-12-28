@@ -5,71 +5,88 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"strconv"
 	"strings"
 	"time"
 )
 
-// joinLifetime is how long a browser has to go to the other server and come back.
-const joinLifetime = time.Minute
+const (
+	// joinLifetime is how long a browser has to go to the other server and come back.
+	joinLifetime = time.Minute
+	// joining is the purpose of the Ceremony that waits for it, before the server's name.
+	joining = "joining "
+	// joinsWait is how long anything may wait for the table of joins, which nothing depends on.
+	joinsWait = time.Second
+)
 
 // Mark names a device to servers that know the same of it. It's made for one person, so that two who share a browser get different ones.
 func Mark(person string, parts ...string) string {
 	return hex.EncodeToString(hash("device " + person + " " + strings.Join(parts, " "))[:16])
 }
 
-// Join is one end of what joins a person's device at a portal with theirs at a sign-in page.
+// Join is one end of what joins a person's device at a portal with theirs at a sign-in page, or the Mark of its client certificate.
 type Join struct {
 	Device, Person string
-	// Server is the name of the one at the other end.
+	// Server is the name of the one at the other end, or empty for a certificate.
 	Server string
 	// Portal says that this is the portal's end.
 	Portal bool
 	Mark   string
-	// Certificate is the device's, as in Session.
-	Certificate string
 }
 
-// StartJoin returns the value with which this portal session's browser may join a server's device, once. Another start takes its place.
-func (s *Store) StartJoin(ctx context.Context, session, server string) (string, error) {
-	value := rand.Text()
-	return value, one(s.db.ExecContext(ctx, "UPDATE sessions SET joining = ?, joining_until = ? WHERE id = ? AND device <> ''",
-		server+" "+value, now()+joinLifetime.Milliseconds(), session))
+// StartJoin returns the value with which this browser may join the device of a portal session with a server's, once.
+func (s *Store) StartJoin(ctx context.Context, browser, session, person, server string) (value string, err error) {
+	if err := s.read.QueryRowContext(ctx, "SELECT device FROM sessions WHERE id = ? AND device <> ''", session).Scan(new(string)); err != nil {
+		return "", notFound(err)
+	}
+	return s.CreateCeremony(ctx, browser, Ceremony{Purpose: joining + server, Person: person, Data: strconv.FormatInt(now(), 10)})
 }
 
-// EndJoin joins what StartJoin began, if the same session is back in time, and returns the other server's name. own is this one's, and
-// answer what the other one's page gave the browser. Only the right answer gives the mark that the other end has.
-func (s *Store) EndJoin(ctx context.Context, session, own, answer string) (server string, err error) {
-	err = s.tx(ctx, func(tx *sql.Tx) error {
-		var device, person, joining string
-		if err := tx.QueryRowContext(ctx, "SELECT device, person, joining FROM sessions WHERE id = ? AND joining <> '' AND joining_until > ?",
-			session, now()).Scan(&device, &person, &joining); err != nil {
-			return notFound(err)
-		}
-		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET joining = '' WHERE id = ?", session); err != nil {
-			return err
-		}
-		var value string
-		server, value, _ = strings.Cut(joining, " ")
-		return saveJoin(ctx, tx, Join{Device: device, Server: server, Portal: true, Mark: Mark(person, own, server, value, answer)})
-	})
-	return server, err
+// EndJoin joins what StartJoin began, if the same person is back in the same browser in time, and returns the other server's name. own is
+// this one's, and answer what the other one's page gave the browser. Only the right answer gives the mark that the other end has.
+func (s *Store) EndJoin(ctx context.Context, browser, session, person, own, value, answer string) (server string, err error) {
+	c, err := s.TakeCeremony(ctx, browser, value)
+	if err != nil {
+		return "", err
+	}
+	began, _ := strconv.ParseInt(c.Data, 10, 64) // a prompt's data gives 0
+	server, found := strings.CutPrefix(c.Purpose, joining)
+	if !found || c.Person != person || began+joinLifetime.Milliseconds() <= now() {
+		return "", ErrNotFound
+	}
+	return server, s.SaveJoin(ctx, session, Join{Server: server, Portal: true, Mark: Mark(person, own, server, value, answer)})
 }
 
-// AnswerJoin keeps the end of a device at a sign-in page, and returns the answer for the portal of the server that's named.
-func (s *Store) AnswerJoin(ctx context.Context, device, person, portal, own, value string) (string, error) {
+// AnswerJoin keeps the end of a session's device at a sign-in page, and returns the answer for the portal of the server that's named.
+func (s *Store) AnswerJoin(ctx context.Context, session, person, portal, own, value string) (string, error) {
 	answer := rand.Text()
-	return answer, saveJoin(ctx, s.db, Join{Device: device, Server: portal, Mark: Mark(person, portal, own, value, answer)})
+	return answer, s.SaveJoin(ctx, session, Join{Server: portal, Mark: Mark(person, portal, own, value, answer)})
 }
 
-// saveJoin stores one end. A device has one with each server, so a new one takes the place of the last.
-func saveJoin(ctx context.Context, db execer, j Join) error {
-	_, err := db.ExecContext(ctx, "REPLACE INTO joins (device, server, portal, mark) VALUES (?, ?, ?, ?)", j.Device, j.Server, j.Portal, j.Mark)
-	return err
+// SaveJoin stores an end for the device that a session is on. That has one for each Server, so a new one takes the place of the last.
+func (s *Store) SaveJoin(ctx context.Context, session string, j Join) error {
+	ctx, cancel := context.WithTimeout(ctx, joinsWait)
+	defer cancel()
+	return one(s.db.ExecContext(ctx, "REPLACE INTO joins (device, server, portal, mark) SELECT device, ?, ?, ? FROM sessions WHERE id = ? AND device <> ''",
+		j.Server, j.Portal, j.Mark, session))
 }
 
-// Joins returns every end that this server has.
-func (s *Store) Joins(ctx context.Context) ([]Join, error) {
+// Joins returns the ends of joins, the marks of certificates, both or nothing, as this server recorded them itself.
+func (s *Store) Joins(ctx context.Context, joins, certificates bool) ([]Join, error) {
+	if !joins && !certificates {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, joinsWait)
+	defer cancel()
 	return query(ctx, s.read, func(rows *sql.Rows, j *Join) error {
-		return rows.Scan(&j.Device, &j.Person, &j.Server, &j.Portal, &j.Mark, &j.Certificate)
-	}, "SELECT id, person, server, portal, mark, certificate FROM joins JOIN devices ON id = device")
+		return rows.Scan(&j.Device, &j.Person, &j.Server, &j.Portal, &j.Mark)
+	}, "SELECT id, person, server, portal, mark FROM joins JOIN devices ON id = device WHERE mark <> '' AND CASE server WHEN '' THEN ? ELSE ? END", certificates, joins)
+}
+
+// purgeJoins forgets those of devices that are gone.
+func (s *Store) purgeJoins(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, joinsWait)
+	defer cancel()
+	_, err := s.db.ExecContext(ctx, "DELETE FROM joins WHERE device NOT IN (SELECT id FROM devices)")
+	return err
 }

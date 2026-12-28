@@ -240,6 +240,11 @@ func within(ctx context.Context, db *sql.DB, options *sql.TxOptions, do func(*sq
 
 // Purge deletes everything that has expired, portal sessions left idle, and what's left of devices whose people are gone.
 func (s *Store) Purge(ctx context.Context) error {
+	return errors.Join(s.purge(ctx), s.purgeJoins(ctx))
+}
+
+// purge is Purge for all that isn't beta.
+func (s *Store) purge(ctx context.Context) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		for _, table := range []string{"tokens", "machine_tokens", "requests", "grants", "sessions", "ceremonies", "pushed", "proofs", "pending", "invites", "devices"} {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE expires <= ?", now()); err != nil { //nolint:gosec // fixed names

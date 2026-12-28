@@ -32,7 +32,7 @@ type Session struct {
 	Device string `json:"device,omitempty"`
 	Since  int64  `json:"since,omitempty"`
 	// Certificate is the Mark of the client certificate that the device showed last, and Joined that of its join with the portal of the server
-	// that's told. Both are beta, only shown, and empty if there's none. Joined is only ever set in what servers tell each other.
+	// that's told. Both are beta, only shown, and only ever set in what servers tell each other. A Join has this server's own.
 	Certificate string `json:"certificate,omitempty"`
 	Joined      string `json:"joined,omitempty"`
 	// New says that this sign-in was the first there. Only CreateSession sets it.
@@ -72,11 +72,9 @@ type SignIn struct {
 	Person         string
 	Passkey        []byte
 	Agent, Address string
-	// Certificate is as in Session.
-	Certificate string
-	Portal      bool
-	Request     string
-	Length      time.Duration
+	Portal         bool
+	Request        string
+	Length         time.Duration
 }
 
 // CreateSession starts a session. Only ID, Created, Device, Since and New are set in what it returns.
@@ -115,14 +113,14 @@ func (s *Store) CreateSession(ctx context.Context, in SignIn) (made Session, err
 // selectSessions selects what Session holds.
 const selectSessions = `SELECT s.id, s.person, agent, portal, s.created, max(used, s.created), passkey, reusable, s.expires, request,
 	(SELECT coalesce(group_concat(DISTINCT app), '') FROM grants WHERE session = s.id),
-	coalesce(d.id, ''), coalesce(d.created, 0), coalesce(d.name, ''), coalesce(d.certificate, ''), address FROM sessions s LEFT JOIN devices d ON d.id = s.device `
+	coalesce(d.id, ''), coalesce(d.created, 0), coalesce(d.name, ''), address FROM sessions s LEFT JOIN devices d ON d.id = s.device `
 
 // scanSession reads a row of selectSessions.
 func scanSession(rows *sql.Rows, s *Session) error {
 	var apps string
 	var passkey []byte
 	err := rows.Scan(&s.ID, &s.Person, &s.Agent, &s.Portal, &s.Created, &s.Used, &passkey, &s.Reusable, &s.Expires, &s.Request, &apps,
-		&s.Device, &s.Since, &s.Name, &s.Certificate, &s.Address)
+		&s.Device, &s.Since, &s.Name, &s.Address)
 	s.Passkey = PasskeyHash(passkey)
 	if apps != "" {
 		s.Apps = strings.Split(apps, ",")

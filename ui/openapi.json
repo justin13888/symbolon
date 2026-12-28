@@ -307,6 +307,10 @@
           "id": {
             "type": "string"
           },
+          "person": {
+            "description": "The ID of the account whose devices they are.",
+            "type": "string"
+          },
           "value": {
             "maxLength": 26,
             "type": "string"
@@ -316,7 +320,34 @@
           "id",
           "answer",
           "from",
+          "person",
           "value"
+        ],
+        "type": "object"
+      },
+      "DeviceAsked": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/Account",
+            "description": "Whose devices they are."
+          },
+          "id": {
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/PublicKeyCredentialRequestOptions"
+          },
+          "portal": {
+            "description": "The host of the portal that asks.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "portal",
+          "account",
+          "id",
+          "options"
         ],
         "type": "object"
       },
@@ -393,6 +424,10 @@
             "description": "The name of the portal's server.",
             "type": "string"
           },
+          "person": {
+            "description": "The ID of the account whose devices they are.",
+            "type": "string"
+          },
           "value": {
             "maxLength": 26,
             "type": "string"
@@ -400,6 +435,7 @@
         },
         "required": [
           "from",
+          "person",
           "value"
         ],
         "type": "object"
@@ -577,9 +613,14 @@
           "answer": {
             "maxLength": 26,
             "type": "string"
+          },
+          "value": {
+            "maxLength": 26,
+            "type": "string"
           }
         },
         "required": [
+          "value",
           "answer"
         ],
         "type": "object"
@@ -983,7 +1024,7 @@
             "type": "array"
           },
           "joinable": {
-            "description": "Beta. The servers with whose sign-in page this device can be joined.",
+            "description": "Beta. The servers with whose sign-in page this device can be joined, as they said last.",
             "items": {
               "type": "string"
             },
@@ -1714,7 +1755,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Question"
+                  "$ref": "#/components/schemas/DeviceAsked"
                 }
               }
             },

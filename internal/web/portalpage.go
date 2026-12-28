@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -104,7 +105,7 @@ type Portal struct {
 	Servers     []string  `json:"servers,omitempty" doc:"The name of each server, where a secret can work. For admins only."`
 	Lacking     []string  `json:"lacking,omitempty" doc:"The servers that can't read yet where a machine calls from and its secrets work, so that no account can say it. For admins only."`
 	LackingKeys []string  `json:"lackingKeys,omitempty" doc:"The servers that can't read yet that a machine has keys, so that no account can have any. For admins only."`
-	Joinable    []string  `json:"joinable,omitempty" doc:"Beta. The servers with whose sign-in page this device can be joined."`
+	Joinable    []string  `json:"joinable,omitempty" doc:"Beta. The servers with whose sign-in page this device can be joined, as they said last."`
 	Version     string    `json:"version" doc:"As in Status, from just before the rest was read."`
 }
 
@@ -190,7 +191,7 @@ func (s *Server) portal(ctx context.Context, me *account) (*Portal, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &Portal{Me: me.view(), Passkeys: []Passkey{}, Sessions: orEmpty(sessions[me.ID]), Joinable: s.joinable(), Version: version}
+	out := &Portal{Me: me.view(), Passkeys: []Passkey{}, Sessions: orEmpty(sessions[me.ID]), Joinable: slices.Sorted(maps.Keys(s.joinable(ctx))), Version: version}
 	for _, p := range passkeys {
 		out.Passkeys = append(out.Passkeys, Passkey{base64.RawURLEncoding.EncodeToString(p.ID), p.Name, p.Created, p.Used})
 	}
@@ -305,10 +306,7 @@ func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]Ses
 	if err != nil {
 		return nil, err
 	}
-	same, err := s.sameDevice(ctx)
-	if err != nil {
-		return nil, err
-	}
+	same := s.sameDevice(ctx)
 	byPerson := map[string][]Session{}
 	for i, session := range all {
 		apps := orEmpty(session.Apps)

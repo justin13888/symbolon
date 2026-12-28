@@ -110,17 +110,14 @@ func (s *Server) startSession(ctx context.Context, in SignInAnswer, agent string
 	if client := telemetry.Client(ctx); client.IsValid() {
 		from = client.String()
 	}
-	certificate := ""
-	if shown := telemetry.Certificate(ctx); shown != "" {
-		certificate = store.Mark(person.ID, "certificate", shown)
-	}
 	made, err := s.Store.CreateSession(ctx, store.SignIn{
 		Browser: renewed, Shared: shared, Person: person.ID, Passkey: key, Agent: peers.AgentName(agent), Address: from, Portal: portal,
-		Certificate: certificate, Request: in.Request, Length: time.Duration(s.Config.Session),
+		Request: in.Request, Length: time.Duration(s.Config.Session),
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.saveCertificate(ctx, person.ID, made.ID)
 	s.Events.Record(ctx, telemetry.SignedIn, "person", person.ID, "portal", portal, "device", made.Device, "new_device", made.New)
 	return &Opened{made.ID}, nil
 }

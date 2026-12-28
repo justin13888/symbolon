@@ -118,12 +118,14 @@ const unfolded = new Set<string>();
 
 /** The portal as one arrives there, which may be from the page of a server that has just joined this device. Beta. */
 export async function arrivePage() {
-  const answer = new URLSearchParams(location.hash.slice(1)).get("device");
+  const back = new URLSearchParams(location.hash.slice(1));
+  const answer = back.get("device");
   if (answer === null) return portalPage();
   history.replaceState(null, "", location.pathname);
-  const { error } = await api.POST("/api/devices/joined", { body: { answer } });
+  const { error } = await api.POST("/api/devices/joined", { body: { answer, value: back.get("value") ?? "" } });
+  if (!error) await join(); // meanwhile the other server says so too
   await portalPage();
-  say(error ? (error.detail ?? "Nothing was joined. Start again.") : "Joined. Until the other server confirms it, its sign-ins stay on their own.", Boolean(error));
+  say(error ? (error.detail ?? "Nothing was joined. Start again.") : "Joined. If its sign-ins are still on their own, the other server hasn't confirmed it yet. Reload the page to look again.", Boolean(error));
 }
 
 /** The portal, or its sign-in page. alone means that nobody asked for it, so that it isn't use. */
@@ -263,7 +265,10 @@ function devices(...given: Parameters<typeof places>) {
     if (same.length === 1) return row;
     const name = same.find(({ last }) => last.device?.name !== undefined)?.last.device?.name;
     return h("li", {}, h("strong", {}, name ?? last.agent, h("em", { className: "tag" }, `One device at ${same.length} places`), h("em", { className: "tag" }, "Beta")),
-      h("ul", { className: "places" }, ...same.map(({ row }) => row)));
+      h("ul", { className: "places" }, ...same.map(({ row, last }) => {
+        if (last.device?.said) row.querySelector(".who")?.append(h("small", {}, `Only ${last.where} says that it's this device`));
+        return row;
+      })));
   });
 }
 
@@ -289,7 +294,6 @@ function places(sessions: Session[], end: (one: Session) => Promise<void>, endAl
           h("small", {}, device?.name !== undefined && `${last.agent} · `, last.where, last.address !== undefined && ` · from ${last.address}`),
           h("small", {}, ...(device ? ["First seen ", time(device.since), " · last used ", time(Math.max(...all.map(({ used }) => used)))] : [range(last.created, last.used)]),
             passkeys.length > 0 && ` · ${passkeys.length > 1 ? "passkeys" : "passkey"} ${passkeys.join(", ")}`),
-          device?.said && h("small", {}, `Only ${last.where} says that it's this device`),
           !more && opened(last, apps)),
         device?.here && button("Rename", "quiet", () => renameDevice(device, last)),
         button("End", "quiet danger", () => (device ? endAll : end)(last))),

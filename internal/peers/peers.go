@@ -81,6 +81,13 @@ func encode(m message) ([]byte, error) {
 	raw, err := json.Marshal(m)
 	commas := bytes.Count(raw, []byte(","))
 	outgrown := len(raw) > maxSize || commas > maxCommas
+	if outgrown && slices.ContainsFunc(m.Sessions, func(one store.Session) bool { return one.Certificate+one.Joined != "" }) {
+		m.Sessions = slices.Clone(m.Sessions)
+		for i := range m.Sessions {
+			m.Sessions[i].Certificate, m.Sessions[i].Joined = "", "" // beta, so it goes first
+		}
+		return encode(m)
+	}
 	if outgrown && len(m.Later) > 0 {
 		m.Later = nil
 		return encode(m)
@@ -278,7 +285,7 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 	}
 	header := http.Header{callerHeader: {p.config.Issuer}, proofHeader: {base64.StdEncoding.EncodeToString(proof)}}
 	exchange := func() (answer message, err error) {
-		ask.Says = facts.Say(p.Version)
+		ask.Says = p.says(p.config.Portal != nil)
 		raw, err := encode(ask)
 		if err != nil {
 			return answer, err
@@ -311,7 +318,7 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 		return errors.New("the peer's wait has no ID that could be one")
 	}
 	said := answer.Kept()
-	if err := p.store.Heard(ctx, store.Peer{Name: one.Name(), Holds: answer.Hash, Sessions: plausible(answer.Sessions, held.Accounts), Wait: answer.Wait, Says: said}, ends); err != nil {
+	if err := p.store.Heard(ctx, store.Peer{Name: one.Name(), Holds: answer.Hash, Sessions: plausible(answer.Sessions, held.Accounts, p.config.Beta), Wait: answer.Wait, Says: said}, ends); err != nil {
 		return err
 	}
 	if known.Partial() {
@@ -321,6 +328,18 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 		return errOutdated
 	}
 	return nil
+}
+
+// says is what this server says of itself. portal means that whoever would compare devices has one, which the beta is for.
+func (p *Peers) says(portal bool) facts.Says {
+	all := facts.Say(p.Version)
+	if portal && p.config.Beta.DeviceJoin {
+		all.Reads = append(all.Reads, facts.DeviceJoin)
+	}
+	if portal && p.config.Beta.DeviceHeader != "" {
+		all.Reads = append(all.Reads, facts.DeviceHeader)
+	}
+	return all
 }
 
 // tell returns everything a server knows.
@@ -464,8 +483,8 @@ var (
 )
 
 // plausible drops sessions the peer can't really have, and words of its own, so that it can't have people read any: a browser is
-// one that AgentName knows, and an app is one that a signed account may use.
-func plausible(sessions []store.Session, known []accounts.Account) []store.Session {
+// one that AgentName knows, and an app is one that a signed account may use. What the beta doesn't use isn't kept either.
+func plausible(sessions []store.Session, known []accounts.Account, beta config.Beta) []store.Session {
 	var kept []store.Session
 	for _, one := range sessions[:min(len(sessions), maxSessions)] {
 		i := slices.IndexFunc(known, func(a accounts.Account) bool { return a.ID == one.Person })
@@ -479,10 +498,10 @@ func plausible(sessions []store.Session, known []accounts.Account) []store.Sessi
 		if !deviceID.MatchString(one.Device) || one.Since <= 0 || one.Since > one.Created {
 			one.Device, one.Since = "", 0
 		}
-		if !mark.MatchString(one.Certificate) {
+		if beta.DeviceHeader == "" || !mark.MatchString(one.Certificate) {
 			one.Certificate = ""
 		}
-		if !mark.MatchString(one.Joined) {
+		if !beta.DeviceJoin || !mark.MatchString(one.Joined) {
 			one.Joined = ""
 		}
 		said := one.Apps
@@ -569,7 +588,7 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 	var raw []byte
 	answer, err := p.answer(ctx, from, said)
 	if err == nil {
-		answer.Says = facts.Say(p.Version)
+		answer.Says = p.says(from.Portal != "")
 		raw, err = encode(answer)
 	}
 	if err != nil {
@@ -611,30 +630,29 @@ func (p *Peers) answer(ctx context.Context, from *peer, said message) (message, 
 	if err != nil {
 		return answer, err
 	}
-	return answer, p.mark(ctx, from, answer.Sessions)
+	p.mark(ctx, from, said.Says, answer.Sessions)
+	return answer, nil
 }
 
-// mark adds what tells a peer's portal which of its devices each session is on, as far as that's configured. No other peer hears of a join.
-func (p *Peers) mark(ctx context.Context, from *peer, sessions []store.Session) error {
-	joined := map[string]string{}
-	if p.config.Beta.DeviceJoin {
-		all, err := p.store.Joins(ctx)
-		if err != nil {
-			return err
-		}
-		for _, j := range all {
-			if j.Server == from.Name() && !j.Portal {
-				joined[j.Device] = j.Mark
-			}
+// mark adds what tells a peer's portal which of its devices each session is on, as far as both have that on. No other peer hears of a join.
+// Nobody is kept out by it, so if it fails, the rest goes on without.
+func (p *Peers) mark(ctx context.Context, from *peer, said facts.Says, sessions []store.Session) {
+	all, err := p.store.Joins(ctx, p.config.Beta.DeviceJoin && !said.Lacks([]string{facts.DeviceJoin}), p.config.Beta.DeviceHeader != "" && !said.Lacks([]string{facts.DeviceHeader}))
+	if err != nil {
+		slog.ErrorContext(ctx, "leaving out which devices are one", "peer", from.Name(), "error", err)
+	}
+	joined, certificates := map[string]string{}, map[string]string{}
+	for _, j := range all {
+		switch {
+		case j.Server == "":
+			certificates[j.Device] = j.Mark
+		case j.Server == from.Name() && !j.Portal:
+			joined[j.Device] = j.Mark
 		}
 	}
-	for i := range sessions {
-		sessions[i].Joined = joined[sessions[i].Device]
-		if p.config.Beta.DeviceHeader == "" {
-			sessions[i].Certificate = ""
-		}
+	for i, one := range sessions {
+		sessions[i].Joined, sessions[i].Certificate = joined[one.Device], certificates[one.Device]
 	}
-	return nil
 }
 
 // caller returns the peer at the other end, or fails if it's none.
