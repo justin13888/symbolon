@@ -560,6 +560,11 @@ func TestPageShowsWhatTheAppLearns(t *testing.T) {
 	const all = "openid profile email offline_access"
 	answer, _, _ := s.tell(t, b.open(b.begin("scope", all), session))
 	ada := testkit.Accounts()[0]
+	for _, app := range []string{"mail", "notes", "short"} { // so that a first answer that's kept would show below
+		if _, told := s.introspect(t, app, testkit.Secret, answer["access_token"].(string)); told["email"] != ada.Email {
+			t.Errorf("%s is told %v before a change", app, told)
+		}
+	}
 	ada.Email = "lovelace@example.com"
 	for _, app := range []string{"mail", "notes", "short"} {
 		ada.Apps[app] = []string{"new"}
