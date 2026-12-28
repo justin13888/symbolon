@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"math/rand/v2"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -91,11 +90,7 @@ type process struct {
 // launch starts two servers that are peers, on the databases of testkit's configurations, each with a binary.
 func launch(t *testing.T, binaries [2]string, configs ...*config.Config) (both [2]*process) {
 	t.Helper()
-	// Each has an address of its own, as Linux allows, so that no connection from here can have taken its ports.
-	hosts := [2]string{}
-	for i := range hosts {
-		hosts[i] = fmt.Sprintf("127.%d.%d.%d", 1+rand.IntN(254), rand.IntN(256), 1+rand.IntN(254))
-	}
+	hosts := [2]string{loopback(), loopback()}
 	for i, c := range configs {
 		p := &process{t: t, portal: c.Portal.URL, public: hosts[i] + ":8080", internal: hosts[i] + ":9090"}
 		raw, err := os.ReadFile(strings.TrimSuffix(c.Database, ".db") + ".toml")

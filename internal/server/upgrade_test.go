@@ -29,15 +29,10 @@ import (
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
-// free returns an address that nothing listens on.
-func free(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close() //nolint:errcheck // a test
-	return l.Addr().String()
+// loopback returns an address for one server alone, as Linux allows, so that nothing else here takes the ports it's told to use. A port
+// that the system chose and got back could be anyone's by the time the server starts.
+func loopback() string {
+	return fmt.Sprintf("127.%d.%d.%d", 1+rand.IntN(254), rand.IntN(256), 1+rand.IntN(254))
 }
 
 // wait fails if something doesn't come true soon.
@@ -338,8 +333,8 @@ func (r *rehearsal) serve(i int, command, want string) {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	// Each has an address of its own, as in launch. Both versions of a configuration are the same, but for that.
-	host := fmt.Sprintf("127.%d.%d.%d", 1+rand.IntN(254), rand.IntN(256), 1+rand.IntN(254))
+	// Both versions of a configuration are the same, but for the address.
+	host := loopback()
 	p := &process{t: r.t, portal: c.Portal.URL, public: host + ":8080", internal: host + ":9090"}
 	text := strings.NewReplacer("peer.invalid:9443", r.links[1-i].Addr().String(), "[link]\n", fmt.Sprintf("[link]\nlisten = \"%s:9443\"\n", host)).Replace(string(raw))
 	for _, name := range []string{"new.toml", "old.toml"} {

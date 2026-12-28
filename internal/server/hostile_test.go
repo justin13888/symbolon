@@ -61,10 +61,11 @@ func apart(t *testing.T, c *config.Config, peer string) (public, link string, pe
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, link = free(t), free(t)
+	host := loopback()
+	public, link = host+":8080", host+":9443"
 	text := strings.NewReplacer("peer.invalid:9443", peer, "[link]\n", fmt.Sprintf("[link]\nlisten = %q\n", link)).Replace(string(raw))
 	path = filepath.Join(filepath.Dir(path), "apart.toml")
-	if err := os.WriteFile(path, fmt.Appendf(nil, "listen = %q\ninternal_listen = %q\n%s", public, free(t), text), 0o600); err != nil {
+	if err := os.WriteFile(path, fmt.Appendf(nil, "listen = %q\ninternal_listen = %q\n%s", public, host+":9090", text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	args := append(strings.Fields(os.Getenv("LIMIT_WITH")), os.Args[0], "-test.run=^TestServe$", "-test.timeout=5m")
@@ -143,7 +144,8 @@ func TestBlockArrivesThroughAFlood(t *testing.T) {
 	all := testkit.Servers(t, 3)
 	home, hostile, honest := all[0], all[1], all[2]
 	for _, c := range []*config.Config{home, honest} {
-		c.Listen, c.InternalListen, c.Link.Listen = free(t), free(t), free(t)
+		host := loopback()
+		c.Listen, c.InternalListen, c.Link.Listen = host+":8080", host+":9090", host+":9443"
 	}
 	sites := []*site{}
 	for _, c := range []*config.Config{home, honest} {
