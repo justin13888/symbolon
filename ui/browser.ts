@@ -498,6 +498,13 @@ try {
   const between = lines.slice(1).map((tops, i) => tops[0]! - lines[i]!.at(-1)!);
   assert(within.length > 0, "no value wraps");
   assert(Math.min(...between) >= Math.max(...within) + 4, "a value that wraps looks like two");
+  // A heading is as close to its own list as rows are to each other, and further from the one before.
+  const edges = (all: Element[]) => all.map((one) => one.getBoundingClientRect()).map(({ top, bottom }) => ({ top, bottom }));
+  const [title, list, through, last] = await box.locator("> *").evaluateAll(edges);
+  const [above, below] = await box.locator("dd").evaluateAll(edges);
+  const row = below!.top - above!.bottom;
+  for (const gap of [list!.top - title!.bottom, last!.top - through!.bottom]) assert(Math.abs(gap - row) < 1, "a heading isn't as close to its list as rows are");
+  assert(through!.top - list!.bottom >= row + 4, "a heading looks like part of the list before it");
   if (shots) await page.waitForTimeout(800);
   if (shots) await page.screenshot({ path: join(shots, "learns-phone.png") });
   if (shots) await page.screenshot({ path: join(shots, "learns-phone-all.png"), fullPage: true });
