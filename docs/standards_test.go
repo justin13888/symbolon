@@ -239,6 +239,25 @@ func TestItStaysSmall(t *testing.T) {
 	}
 }
 
+// Whoever reads an entry after a theft must find what each word in it means.
+func TestTrailIsExplained(t *testing.T) {
+	text := read(t, "trail.md")
+	for file, names := range map[string]string{
+		"../internal/telemetry/telemetry.go": ` Event += "([a-z_]+)"`,
+		"../internal/trail/entry.go":         `(?:json:"|= ")([a-z_]+)`,
+	} {
+		found := regexp.MustCompile(names).FindAllStringSubmatch(read(t, file), -1)
+		if len(found) < 30 {
+			t.Errorf("%s has only %d names", file, len(found))
+		}
+		for _, name := range found {
+			if name[1] != "end" && !strings.Contains(text, "`"+name[1]+"`") { // the last line's, which isn't an entry
+				t.Errorf("trail.md doesn't say what %s is", name[1])
+			}
+		}
+	}
+}
+
 // A page that moved leaves readers with nothing, and most of what's said here is in only one place.
 func TestLinksLead(t *testing.T) {
 	link := regexp.MustCompile(`\]\(([^)\s]+)\)`)

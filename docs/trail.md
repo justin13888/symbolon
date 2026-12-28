@@ -1,0 +1,110 @@
+# The audit trail
+
+Each server writes down what happens at it: every sign-in, every app someone opens, every token, every change, and what was refused. It's for after something was stolen: what did they do with it, from when on, and with whose session?
+
+It's in the server's own database, apart from the sessions, and outlives them. People see their own history in the portal, and admins everyone's. That an admin looked is in it too.
+
+## Reading and checking it
+
+```sh
+symbolon audit --config config.toml > trail.jsonl            # everything, while the server runs
+symbolon audit --copy trail.jsonl --account 1                # from that copy, anywhere, without a server
+symbolon audit --config config.toml --device ID --since 2026-10-01T00:00:00Z
+```
+
+It prints one entry in each line, as JSON, oldest first. `--account`, `--device`, `--passkey`, `--session`, `--address`, `--since` and `--until` choose, and can be combined. `--session` also takes the `sid` from an app's log.
+
+**It always checks the whole trail,** whatever it prints. Each entry has the hash of the one before, so one that was changed, removed or put in between shows, and so do missing ones at the end. The command then says `WRONG:` and fails. A copy can be
+checked if it was printed without a filter: its last line says where it must end.
+
+**This doesn't stop whoever owns the server.** They can write a new trail from the start, hashes and all. So copy it elsewhere, often: an older copy shows what was changed since. That other servers notice by themselves
+[comes next](https://github.com/justin13888/symbolon/issues/23).
+
+## Following something stolen
+
+| What happened | Start with |
+| --- | --- |
+| Someone used a synced passkey on a machine of theirs | `--account`, and look for `signed_in` with `new_device`. Then `--device` with that one's has all they did, apart from the owner's own |
+| An unlocked device was stolen | `--device` and `--since` the theft. Apps that go on by themselves show as `token_renewed` and `token_used` |
+| A cookie was copied | `--session`: one session then has two addresses in `client`, or two browsers in `agent` |
+| Someone tries to get in | `sign_in_failed` has the `reason`, and `app_refused` who has no access to the app. A `passkey_asked` with nothing after it was abandoned |
+| Someone changed things with a stolen session | `--session`. `change_asked` and `account_saved` for the same change have the same `change`, so without the second, nobody approved it |
+| An app's log shows something odd | `--session` with its `sid`. `app_opened` there has the session, the device and the passkey |
+
+## What an entry has
+
+`number`, `before` (the hash of the entry with the number before), `id`, `time` and `server`, then what's known of:
+
+| Field | Means |
+| --- | --- |
+| `event`, `cause` | What happened, and the `id` of the first entry from the same request |
+| `person`, `by` | Whose account it's about, by ID, and who did it if that's not the same: an account, an app, or `idle` |
+| `session`, `device`, `new_device`, `portal` | In which session, on which [device](deployment.md#devices), whether that was its first sign-in, and whether it was at the portal |
+| `passkey`, `synced`, `verified` | Which passkey was used for it, or began the session: the first 16 characters of the SHA-256 of its ID. Whether it can be on other devices too, and whether its device checked who holds it |
+| `app`, `sid`, `request`, `redirect` | The app, what it calls the session, its sign-in request, and where that leads |
+| `secret`, `key` | The short name of a machine's, as in the logs |
+| `client`, `agent` | The address it came from, and what the program there calls itself. For a token, that's the app's own server |
+| `peer` | Another server |
+| `purpose`, `reason` | What a passkey or line was for, and why something was refused, as in [`symbolon_app_refusals_total`](deployment.md#what-is-really-used) |
+| `target` | The session, device or passkey that it was done to |
+| `change`, `was`, `is` | Names the change of an account, and what differs before and after |
+| `times`, `first`, `last` | It stands for so many more of what `cause` has, or of what there was no room to list |
+| `older`, `version` | A version without a trail did it. Which version started or stopped |
+
+**No token, code, cookie, link or key is ever in it,** nor a hash of one. It does have names, emails and attributes from changed accounts, and addresses.
+
+## Events
+
+Those with a CAEP or RISC name mean the same as [that event](https://openid.net/specs/openid-caep-1_0-final.html) of the OpenID Foundation's.
+
+| Event | Means | CAEP or RISC |
+| --- | --- | --- |
+| `passkey_asked` | A prompt was shown | |
+| `signed_in` | A passkey began a session | `session-established` |
+| `sign_in_failed` | An answer was refused: `prompt_gone`, `other_prompt`, `unreadable`, `unknown_passkey`, `wrong_answer` or `blocked`. Only for the last is it proven who it was. Also for a passkey that should confirm something in the portal | |
+| `sign_in_canceled` | Someone went back to the app instead | |
+| `app_opened` | A session signed in to an app, or a machine got a token for it | `session-presented` |
+| `app_refused` | Someone signed in, but may not use the app | |
+| `portal_used` | Someone opened the portal, or with `purpose` `history`, an admin read a history | `session-presented` |
+| `token_issued`, `token_renewed`, `token_used`, `token_revoked` | An app traded a code or refresh token, asked symbolon about a token, or gave its access up. Without asking, an app can use a token until it ends, and only the app knows | |
+| `app_request_refused` | An app's request, token or proof was refused | |
+| `code_replayed`, `refresh_reused`, `proof_replayed` | Something that works once came again | |
+| `machine_refused`, `machine_unknown` | Someone named a machine and didn't prove to be it, or named none | |
+| `session_ended` | Someone asked for the end of a session, or of a device's or browser's | |
+| `session_closed` | A session is gone before its time, whatever ended it | `session-revoked` |
+| `everything_ended` | `symbolon end-sessions` ran | |
+| `logout_taken`, `logout_missed` | An app was told that a session ended, or never took it | |
+| `change_asked`, `change_canceled` | A change of an account, a passkey or a link was asked for, or withdrawn | |
+| `line_used`, `line_refused`, `line_malformed`, `approver_refused` | A signed line was entered or refused, or someone who isn't the approver asked as if | |
+| `account_saved` | An account was approved | `token-claims-change` |
+| `account_removed` | | `account-purged` |
+| `person_blocked`, `person_unblocked` | | `account-disabled`, `account-enabled` |
+| `passkey_added`, `passkey_removed`, `passkey_renamed` | | `credential-change` |
+| `device_renamed` | The names of devices are for their owner alone, so they aren't here | |
+| `peer_refused`, `peer_failed`, `peer_outdated` | As in [Monitoring](deployment.md#monitoring) | |
+| `internal_error` | A fault of this server's. The log says which | |
+| `server_started`, `server_stopped` | A start without a stop before it was a crash, which loses the last second and the last hour's counts | |
+| `older_version` | [A version without a trail](#beside-an-older-version) started or changed an account | |
+| `trail_shortened`, `trail_full`, `trail_missed`, `trail_failed` | [What happened to the trail itself](#how-much-is-kept) | |
+
+## How much is kept
+
+An entry stays for a year, and up to a day longer. What it says of a person goes with it, not with their account. There may be 500,000, which take about 400 MB. [`config.example.toml`](../config.example.toml) has the settings for both, under `[trail]`.
+
+**Once it's full, it takes no more until a hundredth has expired.** Nothing is deleted before its time, and everyone still signs in. The event `trail_full` says so: raise `entries`. `symbolon_trail_entries` shows it coming.
+
+**The trail never keeps anyone out.** Entries wait in memory and are written once a second, all in one go. If that fails, `trail_failed` says so, and they're tried again. Up to 1,000 can wait. Beyond that they're lost, and `trail_missed` says how many.
+
+**Nobody can fill it quickly.** If exactly the same happens again within an hour, one entry at its end says how often. So does one for what's beyond 100 different ones an hour, for each event and person, or beyond 30 of each event that a stranger can
+cause. From half full on, what strangers do is only counted. So a flood can hide which attempts a stranger made, but not how many, and nothing that someone did in a session.
+
+## Beside an older version
+
+0.7.0-rc.1 and 0.6.1 know nothing of the trail, also when they share the database during a swap or after going back. It stays whole, and the database itself notes some of what they do. It gets in once this version runs again, with `older`:
+
+- each sign-in, each app opened, and each session that ended before its time, up to 10,000;
+- `older_version` each time one started, and with every change of an account, a passkey or a block.
+
+Whatever is beyond [100 an hour](#how-much-is-kept) is counted here too, by when it gets in.
+
+**Everything else that happened at the older version is unknown:** what it refused, tokens, what a change was and who made it. So is where from. Its own log may have some of that.

@@ -8,7 +8,8 @@ What each release changes for whoever runs symbolon. `release.yml` publishes a v
 **Runs beside:** 0.6.1 and 0.7.0-rc.1, on one database during a swap and as another server. Older versions go through 0.6.1 first: 0.7 refuses a database from before 0.6, and leaves it as it is.
 
 **Going back:** possible, to 0.6.1 and with the same database, until a machine's account first says where it calls from or which servers its secrets are for. 0.6.1 can't read such an account. `symbolon check` says whether there is one.
-Going back to 0.7.0-rc.1 is always possible, but it lets in no machine that has keys. Neither knows the new setting `backchannel_logout_uri`, so take that out of the configuration first. Devices and their names don't stand in the way: older versions leave them as they are.
+Going back to 0.7.0-rc.1 is always possible, but it lets in no machine that has keys. Neither knows the new settings `backchannel_logout_uri` and `[trail]`, so take those out of the configuration first. Devices and their names don't stand in the way: older versions leave them as they are.
+The audit trail doesn't either: it goes on once 0.7 is back, and says that an older version ran.
 
 [The guide](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#swapping-versions) has the steps for both, in any order of servers. Nobody signs in again, no setting changes, and no new `baseline` is needed.
 
@@ -26,6 +27,9 @@ Going back to 0.7.0-rc.1 is always possible, but it lets in no machine that has 
 
 ### New
 
+- **An audit trail shows what someone did with a stolen passkey or device.** Each server keeps [what happened at it](https://github.com/justin13888/symbolon/blob/master/docs/trail.md) for a year, with the account, session, device, passkey, app and
+  address, and nothing that lets anyone in. People see their own history in the portal, and admins everyone's. `symbolon audit` prints it, and says if an entry was changed or removed, also in a copy. It takes up to about 400 MB, so make sure there's
+  room, and alert on `trail_full` and `trail_failed`. **It holds addresses and what people did,** so whoever tells them what's kept should say so.
 - **An app can end its own session when someone is blocked or signs out.** Give it a `backchannel_logout_uri`, and symbolon [tells it within seconds](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#apps-with-sessions-of-their-own), and
   again for three days if it's down. Alert on the event `logout_missed`.
 - **The portal groups sign-ins by device,** says which one is new, and ends all of them there at once. People can name their devices, for themselves alone. The event `signed_in` has `device` and `new_device`, and the portal shows where a

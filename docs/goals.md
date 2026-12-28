@@ -101,7 +101,16 @@ Whoever reads both, or a backup of them, finds hashes and public keys.
 
 Who did what and when, on every server, and a server that rewrites it is noticed at another.
 
-**Not yet:** [#8](https://github.com/justin13888/symbolon/issues/8). Until then each server logs [its events](deployment.md#monitoring), and whoever has the server can change that log.
+Each server has [a trail](trail.md) of its own, in which a change shows. It never keeps anyone from signing in, and holds nothing that would let someone in.
+
+**Except:**
+
+- Whoever owns a server can write its whole trail again. Only an older copy shows that, until the servers [watch each other's](https://github.com/justin13888/symbolon/issues/23).
+- Someone who floods a server hides which attempts strangers made, but not how many, nor what anyone did once signed in.
+- A crash loses the last second, and how often things were repeated in the last hour. A disk that fails or a full trail loses more, and an entry says how much.
+- What an older version did [is mostly unknown](trail.md#beside-an-older-version), but that it ran isn't.
+
+**Tried by:** `TestTamperingShows`, `TestExpiredIsNotMissing`, `TestTrailShowsTampering`, `TestAudit`, `TestTrailOfAStolenPasskey`, `TestTrailOfAStolenDevice`, `TestTrailOfACopiedCookie`, `TestTrailOfWhatWasTried`, `TestTrailOfWhatWasChanged`, `TestTrailFromAnAppsLog`, `TestTrailOfReplays`, `TestTrailHoldsNoSecret`, `TestHistoryInThePortal`, `TestEveryEndIsNoted`, `TestTrailKeepsNobodyOut`, `TestNoRequestWaitsForTheTrail`, `TestFullTrailSaysSo`, `TestFloodIsCounted`, `TestCrowdedTrailCountsStrangers`, `TestMemoryIsBounded`, `TestOlderVersionIsAGap`, `TestOlderVersionIsNoted`, `TestTrailBesideTheRealThing`
 
 ## 9. Any algorithm can be replaced without new passkeys
 
