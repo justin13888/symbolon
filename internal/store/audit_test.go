@@ -288,3 +288,22 @@ func TestHistoryIsOnesOwn(t *testing.T) {
 		}
 	}
 }
+
+// A page of someone's history takes no longer if they have a lot, or anyone could keep the database busy by asking for their own.
+func TestHistoryIsQuick(t *testing.T) {
+	s, ctx := open(t), t.Context()
+	run(t, s.db, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60000) INSERT INTO trail (number, time, text)
+		SELECT i, i, json_object('number', i, 'person', CASE i % 3 WHEN 0 THEN '2' ELSE '1' END, 'by', CASE i % 3 WHEN 0 THEN '1' END) FROM n`)
+	took := func(person string) time.Duration {
+		began := time.Now()
+		for range 20 {
+			if got := must[[]trail.Entry](t)(s.History(ctx, person, 59_000, 100)); len(got) != 100 || got[0].Number != 58_999 || got[99].Number != 58_900 {
+				t.Fatalf("%d entries for %q: %+v", len(got), person, got)
+			}
+		}
+		return time.Since(began)
+	}
+	if everyone, one := took(""), took("1"); one > 10*everyone {
+		t.Errorf("one person's takes %s, and everyone's %s", one, everyone)
+	}
+}

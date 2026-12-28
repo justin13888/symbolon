@@ -185,12 +185,14 @@ func (s *Store) TrailSize(ctx context.Context) (int64, error) {
 
 // History returns up to so many entries with numbers under before, newest first: those about or by a person, or everyone's if that's empty.
 func (s *Store) History(ctx context.Context, person string, before int64, count int) ([]trail.Entry, error) {
-	where := ""
-	if person != "" {
-		where = "AND (text ->> 'person' = ?3 OR text ->> 'by' = ?3 AND text ->> 'app' IS NULL) " // or it's an app that has the same ID
+	from := "SELECT number, text FROM trail WHERE number < ?1 "
+	const newest = "ORDER BY number DESC LIMIT ?2"
+	if person != "" { // each half has its index, or SQLite would read all that there is of the person
+		from = "SELECT * FROM (" + from + "AND text ->> 'person' = ?3 " + newest + ") UNION SELECT * FROM (" +
+			from + "AND text ->> 'by' = ?3 AND text ->> 'app' IS NULL " + newest + ") " // or it's an app that has the same ID
 	}
 	return query(ctx, s.read, func(rows *sql.Rows, e *trail.Entry) error {
 		var raw []byte
-		return errors.Join(rows.Scan(&raw), json.Unmarshal(raw, e))
-	}, "SELECT text FROM trail WHERE number < ?1 "+where+"ORDER BY number DESC LIMIT ?2", before, count, person)
+		return errors.Join(rows.Scan(&e.Number, &raw), json.Unmarshal(raw, e))
+	}, from+newest, before, count, person)
 }
