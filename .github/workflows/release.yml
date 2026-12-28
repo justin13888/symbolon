@@ -16,7 +16,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       actions: read
       contents: read
@@ -43,9 +43,28 @@ jobs:
           [[ "$reviewers" -ge 1 ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # what was signed before, to compare with
           persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: A person has signed every scope, or this is a candidate
+        id: signed
+        run: |
+          scopes=$(sed -n 's/^\[scope\.\(.*\)\]$/\1/p' .countersign/config.toml | paste -sd ' ')
+          [[ -n "$scopes" ]]
+          if report=$(mise exec -- countersign check 2>&1); then
+            signed="**Signed by a person:** every file in these scopes, except those listed as waived: $scopes."
+          else
+            signed="**Not all signed by a person:** something still waits. The scopes are $scopes."
+            unsigned=1
+          fi
+          echo "$report"
+          [[ -z "$unsigned" || "$VERSION" == *-rc.* ]]
+          meaning="[What a signature means](https://github.com/$GITHUB_REPOSITORY/blob/master/CONTRIBUTING.md#what-a-signature-means), and what it doesn't prove."
+          echo "json=$(printf '%s %s\n\n~~~\n%s\n~~~\n' "$signed" "$meaning" "$report" | jq -Rs .)" >> "$GITHUB_OUTPUT"
       - name: The version has notes
         id: notes
+        env:
+          SIGNED: ${{ fromJSON(steps.signed.outputs.json) }}
         run: |
           notes=$(awk -v heading="## ${VERSION%-rc.*}" '/^## / { on = $0 == heading; next } on' CHANGELOG.md)
           grep -q '^\*\*Runs beside:\*\* .' <<< "$notes"
@@ -57,7 +76,7 @@ jobs:
           packages=$(jq '.dependencies | length' ui/package.json)
           [[ "$code" -gt 0 && "$pages" -gt 0 && "$modules" -gt 0 && "$packages" -gt 0 ]]
           size="**Size:** $code lines of Go and SQL and $pages lines of pages, without tests. Direct dependencies: $modules from Go, and $packages from npm in the pages."
-          echo "json=$(printf '%s\n\n%s\n' "$notes" "$size" | jq -Rs .)" >> "$GITHUB_OUTPUT"
+          echo "json=$(printf '%s\n\n%s\n\n%s\n' "$notes" "$size" "$SIGNED" | jq -Rs .)" >> "$GITHUB_OUTPUT"
 
   # The first job that can publish anything, so the one that waits for the approval.
   image:
