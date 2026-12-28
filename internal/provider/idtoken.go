@@ -43,14 +43,20 @@ func claims(person *accounts.Account, app *config.App, scopes []string) map[stri
 	return all
 }
 
+// Learns returns all that an app is told about someone, in the ID token and at /userinfo. The page shows it before they continue.
+func Learns(person *accounts.Account, app *config.App, scopes []string) map[string]any {
+	all := claims(person, app, scopes)
+	if app.TellApps { // not at /userinfo, whose answer anyone with an access token can read
+		all["apps"] = slices.Sorted(maps.Keys(person.Apps))
+	}
+	return all
+}
+
 // idToken says who signed in to the app, and when (OpenID Connect Core section 2). It holds the claims too, since some apps read only
 // that. code and nonce are empty when the app renews.
 func (p *Provider) idToken(app *config.App, g *store.Grant, person *accounts.Account, access, code, nonce string) (string, error) {
 	algorithm, now := app.Algorithm(), time.Now()
-	all := claims(person, app, g.Scopes)
-	if app.TellApps { // only here: whoever holds an access token can read the userinfo answer
-		all["apps"] = slices.Sorted(maps.Keys(person.Apps))
-	}
+	all := Learns(person, app, g.Scopes)
 	maps.Copy(all, map[string]any{
 		"iss": p.config.Issuer, "aud": []string{app.ID}, "azp": app.ID, "client_id": app.ID, "amr": methods,
 		"iat": now.Unix(), "exp": now.Add(tokenLifetime).Unix(), "auth_time": g.Created / 1000, // when the passkey was used

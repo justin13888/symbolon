@@ -170,6 +170,35 @@
         ],
         "type": "object"
       },
+      "Choice": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "learns": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "learns",
+          "session",
+          "name",
+          "username",
+          "email"
+        ],
+        "type": "object"
+      },
       "Confirmation": {
         "additionalProperties": false,
         "properties": {
@@ -1406,7 +1435,7 @@
         "properties": {
           "accounts": {
             "items": {
-              "$ref": "#/components/schemas/Account"
+              "$ref": "#/components/schemas/Choice"
             },
             "type": "array"
           },
