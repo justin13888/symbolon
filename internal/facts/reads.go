@@ -29,7 +29,8 @@ const (
 // Says is what a server or the approver says of itself, and only to those that proved who they are. 0.6 says nothing.
 type Says struct {
 	Version string `json:"version,omitempty"`
-	// Reads names the version of lines and the features it can read.
+	// Reads names the version of lines and the features it can read. Between servers it also names the parts of the beta that are
+	// configured, if the server that asks has a portal, which compares devices.
 	Reads []string `json:"reads,omitempty"`
 }
 

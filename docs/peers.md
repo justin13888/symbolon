@@ -132,6 +132,9 @@ new `baseline`** then, which drops every earlier line but an `unblock`.
 server keeps the version if it has the form of one, and the names that it knows itself. So none of it is in the other one's words.
 A request that's carried by hand, which whoever has a link can get too, names no version, and only the features that the change itself takes.
 
+**Servers also tell each other which parts of the [beta](deployment.md#one-device-at-several-servers-beta) they have on:** `beta-device-join` if `device_join` is configured, and `beta-device-header` if `device_header` is. Only a portal compares devices, so
+a server says it when it asks, if it has a portal itself, and when it answers, if its own list names a portal for the server that asked. No line needs either, so one that's missing holds back only that part of the beta. The approver isn't told.
+
 - **"In step" means the same facts, and that both can read all of them.** One that can't is `outdated`, which is neither `refused` nor `unproven`. Facts still go both ways.
 - **A new feature waits for every server in the list.** An admin can't ask for a change that needs one before each has said that it can read it, and a signed line with it is refused. 0.6.1 says nothing, so it can't. One that lies, or
   went back to an older version, holds back that feature and nothing else, until it's upgraded or taken out of the list.
