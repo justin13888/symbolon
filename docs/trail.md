@@ -49,7 +49,7 @@ checked if it was printed without a filter: its last line says where it must end
 | `purpose`, `reason` | What a passkey or line was for, and why something was refused, as in [`symbolon_app_refusals_total`](deployment.md#what-is-really-used) |
 | `target` | The session, device, passkey or person that it was done to. One that was only asked for isn't there, since it can be made up |
 | `change`, `was`, `is` | Names the change of an account, and what differs before and after |
-| `times`, `first`, `last` | It stands for so many more that weren't listed, alike in all that it has. `cause` was the first of them |
+| `times`, `first`, `last` | It stands for so many more that weren't listed, alike in all that it has. `cause` is an entry like them |
 | `version` | Which version started or stopped |
 
 **No token, code, cookie, link or key is ever in it,** nor a hash of one. It does have names, emails and attributes from changed accounts, and addresses.
@@ -84,7 +84,7 @@ Those with a CAEP or RISC name mean the same as [that event](https://openid.net/
 | `device_renamed` | The names of devices are for their owner alone, so they aren't here | |
 | `peer_refused`, `peer_failed`, `peer_outdated` | As in [Monitoring](deployment.md#monitoring) | |
 | `internal_error` | A fault of this server's. The log says which | |
-| `server_started`, `server_stopped` | A start without a stop before it was a crash, which loses the last second and what was only counted since | |
+| `server_started`, `server_stopped` | A start without a stop before it was a crash, which loses what waited to be written and what was only counted since | |
 | `older_version` | [A version without a trail](#beside-an-older-version) had the database, started, or changed an account | |
 | `trail_shortened`, `trail_full`, `trail_missed`, `trail_failed` | [What happened to the trail itself](#how-much-is-kept) | |
 
@@ -95,16 +95,33 @@ person makes about 60 entries a day. If strangers try things all year too, it's 
 
 **Once it's full, it takes no more until a hundredth has expired.** Nothing is deleted before its time, and everyone still signs in. The event `trail_full` says so: raise `entries`. `symbolon_trail_entries` shows it coming.
 
-**The trail never keeps anyone out.** Entries wait in memory and are written once a second, all in one go. If that fails, `trail_failed` says so, and they're tried again. Up to 1,000 can wait. Beyond that they're lost, as is what's new while 10,000 different entries are remembered. `trail_missed` says how many events that were.
+**The trail never keeps anyone out.** Entries wait in memory and are written once a second, up to 1,000 at a time. If that fails, `trail_failed` says so, and they're tried again. Up to 20,000 can wait, and as many different things are remembered, which is enough for
+about 300 people a day. Beyond that they're lost, and `trail_missed` says how many events that were.
 
-**Nobody can fill it quickly.** If exactly the same happens again within an hour, one entry at its end says how often. For `token_used` and `token_renewed` that's a day, or until the session is closed. The same goes for what's beyond a limit:
+**An entry is listed if something about it is new.** What isn't is counted: one entry says a day later how often it was, or once the session is closed. For what strangers do, that's an hour later. There are two kinds of new, and neither uses up the other's room:
 
-- **Someone signed in** can cause 100 different entries of each event within an hour. After that, only what comes from another session, device, address, app or passkey is listed, or is done to another target or person. For IPv6, the first 48 bits
-  count as the address. After 400 of those too, which takes a passkey or hundreds of networks, still each app is, and each reason of a refusal.
-- **Strangers** can cause 30 of each event, all together. From half full on, only the first is listed.
+- **What exists.** The first time that a session does something, with each app and passkey, and the first time a day that someone does it to an account, session or passkey. There's only so much of that, so it's always listed. Only for sessions there's a
+  limit: 1,000 such firsts a day for each person, which one session can't have without hundreds of apps.
+- **What anyone can make up,** such as the request, the change, what the browser calls itself, or an account, app or passkey that doesn't exist. For each person and event, 50 of those are listed a day, and 50 networks that a session was used from. For
+  IPv6, a network is the first 48 bits of an address. The same thing again in another hour counts as new here too, but for `token_used` and `token_renewed`.
 
-So a flood can hide which attempts a stranger made, but not how many. With a stolen session alone, nobody can hide which apps they opened, or in which session, and hiding from where takes hundreds of networks. What exactly they asked for can be hidden, by
-asking for a hundred other changes of the same account first, but not what was approved.
+**Strangers** can cause 30 entries of each event an hour, all together. From half full on, only the first is listed.
+
+### What a flood can hide
+
+| Who | Can hide | By |
+| --- | --- | --- |
+| A stranger | Which attempts strangers made, but not how many | 30 attempts an hour |
+| Whoever has a stolen session | When exactly, by which request and with which browser it did the same thing again, but not how often, nor the first and last time | 50 times that day |
+| | What was asked for in a change of the same account, but not that something was, nor what was approved | 50 changes that day |
+| | From where it did the same thing again | 50 networks that day. Any IPv6 range of /42 or larger has more than that, and many providers hand out larger ones |
+| Whoever has a passkey | Which session and device did what that person had already done that day. Another app, account or passkey still shows | Hundreds of sign-ins that day, about 250 if each opens an app and signs out. 1,000 of their entries are there |
+| About ten accounts together, with passkeys | What others do for the first time, but not how often things happened | All of that at once. `trail_missed` says so |
+
+All of it leaves more entries behind than anyone makes by themselves, and only hides what the same person does, but for the last row.
+
+**Nobody can fill it quickly.** With a stolen session that takes 283 days, with a passkey 93, if there are 5 apps and room for 500,000. Strangers take 28 for the first half, and get little of the rest. Several at once take less. So alert when
+`symbolon_trail_entries` grows by more than 2,500 a day, or twice what's usual for you, as [Monitoring](deployment.md#monitoring) says. There's time to end the sessions or raise `entries`.
 
 ## Beside an older version
 

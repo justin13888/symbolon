@@ -518,6 +518,8 @@ Alert on any increase of these events:
 | `trail_full` | The [audit trail](trail.md#how-much-is-kept) takes no more until enough has expired. Raise its limit |
 | `trail_failed` | It couldn't be written. The log says why, and it's tried again each second |
 
+Alert too when the audit trail grows faster than people can use it, since [someone may be filling it](trail.md#what-a-flood-can-hide): `delta(symbolon_trail_entries[1d]) > 2500`, or twice what's usual for you.
+
 ### What is really used
 
 These count since the start, by app. An app is named only if it's configured, and a person never is.

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -375,6 +377,152 @@ func TestTrailOfAFlood(t *testing.T) {
 	}
 	if opened != 123 {
 		t.Errorf("%d of 123 openings are counted", opened)
+	}
+}
+
+// passkeyMadeUp tries to confirm a new passkey in the portal with one that nobody knows, or with the one that's given.
+func (b *browser) passkeyMadeUp(t *testing.T, key *testkit.Passkey) {
+	t.Helper()
+	proof := b.prove(testkit.Portal, "add-passkey", "", key)
+	proof["name"] = "x"
+	if status := b.post(testkit.Portal+"/api/passkeys/begin", proof, nil); status != http.StatusForbidden {
+		t.Errorf("a passkey that isn't theirs: %d", status)
+	}
+}
+
+// Whoever has an admin's cookies makes up passkeys, accounts and apps without end. Then what they do to someone who exists is there all the
+// same, and so is that they did it from elsewhere.
+func TestMadeUpNamesHideNothing(t *testing.T) {
+	s := start(t)
+	b, ada := s.admin(t)
+	b.move(thief, stolen)
+	from := s.next(t)
+	for range 520 {
+		b.passkeyMadeUp(t, testkit.NewPasskey())
+	}
+	for range 6 {
+		for range 100 {
+			if status := b.suggest(fields{"remove": "x" + rand.Text()[:8]}); status != http.StatusOK {
+				t.Fatalf("a removal: %d", status)
+			}
+		}
+		for _, c := range b.portal().Changes {
+			if status := b.post(testkit.Portal+"/api/changes/cancel", fields{"change": c.ID}, nil); status != http.StatusOK {
+				t.Fatalf("canceling: %d", status)
+			}
+		}
+	}
+	b.get(testkit.Portal + "/api/history?of=2")
+	if status := b.suggest(fields{"remove": "2"}); status != http.StatusOK {
+		t.Fatalf("ben's removal: %d", status)
+	}
+	for _, c := range b.portal().Changes {
+		b.post(testkit.Portal+"/api/changes/cancel", fields{"change": c.ID}, nil)
+	}
+	elsewhere := s.elsewhere(t, owner, "Other/1.0")
+	elsewhere.client.Jar = b.client.Jar
+	elsewhere.passkeyMadeUp(t, testkit.NewPasskey())
+	all := s.trail(t, from)
+	for _, event := range []string{"change_asked", "change_canceled"} {
+		if e := find(t, all, event, func(e trail.Entry) bool { return e.Person == "2" }); e.Unknown || e.By != "1" || e.Session == "" || e.Device == "" || e.Client != thief {
+			t.Errorf("got %+v", e)
+		}
+	}
+	find(t, all, "sign_in_failed", func(e trail.Entry) bool { return e.Client == owner && e.Session != "" })
+	if len(all) > 600 {
+		t.Errorf("%d entries", len(all))
+	}
+
+	// Someone else's passkey is still tried by whoever tries it, or a flood would use up what the other needs.
+	other, ben := s.member(t, "ben@example.com")
+	other.signIn(testkit.Portal, ben)
+	ada.Sign = func([]byte) []byte { return []byte("made up") }
+	from = s.next(t)
+	other.passkeyMadeUp(t, ada)
+	if e := find(t, s.trail(t, from), "sign_in_failed", always); e.Person != "2" || e.Passkey != store.PasskeyHash(ada.ID()) {
+		t.Errorf("got %+v", e)
+	}
+}
+
+// Whoever has the cookies of an admin, a member, or none, sends all that they can at once, while the trail is written as always. Nothing is
+// missed, and what each session did after that is there.
+func TestFloodBetweenTwoWrites(t *testing.T) {
+	s := start(t)
+	b, key := s.admin(t)
+	_, session := b.signIn(testkit.Issuer, key)
+	b.signIn(testkit.Portal, key)
+	other, ben := s.member(t, "ben@example.com") // who may use no app
+	_, benIn := other.signIn(testkit.Issuer, ben)
+	_, benPortal := other.signIn(testkit.Portal, ben)
+	from := s.next(t)
+	var requests, refused []string
+	var proofs []fields
+	for i := range 500 {
+		proof := b.prove(testkit.Portal, "add-passkey", "", testkit.NewPasskey())
+		proof["name"] = "x"
+		if proofs = append(proofs, proof); i < 100 {
+			requests, refused = append(requests, b.begin()), append(refused, other.begin())
+		}
+	}
+	last := b.enter(s.push(t, nil))
+	ctx, stop := context.WithCancel(t.Context())
+	var writer, burst sync.WaitGroup
+	writer.Go(func() { s.record(ctx) })
+	flood := func(as *browser, count int, do func(b *browser, i int)) {
+		for worker := range 8 {
+			burst.Go(func() {
+				for i := worker; i < count; i += 8 {
+					one := newBrowser(t, s.Server)
+					one.client.Jar = as.client.Jar
+					one.move(fmt.Sprintf("2001:db8:%x::1", i), rand.Text())
+					do(one, i)
+				}
+			})
+		}
+	}
+	flood(b, len(proofs), func(b *browser, i int) { b.post(testkit.Portal+"/api/passkeys/begin", proofs[i], nil) })
+	flood(b, len(requests), func(b *browser, i int) { b.open(requests[i], session) })
+	flood(b, 100, func(b *browser, _ int) { b.suggest(fields{"remove": "x" + rand.Text()[:8]}) })
+	flood(other, len(refused), func(b *browser, i int) {
+		b.post(testkit.Issuer+"/api/requests/"+refused[i]+"/continue", fields{"session": benIn}, nil)
+	})
+	for _, as := range []*browser{b, other} {
+		flood(as, 200, func(b *browser, _ int) { b.get(testkit.Portal + "/api/portal") })
+		flood(as, 200, func(b *browser, _ int) {
+			b.post(testkit.Portal+"/api/confirm/ask", fields{"action": "add-passkey", "target": ""}, nil)
+		})
+	}
+	flood(newBrowser(t, s.Server), 100, func(b *browser, _ int) {
+		b.post(testkit.Portal+"/api/lines/use", fields{"line": rand.Text()}, nil)
+		b.post(testkit.Issuer+"/api/sign-in/ask", nil, nil)
+		b.post(testkit.Issuer+"/api/sign-in", fields{"id": rand.Text(), "answer": fields{}}, nil)
+		s.userinfo(t, rand.Text())
+	})
+	burst.Wait()
+	b.move(thief, stolen)
+	b.open(last, session)
+	other.move(thief, stolen)
+	other.post(testkit.Portal+"/api/sign-out", fields{"session": benPortal}, nil)
+	stop()
+	writer.Wait()
+	all := s.trail(t, from)
+	if slices.ContainsFunc(all, func(e trail.Entry) bool { return e.Event == trail.Missed }) {
+		t.Error("something was missed")
+	}
+	if e := find(t, all, "app_opened", func(e trail.Entry) bool { return e.App == "ledger" }); e.Session != session || e.Device == "" || e.Client != thief || e.Agent != stolen {
+		t.Errorf("got %+v", e)
+	}
+	if e := find(t, all, "session_ended", always); e.Person != "2" || e.Client != thief || e.Session == "" {
+		t.Errorf("got %+v", e)
+	}
+	opened := 0
+	for _, e := range all {
+		if e.Event == "app_opened" {
+			opened += max(e.Times, 1)
+		}
+	}
+	if opened != len(requests)+1 {
+		t.Errorf("%d of %d openings are counted", opened, len(requests)+1)
 	}
 }
 

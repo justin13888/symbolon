@@ -9,18 +9,20 @@ import (
 	"time"
 )
 
-// What may be listed, so that nobody can fill the trail or the memory. What's beyond is counted.
+// What may be listed, so that nobody can fill the trail or the memory. What's beyond is counted. Only an entry that has something new is listed,
+// and what's new in a way that whoever sends it can make up has a limit of its own, which nothing else needs.
 const (
-	// perPerson is how many different entries of each event one person may cause within an hour: as many as they can have sessions.
-	perPerson = 100
-	// perPlace is how many more there may be that differ in what whoever is signed in can't make up, such as the session, device, address or
-	// target. It's far more than someone with a stolen session has of those, and so few that one person's events can't use up maxSeen.
-	perPlace = 400
-	// perStranger is how many there may be of each event that nobody had to prove anything for, together.
+	// perPerson is how many different things in all their sessions are listed for one person a day. One session can't use that up, since it has
+	// so many only with hundreds of apps.
+	perPerson = 1000
+	// perEvent is how many networks, and how many details that anyone can make up, are listed for each person and event a day.
+	perEvent = 50
+	// perStranger is how many there may be of each event an hour that nobody had to prove anything for, together.
 	perStranger = 30
-	// maxSeen and maxWaiting bound the memory.
-	maxSeen    = 10_000
-	maxWaiting = 1000
+	// most bounds the memory: so many are remembered, and may wait to be written. What can be made up gets half of that.
+	most = 20_000
+	// batch is how many are written at once, since a sign-in waits while the database is written.
+	batch = 1000
 )
 
 // Log takes entries without ever waiting, and gives them to whoever writes them. If the same happens again, or too much does, one entry says
@@ -38,19 +40,11 @@ type Log struct {
 	crowded bool
 }
 
-// repeat is how often something happened again after it was listed as id. since is when it was, or when an entry last said how often.
+// repeat is how often something happened again after it was listed as id, and until when that's counted.
 type repeat struct {
 	id, limit          string
 	times              int
-	since, first, last time.Time
-}
-
-// every is how long repeats are counted before an entry says how often. Apps ask about tokens all day long, for everyone.
-func every(event string) time.Duration {
-	if event == "token_used" || event == "token_renewed" {
-		return 24 * time.Hour
-	}
-	return time.Hour
+	until, first, last time.Time
 }
 
 // stranger reports whether whoever caused it had proved nothing, so that anyone can do it again and again.
@@ -75,32 +69,53 @@ func network(address string) string {
 	return address
 }
 
-// limit is how many entries may be listed that differ in what key has.
+// limit is how many entries may be listed for having a new key, and how many may be remembered by then.
 type limit struct {
-	key  Entry
-	name string
-	most int
+	key        Entry
+	name       string
+	most, room int
 }
 
-// limits returns those for an entry, the first of which with room lists it. Each has less in its key than the one before, and the last has
-// so little that it needs no limit: nobody can use up what would list the first use of an app.
-func (l *Log) limits(e Entry) []limit {
-	who := e.who()
+// limits returns what may be new about an entry, from the most to the least that it has in common with its repeats, and for how long that's
+// remembered.
+func (l *Log) limits(e Entry) ([]limit, time.Duration) {
+	at := e.Time.Truncate(time.Hour)
 	e.ID, e.Cause, e.Time = "", "", time.Time{}
 	if e.stranger() {
-		most := perStranger
+		listed := perStranger
 		if l.crowded {
-			most = 0
+			listed = 0
 		}
-		return []limit{{e, e.Event, most}, {Entry{Event: e.Event}, "", maxSeen}}
+		return []limit{{e, e.Event, listed, most / 2}, {Entry{Event: e.Event}, "", most, most}}, time.Hour
 	}
-	place := e
-	place.Request, place.Redirect, place.Agent, place.Change, place.Was, place.Is, place.Client = "", "", "", "", "", "", network(e.Client)
-	least := Entry{Event: e.Event, By: e.By, App: e.App, Purpose: e.Purpose, Reason: e.Reason}
-	if who == e.Person {
-		least.Person = who
+	who := e.who()
+	// What exists, whoever sends it. There's only so much of that.
+	known := e
+	known.Request, known.Redirect, known.Client, known.Agent, known.Change, known.Was, known.Is = "", "", "", "", "", "", ""
+	if e.Unknown {
+		known.Person, known.App, known.Target = "", "", ""
 	}
-	return []limit{{e, e.Event + " " + who, perPerson}, {place, e.Event + " at " + who, perPlace}, {least, "", maxSeen}}
+	switch e.Event {
+	case "sign_in_failed":
+		known.Passkey = ""
+	case "change_asked": // for a new passkey
+		known.Target = ""
+	}
+	session := known
+	if session.Target = ""; who != e.Person {
+		session.Person = ""
+	}
+	known.Session, known.Device, known.SID = "", "", ""
+	place := Entry{Event: e.Event, Person: session.Person, By: e.By, Session: e.Session, Client: network(e.Client)}
+	if e.Event != "token_used" && e.Event != "token_renewed" { // apps do that all day long, for everyone
+		e.Time = at
+	}
+	return []limit{
+		{e, e.Event + " " + who, perEvent, most / 2},
+		{session, "sessions of " + who, perPerson, most},
+		{place, e.Event + " at " + who, perEvent, most / 2},
+		{known, "", most, most},
+	}, 24 * time.Hour
 }
 
 // Add takes an entry, and returns the ID of the one that says it, or nothing if there's no room.
@@ -110,28 +125,38 @@ func (l *Log) Add(e Entry) string {
 	if l.seen == nil {
 		l.seen, l.listed = map[Entry]*repeat{}, map[string]int{}
 	}
-	for _, in := range l.limits(e) {
+	var again *repeat
+	listed := false
+	limits, lasts := l.limits(e)
+	for _, in := range limits {
 		if known := l.seen[in.key]; known != nil {
-			if known.times++; known.times == 1 {
-				known.first = e.Time
+			if again = cmp.Or(again, known); listed && known.times == 0 {
+				known.until = time.Now().Add(lasts) // or what goes on would be listed again once a day for each of these
 			}
-			known.last = e.Time
-			return known.id
-		}
-		if l.listed[in.name] < in.most && len(l.seen) < maxSeen {
-			l.seen[in.key] = &repeat{id: e.ID, limit: in.name, since: time.Now()}
+		} else if l.listed[in.name] < in.most && len(l.seen) < in.room {
+			l.seen[in.key] = &repeat{id: e.ID, limit: in.name, until: time.Now().Add(lasts)}
 			l.listed[in.name]++
-			l.put(e)
-			return e.ID
+			listed = true
 		}
 	}
-	l.missed++
-	return ""
+	switch {
+	case listed:
+		l.put(e)
+		return e.ID
+	case again == nil:
+		l.missed++
+		return ""
+	}
+	if again.times++; again.times == 1 {
+		again.first = e.Time
+	}
+	again.last = e.Time
+	return again.id
 }
 
 // put has an entry wait to be written. If there's no room, all that it stands for counts as missed.
 func (l *Log) put(e Entry) {
-	if len(l.waiting) >= maxWaiting {
+	if len(l.waiting) >= most {
 		l.missed += max(e.Times, 1)
 		return
 	}
@@ -145,8 +170,8 @@ func (l *Log) Crowded(crowded bool) {
 	l.crowded = crowded
 }
 
-// Take returns what waits to be written, with how often the rest happened if that's due: after its time, once the session is closed, or if this
-// is the last time. What there's no room for is still counted, and comes next time.
+// Take returns the oldest of what waits to be written, or all of it if this is the last time. That has how often the rest happened if it's due:
+// after its time, or once the session is closed. What there's no room for is still counted, and comes next time.
 func (l *Log) Take(last bool) []Entry {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -157,29 +182,39 @@ func (l *Log) Take(last bool) []Entry {
 		}
 	}
 	for e, r := range l.seen {
-		if !last && !closed[e.Session] && now.Sub(r.since) < every(e.Event) {
-			continue
+		due := last || !now.Before(r.until)
+		if r.times > 0 && (due || closed[e.Session]) {
+			if !last && len(l.waiting) >= most {
+				continue
+			}
+			said := e
+			said.Cause, said.Time, said.Times, said.First, said.Last = r.id, r.last, r.times, r.first, r.last
+			l.waiting = append(l.waiting, said)
+			r.times = 0
 		}
-		if r.times == 0 {
+		if due { // and not before, or signing out would make room for more
 			delete(l.seen, e)
 			if l.listed[r.limit]--; l.listed[r.limit] == 0 {
 				delete(l.listed, r.limit)
 			}
-		} else if last || len(l.waiting) < maxWaiting {
-			e.Cause, e.Time, e.Times, e.First, e.Last = r.id, r.last, r.times, r.first, r.last
-			l.waiting = append(l.waiting, e)
-			r.times, r.since = 0, now
 		}
 	}
-	taken := l.waiting
-	slices.SortStableFunc(taken, func(a, b Entry) int { return a.Time.Compare(b.Time) })
+	slices.SortStableFunc(l.waiting, func(a, b Entry) int { return a.Time.Compare(b.Time) })
+	count := len(l.waiting)
+	if !last {
+		count = min(count, batch)
+	}
+	taken := slices.Clone(l.waiting[:count])
+	if l.waiting = l.waiting[count:]; len(l.waiting) == 0 {
+		l.waiting = nil
+	}
 	if l.missed > 0 {
 		taken = append(taken, Entry{Event: Missed, Time: now.UTC().Truncate(time.Millisecond), Times: l.missed})
 	}
 	for i := range taken {
 		taken[i].ID, taken[i].Server = cmp.Or(taken[i].ID, rand.Text()), l.Server
 	}
-	l.waiting, l.missed = nil, 0
+	l.missed = 0
 	return taken
 }
 
