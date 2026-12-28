@@ -30,18 +30,24 @@ const words: Record<string, string> = {
 /** What shows as a blank, for use in a pattern: spaces, and what Unicode has no property for. */
 const blank = String.raw`\s\u115f\u1160\u2800\u3164\uffa0\u{13441}\u{13442}\u{1d159}`;
 
+/** All that may show nothing on its own, for the same use: blanks, and what takes no room. */
+const unseen = String.raw`${blank}\p{Default_Ignorable_Code_Point}\p{Cc}\ufff9-\ufffc\u{13430}-\u{1343f}\u{16fe4}`;
+
 /**
  * Two or more blanks, and all between them that takes no room. A single blank stays, since scripts have their own. So does what takes no room
  * elsewhere, which joins letters and emoji.
  */
-const gaps = new RegExp(String.raw`[${blank}][${blank}\p{Default_Ignorable_Code_Point}\p{Cc}\ufff9-\ufffc\u{13430}-\u{1343f}\u{16fe4}]*[${blank}]`, "gu");
+const gaps = new RegExp(`[${blank}][${unseen}]*[${blank}]`, "gu");
+
+/** Shows a value of a claim. A tag stands for one that may show nothing, since no text can look like a tag. */
+const shown = (value: string) => new RegExp(`^[${unseen}]*$`, "u").test(value) ? h("em", { className: "tag" }, "Blank") : value.replace(gaps, " ");
 
 /** Lists what an app is told about someone. Each value is an element of its own, and has no gap that fills a line, so that none passes for two. */
 const list = (title: string, claims: Record<string, unknown>) => [h("p", {}, title), h("dl", {}, ...Object.keys({ ...words, ...claims }).flatMap((claim) => {
   const value = claims[claim];
   if (value === undefined || claim === "email_verified") return []; // which is always true, and says nothing about them
   const all = Array.isArray(value) ? value : value instanceof Object ? Object.entries(value).map((pair) => pair.join(": ")) : [value];
-  return [h("dt", {}, words[claim] ?? claim), ...all.map((one) => h("dd", {}, String(one).replace(gaps, " ")))];
+  return [h("dt", {}, words[claim] ?? claim), ...all.map((one) => h("dd", {}, shown(String(one))))];
 }))];
 
 /** Shows all that apps are told about someone who goes on to one. */
