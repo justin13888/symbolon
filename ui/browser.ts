@@ -480,6 +480,16 @@ try {
   assert(await box.evaluate((all) => all.scrollHeight <= all.clientHeight), "what an app learns is cut");
   assert(await box.locator("dt:text-is('ID')").evaluate((id) => id.getBoundingClientRect().bottom < innerHeight), "a list hides who they are");
   await fits("what an app learns");
+  // The next value starts further below a line than the same value goes on.
+  const lines = await box.evaluate((all) => [...all.querySelectorAll("dd")].map((value) => {
+    const text = document.createRange();
+    text.selectNodeContents(value);
+    return [...text.getClientRects()].map(({ top }) => top);
+  }));
+  const within = lines.flatMap((tops) => tops.slice(1).map((top, i) => top - tops[i]!));
+  const between = lines.slice(1).map((tops, i) => tops[0]! - lines[i]!.at(-1)!);
+  assert(within.length > 0, "no value wraps");
+  assert(Math.min(...between) >= Math.max(...within) + 4, "a value that wraps looks like two");
   if (shots) await page.waitForTimeout(800);
   if (shots) await page.screenshot({ path: join(shots, "learns-phone.png") });
   if (shots) await page.screenshot({ path: join(shots, "learns-phone-all.png"), fullPage: true });
