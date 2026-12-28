@@ -273,18 +273,24 @@ func TestMachineMustSayWhereItMayBe(t *testing.T) {
 func TestListHoldsMachinesToTheSame(t *testing.T) {
 	weak := testkit.Accounts()
 	weak[2].Secrets = []accounts.Secret{{Hash: strings.Repeat("a1", 32), Expires: time.Now().AddDate(50, 0, 0)}}
-	quiet := testkit.Accounts()
+	quiet, unsaid := testkit.Accounts(), testkit.Accounts()
 	quiet[2].Name = "Changed"
+	unsaid[2].From = []string{accounts.Anywhere}
+	unsaid[2].Secrets = []accounts.Secret{{Hash: strings.Repeat("a1", 32), Expires: time.Now().Add(time.Hour), Servers: []string{"auth.example.com"}}}
+	more := unsaid[2]
+	more.ID, more.Username = "4", "other"
 	for name, tt := range map[string]struct {
 		lines  []facts.Line
 		people []accounts.Account
 		want   string
 	}{
-		"as it was signed":     {testkit.Seed(t), testkit.Accounts(), ""},
-		"with a new line key":  {nil, testkit.Accounts(), ""},
-		"for 50 years":         {testkit.Seed(t), weak, "must end within 400 days"},
-		"changed, says little": {testkit.Seed(t), quiet, "must name the servers it works at"},
-		"never signed":         {[]facts.Line{testkit.Sign(t, facts.Line{Purpose: facts.Baseline, Baseline: &facts.List{}})}, testkit.Accounts(), "must name the servers it works at"},
+		"as it was signed":      {testkit.Seed(t), testkit.Accounts(), ""},
+		"with a new line key":   {nil, testkit.Accounts(), ""},
+		"for 50 years":          {testkit.Seed(t), weak, "must end within 400 days"},
+		"changed, by no choice": {testkit.Seed(t), unsaid, "must say legacy_without_dpop"},
+		"new, by no choice":     {[]facts.Line{testkit.Sign(t, facts.Line{Purpose: facts.Baseline, Baseline: &facts.List{Accounts: testkit.Accounts()}})}, append(testkit.Accounts(), more), "must say legacy_without_dpop"},
+		"changed, says little":  {testkit.Seed(t), quiet, "must name the servers it works at"},
+		"never signed":          {[]facts.Line{testkit.Sign(t, facts.Line{Purpose: facts.Baseline, Baseline: &facts.List{}})}, testkit.Accounts(), "must name the servers it works at"},
 	} {
 		h := held(t, "a", tt.lines)
 		h.Says, h.Accounts = facts.Say("v0.7.0"), tt.people
@@ -294,6 +300,10 @@ func TestListHoldsMachinesToTheSame(t *testing.T) {
 		}
 		if _, err := list.Change(); tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
 			t.Errorf("%s: %v", name, err)
+		}
+		h.LackingKeys = []string{"auth2.example.com"} // where such a machine can't say more
+		if _, err := list.Change(); strings.HasSuffix(tt.want, "legacy_without_dpop") && err != nil {
+			t.Errorf("%s, before the upgrade of another server: %v", name, err)
 		}
 		for _, d := range list.Differences { // the way out that it names
 			list.Leave(d)

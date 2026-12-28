@@ -240,26 +240,6 @@ func TestNewMachineMustSayWhereItMayBe(t *testing.T) {
 			}
 		}
 	}
-	// carried is what the approver makes of the change that waits, from a request.
-	carried := func() (*approve.World, []approve.Change) {
-		t.Helper()
-		var written web.Written
-		ada.post(testkit.Portal+"/api/changes/request", fields{"change": ada.portal().Changes[0].ID}, &written)
-		held, err := approve.ReadRequest(written.Text)
-		if err != nil {
-			t.Fatal(err)
-		}
-		world, err := approve.Merge(testkit.LineKey().Public(), []*approve.Held{held}, time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		changes, problems := world.Changes()
-		if len(changes) != 1 || len(problems) > 0 {
-			t.Fatalf("got %+v, %q", changes, problems)
-		}
-		return world, changes
-	}
-
 	refused("both, before the other server can read it", "Upgrade first: auth2.example.com.", full)
 	if got := ada.portal(); !slices.Equal(got.Lacking, []string{"auth2.example.com"}) || !slices.Equal(got.Servers, []string{"auth.example.com", "auth2.example.com"}) {
 		t.Errorf("the page can't say why: %q of %q", got.Lacking, got.Servers)
@@ -267,8 +247,8 @@ func TestNewMachineMustSayWhereItMayBe(t *testing.T) {
 	if why := ada.suggested(fields{"account": plain}); why != "" {
 		t.Errorf("neither, before the other server can read it: %s", why)
 	}
-	if _, changes := carried(); !strings.Contains(changes[0].Text, `before an upgrade of "auth2.example.com"`) {
-		t.Errorf("the approver doesn't say why: %s", changes[0].Text)
+	if _, change := ada.carried(); !strings.Contains(change.Text, `before an upgrade of "auth2.example.com"`) {
+		t.Errorf("the approver doesn't say why: %s", change.Text)
 	}
 	if first.approve(t) != 1 {
 		t.Error("it can't be approved")
@@ -293,14 +273,40 @@ func TestNewMachineMustSayWhereItMayBe(t *testing.T) {
 	if why := ada.suggested(fields{"account": full}); why != "" {
 		t.Errorf("both: %s", why)
 	}
-	world, changes := carried()
-	text, err := world.Sign(testkit.LineKey(), changes[0])
+	world, change := ada.carried()
+	text, err := world.Sign(testkit.LineKey(), change)
 	if err != nil || !strings.HasPrefix(text, facts.Restricted+".") || newBrowser(t, first.Server).paste(text) != http.StatusOK {
 		t.Errorf("both, approved by hand: %.40s, %v", text, err)
 	}
 	if a, err := first.store.Account(t.Context(), "3"); err != nil || a.Name != "Full" {
 		t.Errorf("got %+v, %v", a, err)
 	}
+}
+
+// carried is what the approver makes of the change that waits, from a request.
+func (b *browser) carried() (*approve.World, approve.Change) {
+	b.t.Helper()
+	var written web.Written
+	b.post(testkit.Portal+"/api/changes/request", fields{"change": b.portal().Changes[0].ID}, &written)
+	held, err := approve.ReadRequest(written.Text)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return approved(b.t, held)
+}
+
+// approved is what the approver makes of the one change that a server holds.
+func approved(t *testing.T, held *approve.Held) (*approve.World, approve.Change) {
+	t.Helper()
+	world, err := approve.Merge(testkit.LineKey().Public(), []*approve.Held{held}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, problems := world.Changes()
+	if len(changes) != 1 || len(problems) > 0 {
+		t.Fatalf("got %+v, %q", changes, problems)
+	}
+	return world, changes[0]
 }
 
 // A list of everything is no way around what a machine's account must say. One that's as it was signed stays in it.
@@ -342,6 +348,14 @@ func TestBaselineHoldsMachinesToTheSame(t *testing.T) {
 			more.ID, more.Username = "4", "other"
 			return append(all, more)
 		}, `account "4": secret`},
+		"a new machine with secrets that nobody chose": {func(all []accounts.Account) []accounts.Account {
+			more := *backup(func(a *accounts.Account) { a.ID, a.Username, a.LegacyWithoutDPoP = "4", "other", false }).Account
+			return append(all, more)
+		}, "must say legacy_without_dpop"},
+		"a changed one with secrets that nobody chose": {func(all []accounts.Account) []accounts.Account {
+			all[2] = *backup(func(a *accounts.Account) { a.LegacyWithoutDPoP = false }).Account
+			return all
+		}, "must say legacy_without_dpop"},
 		"a person as a machine": {func(all []accounts.Account) []accounts.Account {
 			all[1].Email, all[1].Machine = "", true
 			return all
