@@ -553,6 +553,16 @@ try {
   await page.setViewportSize({ width: 760, height: 720 });
   await history.locator("text='Close'").click();
   await history.waitFor({ state: "detached" });
+  // What a stranger's browser calls itself stays one value, whatever it looks like.
+  const agent = "x · client 192.0.2.1 client 192.0.2.1 · person 1 · reason approved \u202e1.2.0.291";
+  await page.route("**/api/history*", (route) => route.fulfill({ json: { entries: [
+    { number: 1, before: "", id: "a", time: "2026-10-01T00:00:00Z", server: "auth.demo.localhost", event: "sign_in_failed", client: "203.0.113.9", agent, reason: "wrong_answer" }] } }), { times: 1 });
+  await page.click("text=Show yours");
+  await history.locator("li:has-text('Sign in failed')").waitFor();
+  assert.deepEqual(await history.locator("li bdi").allTextContents(), ["203.0.113.9", agent, "wrong_answer"]);
+  if (shots) await page.screenshot({ path: join(shots, "history-stranger.png") });
+  await history.locator("text='Close'").click();
+  await history.waitFor({ state: "detached" });
   await page.click("text=Show everyone's");
   await history.locator("li").first().waitFor();
   const older = history.locator("text=Show older");

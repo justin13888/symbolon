@@ -11,17 +11,20 @@ const time = (at: string) => h("time", { dateTime: at }, times.format(new Date(a
 /** What the rows show in their own way, or not at all. The rest of an entry is shown under its own name. */
 const apart = ["number", "server", "before", "id", "time", "event", "cause", "times", "first", "last", "portal", "new_device", "synced", "verified", "was", "is"];
 
+/** Shows a value under its name, in a box of its own: a stranger chooses some, which may look like more names and values, or turn text around. */
+const fact = (name: string, value: string) => h("span", {}, `${name} `, h("bdi", {}, value));
+
 /** Shows an entry. names has whom an admin knows, by ID. */
 function row(one: Entry, names: Map<string, string>) {
   const words = one.event.replaceAll("_", " ");
   const said = Object.entries(one).filter(([key]) => !apart.includes(key))
-    .map(([key, value]) => `${key} ${names.get(["person", "by"].includes(key) ? String(value) : "") ?? String(value)}`);
+    .map(([key, value]) => fact(key, names.get(["person", "by"].includes(key) ? String(value) : "") ?? String(value)));
   return h("li", {}, h("span", { className: "who" },
     h("strong", {}, words.charAt(0).toUpperCase() + words.slice(1),
       one.new_device && h("em", { className: "tag" }, "New device"), one.times !== undefined && h("em", { className: "tag" }, `${one.times} more`)),
     h("small", {}, ...(one.first !== undefined && one.last !== undefined ? [time(one.first), " to ", time(one.last)] : [time(one.time)])),
-    h("small", {}, said.join(" · ")),
-    one.was !== undefined && h("small", { className: "side" }, `Was: ${one.was}`), one.is !== undefined && h("small", { className: "side" }, `Is: ${one.is}`)));
+    h("small", { className: "facts" }, ...said),
+    one.was !== undefined && h("small", { className: "side" }, fact("Was:", one.was)), one.is !== undefined && h("small", { className: "side" }, fact("Is:", one.is))));
 }
 
 /** Opens what's in the trail about one's own account, or as an admin about another or everyone's, newest first. */

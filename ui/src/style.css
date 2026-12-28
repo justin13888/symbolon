@@ -124,6 +124,8 @@ textarea { font-family: ui-monospace, monospace; resize: vertical; overflow-wrap
 .status:empty { display: none; }
 .history li { padding: .6rem 0; overflow-wrap: anywhere; }
 .side { white-space: pre-wrap; }
+.facts { display: flex; flex-wrap: wrap; gap: .3rem .7rem; }
+.history bdi { padding: 0 .3rem; border-radius: .3rem; background: color-mix(in oklab, var(--muted), transparent 85%); color: var(--text); }
 .status { color: var(--muted); }
 .status.failed { color: var(--danger); }
 
