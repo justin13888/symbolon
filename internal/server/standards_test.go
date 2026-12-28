@@ -556,8 +556,26 @@ func TestPageShowsWhatTheAppLearns(t *testing.T) {
 		t.Errorf("shows no apps: %v", page.Learns)
 	}
 
-	// Without access to an app, nothing is told, and nothing shown.
+	// With a renewed token, those that learn through the app hear of changes too, as the page says.
+	const all = "openid profile email offline_access"
+	answer, _, _ := s.tell(t, b.open(b.begin("scope", all), session))
 	ada := testkit.Accounts()[0]
+	ada.Email = "lovelace@example.com"
+	for _, app := range []string{"mail", "notes", "short"} {
+		ada.Apps[app] = []string{"new"}
+	}
+	s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &ada})
+	renewed := s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", answer["refresh_token"].(string)).Access
+	page, _ = show(b.begin("scope", all), true)
+	for i, app := range []string{"mail", "notes", "short"} {
+		_, told := s.introspect(t, app, testkit.Secret, renewed)
+		if told["email"] != ada.Email || !reflect.DeepEqual(told["groups"], []any{"new"}) {
+			t.Errorf("%s is told %v after a change", app, told)
+		}
+		only("introspection by "+app+" after a change", told, page.Through[i].Learns)
+	}
+
+	// Without access to an app, nothing is told, and nothing shown.
 	for _, tt := range []struct {
 		gone    string
 		through int
