@@ -49,7 +49,7 @@ jobs:
       - name: A person has signed every scope, or this is a candidate
         id: signed
         run: |
-          scopes=$(sed -n 's/^\[scope\.\(.*\)\]$/\1/p' .countersign/config.toml | paste -sd ' ')
+          scopes=$(python3 -Ic 'import tomllib; print(*tomllib.load(open(".countersign/config.toml", "rb"))["scope"])')
           [[ -n "$scopes" ]]
           if report=$(mise exec -- countersign check 2>&1); then
             signed="**Signed by a person:** every file in these scopes, except those listed as waived: $scopes."
