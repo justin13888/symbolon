@@ -465,52 +465,109 @@ func TestSignOutRequests(t *testing.T) {
 	}
 }
 
-// The page shows someone all that the app then learns, and nothing that the app or a link says of itself.
+// The page shows someone all that apps then learn, in any way there is, and nothing that the app or a link says of itself.
 func TestPageShowsWhatTheAppLearns(t *testing.T) {
 	s, b, session := signedIn(t)
-	shown := func(request string) (learns fields, body string) {
+	s.config.App("notes").Audience = []string{"mail", "notes", "short"} // and itself, which was never refused
+	type shown struct {
+		Learns  fields
+		Through []struct {
+			App    string
+			Learns fields
+		}
+	}
+	show := func(request string, stays bool) (one shown, body string) {
 		t.Helper()
 		var answer struct {
-			App      string
+			Stays    bool
 			Accounts []struct {
 				Session string
-				Learns  fields
+				shown
 			}
 		}
 		_, _, body = b.get(testkit.Issuer + "/api/requests/" + request)
-		if err := json.Unmarshal([]byte(body), &answer); err != nil || len(answer.Accounts) != 1 || answer.Accounts[0].Session != session {
+		if err := json.Unmarshal([]byte(body), &answer); err != nil || len(answer.Accounts) != 1 || answer.Accounts[0].Session != session || answer.Stays != stays {
 			t.Fatalf("%v: %s", err, body)
 		}
-		return answer.Accounts[0].Learns, body
+		return answer.Accounts[0].shown, body
 	}
-	protocol := []string{"iss", "aud", "azp", "client_id", "amr", "iat", "exp", "auth_time", "at_hash", "c_hash", "nonce", "sid"} // of the sign-in, not the person
+	// only fails unless something tells just what the page showed, but for what's about the sign-in and not the person.
+	only := func(what string, told, learns fields) {
+		t.Helper()
+		for _, name := range []string{"iss", "aud", "azp", "client_id", "amr", "iat", "exp", "auth_time", "at_hash", "c_hash", "nonce", "sid", "active", "scope"} {
+			delete(told, name)
+		}
+		if !reflect.DeepEqual(told, learns) {
+			t.Errorf("the page shows %v, and %s tells %v", learns, what, told)
+		}
+	}
+	read := func(token any) (told fields) {
+		raw, _ := base64.RawURLEncoding.DecodeString(strings.Split(token.(string), ".")[1])
+		_ = json.Unmarshal(raw, &told)
+		return told
+	}
 	for scope, want := range map[string][]string{
 		"openid":                      {"groups", "sub"},
 		"openid email":                {"email", "email_verified", "groups", "sub"},
 		"openid profile <b>Anything":  {"attributes", "groups", "name", "preferred_username", "sub"},
+		"openid offline_access":       {"groups", "sub"},
 		"openid profile email groups": {"attributes", "email", "email_verified", "groups", "name", "preferred_username", "sub"},
 	} {
 		request := b.begin("scope", scope, "claims", "Anything", "login_hint", "Anything", "ui_locales", "Anything")
-		learns, body := shown(request)
-		if got := slices.Sorted(maps.Keys(learns)); !slices.Equal(got, want) {
+		stays := strings.Contains(scope, "offline_access")
+		page, body := show(request, stays)
+		if got := slices.Sorted(maps.Keys(page.Learns)); !slices.Equal(got, want) {
 			t.Errorf("%s: shows %v", scope, got)
 		}
 		if strings.Contains(body, "Anything") || strings.Contains(body, callback) {
 			t.Errorf("%s: the app's own words: %s", scope, body)
 		}
 		answer, _, told := s.tell(t, b.open(request, session))
-		for _, name := range protocol {
-			delete(told, name)
+		only("the ID token for "+scope, told, page.Learns)
+		access := answer["access_token"].(string)
+		_, told = s.userinfo(t, access)
+		only("/userinfo for "+scope, told, page.Learns)
+		if len(page.Through) != 3 {
+			t.Fatalf("%s: shows %v", scope, page.Through)
 		}
-		if !reflect.DeepEqual(told, learns) {
-			t.Errorf("%s: shows %v, and tells %v", scope, learns, told)
+		for i, app := range []string{"mail", "notes", "short"} {
+			_, told := s.introspect(t, app, testkit.Secret, access)
+			if told["username"] != "ada" || page.Through[i].App != s.config.App(app).Name {
+				t.Errorf("%s: %s is told %v, and the page shows %v", scope, app, told, page.Through[i])
+			}
+			only("introspection by "+app+" for "+scope, told, page.Through[i].Learns)
 		}
-		if _, told := s.userinfo(t, answer["access_token"].(string)); !reflect.DeepEqual(told, learns) {
-			t.Errorf("%s: shows %v, and /userinfo tells %v", scope, learns, told)
+		_, next, _ := b.get(testkit.Issuer + "/login?request=" + b.begin("scope", scope, "prompt", "none"))
+		_, next, _ = b.get(testkit.Issuer + next.RequestURI())
+		_, _, told = s.tell(t, next.Query().Get("code"))
+		only("a silent sign-in for "+scope, told, page.Learns)
+		if refresh, there := answer["refresh_token"]; there != stays {
+			t.Errorf("%s: shows %v, and the app can renew: %v", scope, stays, there)
+		} else if stays {
+			only("a renewal", read(s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", refresh.(string)).ID), page.Learns)
 		}
 	}
-	if learns, _ := shown(b.begin(phone...)); learns["apps"] == nil || learns["groups"] != nil {
-		t.Errorf("an app that's told of the others: shows %v", learns)
+
+	request := b.begin(append(phone, "scope", "openid")...)
+	page, _ := show(request, false)
+	_, got := s.post(t, "/oauth/token", "grant_type", "authorization_code", "redirect_uri", phone[3], "code_verifier", verifier, "code", b.open(request, session))
+	only("an app that's told of the others", read(got.ID), page.Learns)
+	if page.Learns["apps"] == nil {
+		t.Errorf("shows no apps: %v", page.Learns)
+	}
+
+	// Without access to an app, nothing is told, and nothing shown.
+	ada := testkit.Accounts()[0]
+	for _, tt := range []struct {
+		gone    string
+		through int
+	}{{"mail", 2}, {"notes", 0}} {
+		delete(ada.Apps, tt.gone)
+		s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &ada})
+		page, _ := show(b.begin(), true)
+		if len(page.Through) != tt.through || (page.Learns == nil) != (tt.gone == "notes") {
+			t.Errorf("without access to %s: shows %v", tt.gone, page)
+		}
 	}
 }
 

@@ -103,6 +103,7 @@ legacy_without_pkce = true
 [[app]]
 id = "wiki"
 name = "Team handbook"
+audience = ["notes"]
 secret_sha256 = "${"a1".repeat(32)}"
 legacy_without_par = true
 legacy_without_dpop = true
@@ -173,7 +174,7 @@ try {
   const fits = async (what: string) => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${what} is too wide`);
   /** Makes the address at which an app asks a server for a sign-in. */
   const asks = (issuer: string, id: string) =>
-    `${issuer}/authorize?${new URLSearchParams({ client_id: id, redirect_uri: app, response_type: "code", scope: "openid profile email", state: "s" })}`;
+    `${issuer}/authorize?${new URLSearchParams({ client_id: id, redirect_uri: app, response_type: "code", scope: "openid profile email offline_access", state: "s" })}`;
   const request = asks(auth, "notes");
   const arrived = (at = page) => at.waitForURL((url) => url.href.startsWith(app) && url.searchParams.has("code"));
 
@@ -399,6 +400,10 @@ try {
     await guest.goto(asks(issuer, id));
     await guest.click("text=Use your passkey");
     await guest.waitForSelector("text=Continue as Grace Hopper");
+    const told = "NameGrace HopperEmailgrace@example.comUsernamegraceID2";
+    const through = id === "wiki" ? `Through ${name}, Notes learns:${told}` : "";
+    assert.equal(await guest.locator(".learned").textContent(), `${name} learns, now and when it changes:${told}${through}`);
+    if (shots && through) await guest.screenshot({ path: join(shots, "through.png"), fullPage: true });
     await guest.click(`text=Continue to ${name}`);
     await arrived(guest);
   }
@@ -438,22 +443,18 @@ try {
 
   // An app: not after all, then with a passkey, then with the account it left signed in.
   await page.goto(request);
-  await page.waitForSelector("text=You see what it learns before you continue.");
+  await page.waitForSelector("text=You see who learns what before you continue.");
   if (shots) await page.screenshot({ path: join(shots, "sign-in.png") });
   await page.click("text=Cancel");
   await page.waitForURL((url) => url.href.startsWith(app) && url.searchParams.get("error") === "access_denied" && url.searchParams.get("state") === "s");
   await page.goto(request);
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Continue as Ada Lovelace");
-  const learned = ["Notes learns:", "Attributesteam: engines", "Emailada@example.com", "Groupseditorson call", "NameAda Lovelace", "Usernameada", "ID1"].join("");
+  const learned = ["Notes learns, now and when it changes:", "NameAda Lovelace", "Emailada@example.com", "Usernameada", "ID1", "Groupseditorson call", "Attributesteam: engines"].join("");
   assert.equal(await page.locator(".learned").textContent(), learned);
   assert.equal(await page.locator(".learned dd:text-is('on call')").count(), 1);
   const signIn = await shoot(page);
   if (shots) await page.screenshot({ path: join(shots, "continue.png"), fullPage: true });
-  await page.setViewportSize({ width: 360, height: 720 });
-  await fits("what an app learns");
-  if (shots) await page.screenshot({ path: join(shots, "continue-phone.png"), fullPage: true });
-  await page.setViewportSize({ width: 760, height: 720 });
   await page.click("text=Continue to Notes");
   await arrived();
   await page.goto(request);
@@ -463,6 +464,31 @@ try {
   if (shots) await page.screenshot({ path: join(shots, "choose.png"), fullPage: true });
   await page.click("li button >> text=Ada Lovelace");
   await arrived();
+  // On a phone, someone in many groups sees who they are first, and all of the rest.
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.route("**/api/requests/*", async (route) => {
+    const answer = await (await route.fetch()).json() as { stays: boolean; accounts: { learns: { groups: string[] } }[] };
+    answer.stays = false;
+    answer.accounts[0]!.learns.groups = Array.from({ length: 40 }, (_, i) => `group ${i} of the people who look after ${"engines".repeat(i % 7)}`);
+    await route.fulfill({ json: answer });
+  }, { times: 1 });
+  await page.goto(request);
+  await page.waitForSelector("text=Choose an account");
+  const box = page.locator("li .learned");
+  assert.match(await box.textContent() ?? "", /^Notes learns:NameAda LovelaceEmailada@example.comUsernameadaID1Groupsgroup 0 .*group 39 .*Attributesteam: engines$/);
+  assert(await box.evaluate((all) => all.scrollHeight <= all.clientHeight), "what an app learns is cut");
+  assert(await box.locator("dt:text-is('ID')").evaluate((id) => id.getBoundingClientRect().bottom < innerHeight), "a list hides who they are");
+  await fits("what an app learns");
+  if (shots) await page.waitForTimeout(800);
+  if (shots) await page.screenshot({ path: join(shots, "learns-phone.png") });
+  if (shots) await page.screenshot({ path: join(shots, "learns-phone-all.png"), fullPage: true });
+  // Someone without access learns that, and the app nothing.
+  await page.goto(asks(auth, "wiki"));
+  await page.waitForSelector("text=Choose an account");
+  assert.equal(await box.textContent(), "This account has no access to Team handbook.");
+  if (shots) await page.waitForTimeout(800);
+  if (shots) await page.screenshot({ path: join(shots, "no-access-phone.png") });
+  await page.setViewportSize({ width: 760, height: 720 });
   await page.goto(`${auth}/login`);
   await page.waitForSelector("text=No app is waiting");
 

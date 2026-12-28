@@ -22,15 +22,23 @@ export const avatar = (name: string) => h("span", { className: "avatar", ariaHid
 export const who = ({ name, email }: { name: string; email: string }) =>
   h("span", { className: "who" }, h("strong", {}, name), h("small", {}, email));
 
-/** What people call the claims that an app may learn. One that isn't here is shown by its own name. */
-const words: Record<string, string> = { sub: "ID", name: "Name", preferred_username: "Username", email: "Email", groups: "Groups", attributes: "Attributes", apps: "Your apps" };
+/** What people call the claims that an app may learn, in the order they're shown: what's short first. One that isn't here is shown last, by its own name. */
+const words: Record<string, string> = {
+  name: "Name", email: "Email", preferred_username: "Username", username: "Username", sub: "ID", groups: "Groups", attributes: "Attributes", apps: "Your apps",
+};
 
-/** Shows all that an app is told about someone who goes on to it. Each value is an element of its own, so that none passes for two. */
-const learned = (app: string, claims: Schemas["Choice"]["learns"]) => h("div", { className: "learned" }, h("p", {}, `${app} learns:`),
-  h("dl", {}, ...Object.entries(claims).flatMap(([claim, value]) => claim === "email_verified" ? [] : [ // it's always true, and says nothing about them
-    h("dt", {}, words[claim] ?? claim),
-    ...(Array.isArray(value) ? value : value instanceof Object ? Object.entries(value).map((pair) => pair.join(": ")) : [value]).map((one) => h("dd", {}, String(one))),
-  ])));
+/** Lists what an app is told about someone. Each value is an element of its own, so that none passes for two. */
+const list = (title: string, claims: Record<string, unknown>) => [h("p", {}, title), h("dl", {}, ...Object.keys({ ...words, ...claims }).flatMap((claim) => {
+  const value = claims[claim];
+  if (value === undefined || claim === "email_verified") return []; // which is always true, and says nothing about them
+  const all = Array.isArray(value) ? value : value instanceof Object ? Object.entries(value).map((pair) => pair.join(": ")) : [value];
+  return [h("dt", {}, words[claim] ?? claim), ...all.map((one) => h("dd", {}, String(one)))];
+}))];
+
+/** Shows all that apps are told about someone who goes on to one. */
+const learned = ({ app, stays }: Schemas["SignInRequest"], { learns, through }: Schemas["Choice"]) => h("div", { className: "learned" },
+  ...(learns ? list(`${app} learns${stays ? ", now and when it changes" : ""}:`, learns) : [h("p", {}, `This account has no access to ${app}.`)]),
+  ...(through ?? []).flatMap((other) => list(`Through ${app}, ${other.app} learns:`, { ...other.learns })));
 
 /** The page an app sends people to. */
 export async function loginPage() {
@@ -55,7 +63,8 @@ export async function loginPage() {
 
   /** Shows the request. used is the session a passkey just started, if any. */
   async function show(used?: string) {
-    const { app, accounts } = await ok(api.GET("/api/requests/{id}", path));
+    const request = await ok(api.GET("/api/requests/{id}", path));
+    const { app, accounts } = request;
     const to = h("p", { className: "lead" }, used ? "to " : "to continue to ", h("strong", {}, app));
     const another = button("Use another account", "quiet", usePasskeyThenShow);
     const chosen = accounts.find(({ session }) => session === used);
@@ -64,15 +73,15 @@ export async function loginPage() {
       const go = button(`Continue to ${app}`, "primary", () => proceed(chosen));
       go.autofocus = true;
       await showCard(`Continue as ${chosen.name}`, "joined", to, h("p", { className: "chosen" }, avatar(chosen.name), who(chosen)),
-        learned(app, chosen.learns), go, another, cancel);
+        learned(request, chosen), go, another, cancel);
     } else if (accounts.length) {
-      const list = accounts.map((account) => h("li", {}, button("", "", () => proceed(account),
-        avatar(account.name), who(account), h("span", { className: "arrow", ariaHidden: "true" }, "→")), learned(app, account.learns)));
-      await showCard("Choose an account", "", to, h("ul", { className: "accounts" }, ...list), another, cancel);
+      const rows = accounts.map((account) => h("li", {}, button("", "", () => proceed(account),
+        avatar(account.name), who(account), h("span", { className: "arrow", ariaHidden: "true" }, "→")), learned(request, account)));
+      await showCard("Choose an account", "", to, h("ul", { className: "accounts" }, ...rows), another, cancel);
     } else {
       const use = button("Use your passkey", "primary", usePasskeyThenShow);
       use.autofocus = true;
-      await showCard("Sign in", "", to, use, h("small", {}, "You see what it learns before you continue."), cancel);
+      await showCard("Sign in", "", to, use, h("small", {}, "You see who learns what before you continue."), cancel);
     }
   }
   await show();

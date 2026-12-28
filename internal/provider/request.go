@@ -57,6 +57,9 @@ func (r *Request) accepts(app *config.App, s store.Session) bool {
 	return recent && age < app.SessionLength().Milliseconds() && (r.Person == "" || r.Person == s.Person)
 }
 
+// Stays reports whether the app goes on learning about the person, by renewing its tokens.
+func (r *Request) Stays() bool { return slices.Contains(r.Scopes, scopeOffline) }
+
 // Done reports whether someone has continued.
 func (r *Request) Done() bool { return r.grant != nil }
 
