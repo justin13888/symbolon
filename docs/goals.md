@@ -28,7 +28,7 @@ It can keep people out everywhere, and do as it likes at its own apps. At the ot
 - A server that's new, or starts from an empty or old database, knows only what the others tell it. One that was taken over can hold back a removal or a block, and so bring back a removed admin with their passkey.
   [Take it out of the list first](peers.md#which-servers-get-a-portal).
 
-**Tried by:** `TestThreeServersAgree`, `TestAnyOrder`, `TestPeerIsNotTrusted`, `FuzzMessage`, `TestServerCantHideAChange`, `TestAnswerFromAnotherServersPageIsRefused`, `TestServersShareNoSignIn`, `TestSecretWorksOnlyWhereItsFor`, `TestRestrictionsTakeANewerLine`
+**Tried by:** `TestThreeServersAgree`, `TestAnyOrder`, `TestPeerIsNotTrusted`, `TestHostileServerCantTakeAnEnd`, `FuzzMessage`, `TestServerCantHideAChange`, `TestAnswerFromAnotherServersPageIsRefused`, `TestServersShareNoSignIn`, `TestSecretWorksOnlyWhereItsFor`, `TestRestrictionsTakeANewerLine`
 
 ## 3. Keeping someone out works at once, and wins
 

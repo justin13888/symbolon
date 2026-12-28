@@ -15,6 +15,8 @@ Going back to 0.7.0-rc.1 is always possible. Neither knows the new setting `back
 ### Flaws fixed
 
 - **A hostile server, or anyone who reached `:9443`, could keep servers from telling each other of a block,** by holding every connection. Each server now has places of its own.
+- **A hostile server could keep a session on another one from being ended,** by listing it as its own: "End" in the portal then asked only the hostile server. It now asks the one that the row names. A portal page that's still open from
+  before the upgrade must be reloaded for that. Blocking someone was never affected.
 - **Any app could use up another app's code,** or end that app's access with a used one. It couldn't get anything with either.
 - **`symbolon approve` hid some changes.** A baseline now asks about every difference in a passkey, old and new have a line each, and letters that pass for others are escaped in emails and IDs. What a hostile portal
   sends can no longer keep it busy for minutes.

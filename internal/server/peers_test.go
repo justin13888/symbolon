@@ -71,8 +71,8 @@ func TestTwoServers(t *testing.T) {
 	if seen.ID != session || seen.Where != "auth2.example.com" || seen.Passkey != "Laptop" {
 		t.Errorf("the first shows %+v", seen)
 	}
-	in := ada.prove(testkit.Portal, "end-session", session, adaKey)
-	in["session"] = session
+	in := ada.prove(testkit.Portal, "end-session", "auth2.example.com "+session, adaKey)
+	in["session"], in["where"] = session, "auth2.example.com"
 	if status := ada.post(testkit.Portal+"/api/sessions/end", in, nil); status != http.StatusOK {
 		t.Fatalf("ending it: %d", status)
 	}

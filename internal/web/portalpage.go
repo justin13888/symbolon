@@ -279,9 +279,7 @@ func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]Ses
 	}
 	all, where := local, make([]string, len(local))
 	for i, session := range local {
-		if where[i] = host(s.Config.Issuer); session.Portal {
-			where[i] = host(s.Config.Portal.URL)
-		}
+		where[i] = s.where(session)
 	}
 	for _, p := range s.Config.Peers {
 		peer, err := s.Store.Peer(ctx, p.Name())
@@ -315,13 +313,21 @@ func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]Ses
 		byPerson[session.Person] = append(byPerson[session.Person],
 			Session{
 				session.ID, session.Agent, where[i], session.Created, max(session.Used, session.Created),
-				cmp.Or(names[session.Person][session.Passkey], session.Passkey), session.ID == me.Session, apps, session.Address, device,
+				cmp.Or(names[session.Person][session.Passkey], session.Passkey), i < len(local) && session.ID == me.Session, apps, session.Address, device,
 			})
 	}
 	for _, list := range byPerson {
 		slices.SortStableFunc(list, func(a, b Session) int { return cmp.Compare(b.Created, a.Created) })
 	}
 	return byPerson, nil
+}
+
+// where names the site of this server's on which a session began.
+func (s *Server) where(session store.Session) string {
+	if session.Portal {
+		return host(s.Config.Portal.URL)
+	}
+	return host(s.Config.Issuer)
 }
 
 // appName returns an app's name, or its ID if this server doesn't have it.

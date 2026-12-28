@@ -427,8 +427,14 @@ func together(t *testing.T, oldName, old, newName, new string) {
 				_, _, body := here.get(testkit.Portal + "/api/portal")
 				return strings.Contains(body, session)
 			})
-			in := here.prove(testkit.Portal, "end-session", session, keys["ada"])
-			in["session"] = session
+			target := "auth2.example.com " + session
+			if names[i%2] == "the release" { // it can't be told which server
+				target = session
+			}
+			in := here.prove(testkit.Portal, "end-session", target, keys["ada"])
+			if in["session"] = session; target != session {
+				in["where"] = "auth2.example.com"
+			}
 			if status := here.post(testkit.Portal+"/api/sessions/end", in, nil); status != http.StatusOK {
 				t.Fatalf("ending a session: %d", status)
 			}

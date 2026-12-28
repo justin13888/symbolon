@@ -539,10 +539,10 @@ func TestDevicesBesideTheRealThing(t *testing.T) {
 	if len(seen) != 5 || seen[first] == "none" || seen[first] != seen[second] || seen[theirs] != "none" || seen[after] == "none" || seen[after] == seen[first] {
 		t.Errorf("devices by session: %v", seen)
 	}
-	if status := ada.post(testkit.Portal+"/api/devices/end", fields{"device": seen[first]}, nil); status != http.StatusOK {
+	if status := ada.post(testkit.Portal+"/api/devices/end", fields{"device": seen[first], "where": "auth.example.com"}, nil); status != http.StatusOK {
 		t.Errorf("ending a device: %d", status)
 	}
-	if status := ada.post(testkit.Portal+"/api/sessions/end", fields{"session": theirs}, nil); status != http.StatusOK {
+	if status := ada.post(testkit.Portal+"/api/sessions/end", fields{"session": theirs, "where": "auth.example.com"}, nil); status != http.StatusOK {
 		t.Errorf("ending what the last release began: %d", status)
 	}
 	ada.client.Transport = old[0]

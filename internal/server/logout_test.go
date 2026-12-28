@@ -211,8 +211,8 @@ func TestBlockElsewhereReachesApps(t *testing.T) {
 	begin()
 	session := begin()
 	first.talk(t)
-	in := ada.prove(testkit.Portal, "end-session", session, adaKey)
-	in["session"] = session
+	in := ada.prove(testkit.Portal, "end-session", "auth2.example.com "+session, adaKey)
+	in["session"], in["where"] = session, "auth2.example.com"
 	if status := ada.post(testkit.Portal+"/api/sessions/end", in, nil); status != http.StatusOK {
 		t.Fatalf("ending it: %d", status)
 	}

@@ -157,7 +157,7 @@ var (
 // Confirmation is what a fresh passkey should allow.
 type Confirmation struct {
 	Action string `json:"action" enum:"add-passkey,rename-passkey,remove-passkey,block,invite,end-session,rename-device,end-device"`
-	Target string `json:"target" doc:"The passkey, person, session or device it's for. Empty for a new passkey of one's own."`
+	Target string `json:"target" doc:"The passkey, person, session or device it's for. To end a session or device, its Where and a space come first. Empty for a new passkey of one's own."`
 }
 
 // ask prompts for a passkey to confirm exactly one action on one target.
@@ -263,11 +263,12 @@ type SessionEnd struct {
 	ID      string          `json:"id,omitempty"`
 	Answer  json.RawMessage `json:"answer,omitempty"`
 	Session string          `json:"session"`
+	Where   string          `json:"where" doc:"As in Session. Another server says itself what its IDs are, so one can take another's."`
 }
 
 // endSession ends one's own session, or with a fresh passkey, as an admin, anyone's.
 func (s *Server) endSession(ctx context.Context, me *account, in SessionEnd) (*Empty, error) {
-	return s.end(ctx, me, endAnySession, in.Session, Answered{in.ID, in.Answer}, func(one store.Session) string { return one.ID }, s.Store.EndSession)
+	return s.end(ctx, me, endAnySession, in.Where, in.Session, Answered{in.ID, in.Answer}, func(one store.Session) string { return one.ID }, s.Store.EndSession)
 }
 
 // DeviceEnd names a device on which to end every session. Someone else's needs proof, as in Answered.
@@ -275,15 +276,16 @@ type DeviceEnd struct {
 	ID     string          `json:"id,omitempty"`
 	Answer json.RawMessage `json:"answer,omitempty"`
 	Device string          `json:"device" minLength:"1"`
+	Where  string          `json:"where" doc:"As in SessionEnd."`
 }
 
 // endDevice is endSession for all that one person has on a device. On another server's, that's all this one has heard of.
 func (s *Server) endDevice(ctx context.Context, me *account, in DeviceEnd) (*Empty, error) {
-	return s.end(ctx, me, endAnyDevice, in.Device, Answered{in.ID, in.Answer}, func(one store.Session) string { return one.Device }, s.Store.EndDevice)
+	return s.end(ctx, me, endAnyDevice, in.Where, in.Device, Answered{in.ID, in.Answer}, func(one store.Session) string { return one.Device }, s.Store.EndDevice)
 }
 
-// end ends the sessions of which name gives the target: here with do, or if there are none, at the first other server that has some.
-func (s *Server) end(ctx context.Context, me *account, action, target string, proof Answered, name func(store.Session) string, do func(ctx context.Context, person, target string) error) (*Empty, error) {
+// end ends the sessions at one place of which name gives the target: with do if that's here, or else by asking that server.
+func (s *Server) end(ctx context.Context, me *account, action, where, target string, proof Answered, name func(store.Session) string, do func(ctx context.Context, person, target string) error) (*Empty, error) {
 	allowed := func(person string) error {
 		if person == me.ID {
 			return nil
@@ -291,14 +293,14 @@ func (s *Server) end(ctx context.Context, me *account, action, target string, pr
 		if !me.Admin {
 			return errAdminsOnly
 		}
-		_, err := s.confirm(ctx, me, action, target, proof)
+		_, err := s.confirm(ctx, me, action, where+" "+target, proof)
 		return err
 	}
 	local, err := s.Store.Sessions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if i := slices.IndexFunc(local, func(one store.Session) bool { return name(one) == target }); i >= 0 {
+	if i := slices.IndexFunc(local, func(one store.Session) bool { return s.where(one) == where && name(one) == target }); i >= 0 {
 		person := local[i].Person
 		if err := allowed(person); err != nil {
 			return nil, err
@@ -307,6 +309,9 @@ func (s *Server) end(ctx context.Context, me *account, action, target string, pr
 		return &Empty{}, do(ctx, person, target)
 	}
 	for _, p := range s.Config.Peers {
+		if p.Name() != where {
+			continue
+		}
 		peer, err := s.Store.Peer(ctx, p.Name())
 		if err != nil {
 			return nil, err

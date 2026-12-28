@@ -187,7 +187,7 @@
             "type": "string"
           },
           "target": {
-            "description": "The passkey, person, session or device it's for. Empty for a new passkey of one's own.",
+            "description": "The passkey, person, session or device it's for. To end a session or device, its Where and a space come first. Empty for a new passkey of one's own.",
             "type": "string"
           }
         },
@@ -295,10 +295,15 @@
           },
           "id": {
             "type": "string"
+          },
+          "where": {
+            "description": "As in SessionEnd.",
+            "type": "string"
           }
         },
         "required": [
-          "device"
+          "device",
+          "where"
         ],
         "type": "object"
       },
@@ -1207,10 +1212,15 @@
           },
           "session": {
             "type": "string"
+          },
+          "where": {
+            "description": "As in Session. Another server says itself what its IDs are, so one can take another's.",
+            "type": "string"
           }
         },
         "required": [
-          "session"
+          "session",
+          "where"
         ],
         "type": "object"
       },

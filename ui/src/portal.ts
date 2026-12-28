@@ -234,7 +234,7 @@ function signIns(sessions: Session[]) {
 function devices(sessions: Session[], end: (one: Session) => Promise<void>, endAll: (one: Session) => Promise<void>, apps?: Schemas["AppName"][]) {
   const groups = new Map<string, [Session, ...Session[]]>();
   for (const one of sessions) {
-    const key = one.device ? `${one.where} ${one.device.id}` : one.id;
+    const key = `${one.where} ${one.device?.id ?? one.id}`; // another server can give its own the ID of one elsewhere
     const group = groups.get(key);
     if (group) group.push(one);
     else groups.set(key, [one]);
@@ -401,21 +401,21 @@ async function renameDevice({ id, name }: Schemas["Device"], { agent }: Session)
 
 /** Ends someone else's session, or all on a device, confirmed with a passkey. */
 async function endTheirs({ name }: Schemas["Person"], theirs: Session, device?: Schemas["Device"]) {
-  const prompt = device ? await confirmation("end-device", device.id) : await confirmation("end-session", theirs.id);
+  const prompt = device ? await confirmation("end-device", `${theirs.where} ${device.id}`) : await confirmation("end-session", `${theirs.where} ${theirs.id}`);
   const proof = await ask({ title: device ? `End all of ${name}'s sessions there?` : `End ${name}'s session?`, text: `${theirs.agent}, ${theirs.where}.`, accept: "End" },
     () => usePasskey(prompt));
   if (proof) await (device ? endDevice : endSession)(theirs, proof);
 }
 
 /** Ends a session. Someone else's needs proof. */
-async function endSession({ id }: Session, proof?: Answered) {
-  await ok(api.POST("/api/sessions/end", { body: { session: id, ...proof } }));
+async function endSession({ id, where }: Session, proof?: Answered) {
+  await ok(api.POST("/api/sessions/end", { body: { session: id, where, ...proof } }));
   await portalPage();
 }
 
 /** Ends every session on a session's device. Someone else's needs proof. */
-async function endDevice({ device }: Session, proof?: Answered) {
-  if (device) await ok(api.POST("/api/devices/end", { body: { device: device.id, ...proof } }));
+async function endDevice({ device, where }: Session, proof?: Answered) {
+  if (device) await ok(api.POST("/api/devices/end", { body: { device: device.id, where, ...proof } }));
   await portalPage();
 }
 
