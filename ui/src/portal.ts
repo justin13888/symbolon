@@ -113,7 +113,7 @@ function watch({ me, version }: Schemas["Portal"], update: (data?: Schemas["Stat
   document.addEventListener("visibilitychange", run, { signal }); // timers sleep with the device
 }
 
-/** The accounts whose sessions are unfolded, which drawing the page again mustn't fold. */
+/** The accounts and devices whose lists are unfolded, which drawing the page again mustn't fold. */
 const unfolded = new Set<string>();
 
 /** The portal, or its sign-in page. alone means that nobody asked for it, so that it isn't use. */
@@ -139,7 +139,7 @@ export async function portalPage(alone = false) {
     ...(people ? [waits] : []),
     ...(changes.length ? [pending(changes, people)] : []),
     passkeys(portal.passkeys, changes.some(({ account, passkey }) => passkey !== undefined && (!people || people.some(({ id, self }) => self && id === account)))),
-    section("Sessions", portal.sessions.map((one) => session(one, () => endSession(one)))),
+    signIns(portal.sessions),
     card,
     ...(people ? [section("Accounts", people.map((one) => person(one, changes, portal)),
       button("Add an account", "primary small", () => edit(undefined, portal)))] : []));
@@ -222,21 +222,68 @@ function passkeys(list: Schemas["Passkey"][], waits: boolean) {
   return made;
 }
 
-/** Shows one session, with a button that ends it. An admin sees the IDs of someone else's apps, and gives this server's. */
+/** Lists where one is signed in. */
+function signIns(sessions: Session[]) {
+  const made = section("Devices", devices(sessions, endSession, endDevice));
+  made.firstElementChild?.after(h("p", { className: "note" },
+    "A device is one browser at one site, so the portal and the sign-in page each count. Cleared cookies, a private window or another browser profile make a new one."));
+  return made;
+}
+
+/** Shows sessions by device. One without stays on its own, however alike two look. An admin sees the IDs of someone else's apps, and gives this server's. */
+function devices(sessions: Session[], end: (one: Session) => Promise<void>, endAll: (one: Session) => Promise<void>, apps?: Schemas["AppName"][]) {
+  const groups = new Map<string, [Session, ...Session[]]>();
+  for (const one of sessions) {
+    const key = one.device ? `${one.where} ${one.device.id}` : one.id;
+    const group = groups.get(key);
+    if (group) group.push(one);
+    else groups.set(key, [one]);
+  }
+  return [...groups].map(([key, all]) => {
+    const [last] = all; // they come newest first
+    const { device } = last;
+    const passkeys = [...new Set(all.map(({ passkey }) => passkey))].filter(Boolean);
+    const more = all.length > 1 && unfolding(key, count(all.length, "sign-in"), all.map((one) => session(one, () => end(one), apps)));
+    return h("li", {},
+      h("div", { className: "row" },
+        h("span", { className: "who" },
+          h("strong", {}, device?.name ?? last.agent, all.some(({ current }) => current) && h("em", { className: "tag" }, "This device"),
+            device?.new && h("em", { className: "tag" }, "New")),
+          h("small", {}, device?.name !== undefined && `${last.agent} · `, last.where, last.address !== undefined && ` · from ${last.address}`),
+          h("small", {}, ...(device ? ["First seen ", time(device.since), " · last used ", time(Math.max(...all.map(({ used }) => used)))] : [range(last.created, last.used)]),
+            passkeys.length > 0 && ` · ${passkeys.length > 1 ? "passkeys" : "passkey"} ${passkeys.join(", ")}`),
+          !more && opened(last, apps)),
+        device?.here && button("Rename", "quiet", () => renameDevice(device, last)),
+        button("End", "quiet danger", () => (device ? endAll : end)(last))),
+      more);
+  });
+}
+
+/** Names the apps that a session opened. */
+const opened = ({ apps: ids }: Session, apps?: Schemas["AppName"][]) =>
+  ids.length > 0 && h("small", {}, ...(apps ? ids.flatMap((id, i) => [i > 0 && ", ", appLabel(id, apps)]) : [ids.join(", ")]));
+
+/** Shows one of a device's sessions, with a button that ends it alone. */
 const session = (one: Session, end: () => Promise<void>, apps?: Schemas["AppName"][]) =>
   h("li", { className: "row" },
     h("span", { className: "who" },
-      h("strong", {}, one.agent, one.current && h("em", { className: "tag" }, "This session")),
-      h("small", {}, `${one.where} · `, range(one.created, one.used), one.passkey && ` · passkey ${one.passkey}`),
-      one.apps.length > 0 && h("small", {}, ...(apps ? one.apps.flatMap((id, i) => [i > 0 && ", ", appLabel(id, apps)]) : [one.apps.join(", ")]))),
+      h("span", {}, range(one.created, one.used), one.current && h("em", { className: "tag" }, "This session")),
+      h("small", {}, one.agent, one.address !== undefined && ` · from ${one.address}`, one.passkey && ` · passkey ${one.passkey}`),
+      opened(one, apps)),
     button("End", "quiet danger", end));
+
+/** Makes a list that unfolds, and stays so when the page is drawn again. */
+function unfolding(key: string, label: string, rows: Node[]) {
+  const made = h("details", { open: unfolded.has(key) }, h("summary", {}, label), h("ul", {}, ...rows));
+  made.ontoggle = () => unfolded[made.open ? "add" : "delete"](key);
+  return made;
+}
 
 /** Shows someone an admin looks after. */
 function person(one: Schemas["Person"], changes: Schemas["Change"][], portal: Around) {
   const waits = changes.some(({ account }) => account === one.id); // only one change of an account can wait
-  const sessions = one.sessions.length > 0 && h("details", { open: unfolded.has(one.id) }, h("summary", {}, count(one.sessions.length, "session")),
-    h("ul", {}, ...one.sessions.map((theirs) => session(theirs, () => endTheirs(one, theirs), portal.apps))));
-  if (sessions) sessions.ontoggle = () => unfolded[sessions.open ? "add" : "delete"](one.id);
+  const theirs = devices(one.sessions, (which) => endTheirs(one, which), (which) => endTheirs(one, which, which.device), portal.apps);
+  const sessions = theirs.length > 0 && unfolding(one.id, count(theirs.length, "device"), theirs);
   return h("li", {},
     h("div", { className: "row" }, avatar(one.name),
       h("span", { className: "who" },
@@ -343,17 +390,32 @@ async function remove({ id, name }: Schemas["Passkey"]) {
   await portalPage();
 }
 
-/** Ends someone else's session, confirmed with a passkey. */
-async function endTheirs({ name }: Schemas["Person"], theirs: Session) {
-  const prompt = await confirmation("end-session", theirs.id);
-  const proof = await ask({ title: `End ${name}'s session?`, text: `${theirs.agent}, ${theirs.where}.`, accept: "End" },
+/** Changes what one calls a device, confirmed with a passkey. */
+async function renameDevice({ id, name }: Schemas["Device"], { agent }: Session) {
+  const prompt = await confirmation("rename-device", id);
+  const renamed = await ask({ title: "Rename device", text: "Only you see this name.", accept: "Rename", name: name ?? agent }, async (to) => ({ ...(await usePasskey(prompt)), name: to }));
+  if (!renamed) return;
+  await ok(api.POST("/api/devices/rename", { body: { device: id, ...renamed } }));
+  await portalPage();
+}
+
+/** Ends someone else's session, or all on a device, confirmed with a passkey. */
+async function endTheirs({ name }: Schemas["Person"], theirs: Session, device?: Schemas["Device"]) {
+  const prompt = device ? await confirmation("end-device", device.id) : await confirmation("end-session", theirs.id);
+  const proof = await ask({ title: device ? `End all of ${name}'s sessions there?` : `End ${name}'s session?`, text: `${theirs.agent}, ${theirs.where}.`, accept: "End" },
     () => usePasskey(prompt));
-  if (proof) await endSession(theirs, proof);
+  if (proof) await (device ? endDevice : endSession)(theirs, proof);
 }
 
 /** Ends a session. Someone else's needs proof. */
 async function endSession({ id }: Session, proof?: Answered) {
   await ok(api.POST("/api/sessions/end", { body: { session: id, ...proof } }));
+  await portalPage();
+}
+
+/** Ends every session on a session's device. Someone else's needs proof. */
+async function endDevice({ device }: Session, proof?: Answered) {
+  if (device) await ok(api.POST("/api/devices/end", { body: { device: device.id, ...proof } }));
   await portalPage();
 }
 

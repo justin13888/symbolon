@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/justin13888/symbolon/internal/peers"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
+	"github.com/justin13888/symbolon/internal/web"
 )
 
 func named(in fields, name string) fields {
@@ -417,5 +419,159 @@ func TestMetrics(t *testing.T) {
 	// A whole word: a hash may hold the letters.
 	if name := regexp.MustCompile(`(?i)\bada\b`).FindString(w.Body.String()); name != "" {
 		t.Error("the metrics name a person")
+	}
+}
+
+// devices returns the sessions that the portal shows by device, or fails if one has none.
+func devices(t *testing.T, sessions []web.Session) map[string][]web.Session {
+	t.Helper()
+	all := map[string][]web.Session{}
+	for _, one := range sessions {
+		if one.Device == nil {
+			t.Fatalf("a session without a device: %+v", one)
+		}
+		all[one.Device.ID] = append(all[one.Device.ID], one)
+	}
+	return all
+}
+
+func TestSignInsAreGroupedByDevice(t *testing.T) {
+	s := start(t)
+	ada, key := s.admin(t)
+	_, benKey := s.member(t, "ben@example.com")
+	home := ada.portal().Sessions[0]
+	if home.Device == nil || !home.Device.New || !home.Device.Here || home.Device.Since != home.Created || home.Where != "account.example.com" {
+		t.Fatalf("the portal's own: %+v", home)
+	}
+	out := logged(t)
+	desk := newBrowser(t, s.Server)
+	desk.client.Transport = trip(func(r *http.Request) (*http.Response, error) {
+		r.RemoteAddr = "192.0.2.7:1234"
+		return s.RoundTrip(r)
+	})
+	for range 4 {
+		desk.signIn(testkit.Issuer, key)
+	}
+	fresh := desk.begin("prompt", "login")
+	desk.open(fresh, desk.signInFor(fresh, key))
+	if text := out.String(); strings.Count(text, `"new_device":true`) != 1 || strings.Count(text, `"new_device":false`) != 4 {
+		t.Errorf("the events: %s", text)
+	}
+	for range 2 { // two private windows of the same browser, or two like it
+		newBrowser(t, s.Server).signIn(testkit.Issuer, key)
+	}
+	desk.signIn(testkit.Issuer, benKey)
+
+	mine := devices(t, ada.portal().Sessions)
+	var of []int
+	var five string
+	for id, all := range mine {
+		if of = append(of, len(all)); len(all) == 5 {
+			five = id
+		}
+	}
+	if slices.Sort(of); !slices.Equal(of, []int{1, 1, 1, 5}) {
+		t.Fatalf("sign-ins on each device: %v", of)
+	}
+	if last := mine[five][0]; last.Address != "192.0.2.7" || last.Where != "auth.example.com" || len(last.Apps) != 1 || last.Passkey != "Laptop" {
+		t.Errorf("the last one: %+v", last)
+	}
+
+	// Ben used the same browser, and neither of them hears of the other. An admin sees his device, and not what he calls it.
+	ben := newBrowser(t, s.Server)
+	ben.signIn(testkit.Portal, benKey)
+	var his string
+	for id, all := range devices(t, ben.portal().Sessions) {
+		if mine[id] != nil {
+			t.Error("two people have the same device")
+		}
+		if all[0].Where == "auth.example.com" {
+			if his = id; !all[0].Device.New {
+				t.Error("it isn't new to him, so someone else used it")
+			}
+		}
+	}
+	rename := func(b *browser, by *testkit.Passkey, asked, device string) int {
+		t.Helper()
+		in := named(b.prove(testkit.Portal, "rename-device", asked, by), " Ben's  desk ")
+		in["device"] = device
+		return b.post(testkit.Portal+"/api/devices/rename", in, nil)
+	}
+	if status := rename(ben, benKey, his, his); status != http.StatusOK || devices(t, ben.portal().Sessions)[his][0].Device.Name != "Ben's desk" {
+		t.Errorf("renaming: %d", status)
+	}
+	if status := rename(ben, benKey, his, five); status != http.StatusForbidden {
+		t.Errorf("the proof for one device renames another: %d", status)
+	}
+	if status := rename(ada, key, his, his); status != http.StatusNotFound {
+		t.Errorf("an admin renames another's: %d", status)
+	}
+	if status := ben.post(testkit.Portal+"/api/devices/rename", fields{"device": his, "name": "x", "id": "", "answer": fields{}}, nil); status != http.StatusForbidden {
+		t.Errorf("without a passkey: %d", status)
+	}
+	for _, person := range ada.portal().People {
+		if person.ID == "2" && devices(t, person.Sessions)[his][0].Device.Name != "" {
+			t.Error("an admin sees the name")
+		}
+	}
+
+	end := func(b *browser, device string, in fields) int {
+		t.Helper()
+		in["device"] = device
+		return b.post(testkit.Portal+"/api/devices/end", in, nil)
+	}
+	for name, status := range map[string]int{
+		"another's":                    end(ben, five, ben.prove(testkit.Portal, "end-device", five, benKey)),
+		"an admin without a passkey":   end(ada, his, fields{}),
+		"an admin with proof for more": end(ada, his, ada.prove(testkit.Portal, "end-device", five, key)),
+		"proof for a session":          end(ada, his, ada.prove(testkit.Portal, "end-session", his, key)),
+	} {
+		if status != http.StatusForbidden {
+			t.Errorf("%s: %d", name, status)
+		}
+	}
+	if status := end(ada, "", fields{}); status != http.StatusUnprocessableEntity {
+		t.Errorf("no device: %d", status)
+	}
+	if status := end(ada, five, fields{}); status != http.StatusOK || len(ada.portal().Sessions) != 3 {
+		t.Errorf("one's own: %d, and %d sessions are left", status, len(ada.portal().Sessions))
+	}
+	if _, _, body := desk.get(testkit.Issuer + "/api/accounts"); strings.Contains(body, "ada@example.com") || !strings.Contains(body, "ben@example.com") {
+		t.Errorf("signed in there: %s", body)
+	}
+	if status := end(ada, his, ada.prove(testkit.Portal, "end-device", his, key)); status != http.StatusOK {
+		t.Errorf("an admin couldn't end it: %d", status)
+	}
+	if _, _, body := desk.get(testkit.Issuer + "/api/accounts"); strings.Contains(body, "ben@example.com") {
+		t.Error("he's still signed in there")
+	}
+}
+
+func TestDeviceEndsFromAnotherServer(t *testing.T) {
+	first, second := pair(t)
+	ada, key := first.admin(t)
+	first.talk(t)
+	there := newBrowser(t, second.Server)
+	for range 3 {
+		there.signIn(testkit.Other, key)
+	}
+	_, kept := newBrowser(t, second.Server).signIn(testkit.Other, key)
+	first.talk(t)
+	for id, all := range devices(t, ada.portal().Sessions) {
+		if len(all) == 3 {
+			if all[0].Where != "auth2.example.com" || all[0].Device.Here || all[0].Address != "" {
+				t.Errorf("another server's: %+v", all[0])
+			}
+			if status := ada.post(testkit.Portal+"/api/devices/end", fields{"device": id}, nil); status != http.StatusOK {
+				t.Fatalf("ending it: %d", status)
+			}
+		}
+	}
+	if left := ada.portal().Sessions; len(left) != 2 {
+		t.Errorf("shown: %+v", left)
+	}
+	first.talk(t)
+	if left, err := second.store.Sessions(t.Context()); err != nil || len(left) != 1 || left[0].ID != kept {
+		t.Errorf("left there: %+v, %v", left, err)
 	}
 }

@@ -503,3 +503,54 @@ func TestGuideWithTheRealThing(t *testing.T) {
 	keys["fay"] = join(t, old, r.front, "6", "fay")
 	everyone(t, "in the end", keys, "ada eve fay", r.front[0], r.front[1])
 }
+
+// TestDevicesBesideTheRealThing signs one browser in at both versions in turn, on one database. What the last release did is on its own, and
+// each version ends what the other began.
+func TestDevicesBesideTheRealThing(t *testing.T) {
+	released, this := versions(t)
+	t.Parallel()
+	a, b := testkit.Configs(t)
+	now := launch(t, [2]string{this, this}, a, b)
+	key := join(t, this, now, "1", "ada")
+	old := launch(t, [2]string{released, released}, a, b)
+	desk, ada := now[0].browse(), now[0].browse()
+	at := func(p *process) string {
+		t.Helper()
+		desk.client.Transport = p
+		status, session := desk.signIn(testkit.Issuer, key)
+		if status != http.StatusOK {
+			t.Fatalf("signing in: %d", status)
+		}
+		return session
+	}
+	first, second, theirs, after := at(now[0]), at(now[0]), at(old[0]), at(now[0])
+	ada.signIn(testkit.Portal, key)
+	device := func() map[string]string {
+		t.Helper()
+		all := map[string]string{}
+		for _, one := range ada.portal().Sessions {
+			if all[one.ID] = "none"; one.Device != nil {
+				all[one.ID] = one.Device.ID
+			}
+		}
+		return all
+	}
+	seen := device()
+	if len(seen) != 5 || seen[first] == "none" || seen[first] != seen[second] || seen[theirs] != "none" || seen[after] == "none" || seen[after] == seen[first] {
+		t.Errorf("devices by session: %v", seen)
+	}
+	if status := ada.post(testkit.Portal+"/api/devices/end", fields{"device": seen[first]}, nil); status != http.StatusOK {
+		t.Errorf("ending a device: %d", status)
+	}
+	if status := ada.post(testkit.Portal+"/api/sessions/end", fields{"session": theirs}, nil); status != http.StatusOK {
+		t.Errorf("ending what the last release began: %d", status)
+	}
+	ada.client.Transport = old[0]
+	if status := ada.post(testkit.Portal+"/api/sessions/end", fields{"session": after}, nil); status != http.StatusOK {
+		t.Errorf("ending a device's at the last release: %d", status)
+	}
+	ada.client.Transport = now[0]
+	if left := device(); len(left) != 1 {
+		t.Errorf("left: %v", left)
+	}
+}

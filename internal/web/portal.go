@@ -27,6 +27,8 @@ const (
 	block         = "block"
 	newInvite     = "invite"
 	endAnySession = "end-session"
+	endAnyDevice  = "end-device"
+	renameDevice  = "rename-device"
 )
 
 // portalPages serves the portal's host.
@@ -78,6 +80,8 @@ func (s *Server) portalAPI(api huma.API) {
 	action(s, api, "/api/passkeys/rename", "renamePasskey", s.renamePasskey)
 	action(s, api, "/api/passkeys/remove", "removePasskey", s.removePasskey)
 	action(s, api, "/api/sessions/end", "endSession", s.endSession)
+	action(s, api, "/api/devices/rename", "renameDevice", s.renameDevice)
+	action(s, api, "/api/devices/end", "endDevice", s.endDevice)
 	action(s, api, "/api/people/block", "block", s.block)
 	action(s, api, "/api/changes/suggest", "suggestChange", s.suggest)
 	action(s, api, "/api/changes/cancel", "cancelChange", s.cancelChange)
@@ -152,8 +156,8 @@ var (
 
 // Confirmation is what a fresh passkey should allow.
 type Confirmation struct {
-	Action string `json:"action" enum:"add-passkey,rename-passkey,remove-passkey,block,invite,end-session"`
-	Target string `json:"target" doc:"The passkey, person or session it's for. Empty for a new passkey of one's own."`
+	Action string `json:"action" enum:"add-passkey,rename-passkey,remove-passkey,block,invite,end-session,rename-device,end-device"`
+	Target string `json:"target" doc:"The passkey, person, session or device it's for. Empty for a new passkey of one's own."`
 }
 
 // ask prompts for a passkey to confirm exactly one action on one target.
@@ -200,11 +204,11 @@ func (s *Server) storePasskey(ctx context.Context, by store.Permit, in Answered,
 	return &Empty{}, nil
 }
 
-// cleanName trims a passkey's name, and refuses one that's empty or too long.
+// cleanName trims a name for a passkey or device, and refuses one that's empty or too long.
 func cleanName(name string) (string, error) {
 	name = strings.Join(strings.Fields(name), " ")
 	if name == "" || utf8.RuneCountInString(name) > 60 {
-		return "", problem{http.StatusBadRequest, "Give the passkey a name of up to 60 characters."}
+		return "", problem{http.StatusBadRequest, "Give it a name of up to 60 characters."}
 	}
 	return name, nil
 }
@@ -263,43 +267,87 @@ type SessionEnd struct {
 
 // endSession ends one's own session, or with a fresh passkey, as an admin, anyone's.
 func (s *Server) endSession(ctx context.Context, me *account, in SessionEnd) (*Empty, error) {
-	local, err := s.Store.Sessions(ctx)
-	if err != nil {
-		return nil, err
-	}
-	allowed := func(session store.Session) error {
-		if session.Person == me.ID {
+	return s.end(ctx, me, endAnySession, in.Session, Answered{in.ID, in.Answer}, func(one store.Session) string { return one.ID }, s.Store.EndSession)
+}
+
+// DeviceEnd names a device on which to end every session. Someone else's needs proof, as in Answered.
+type DeviceEnd struct {
+	ID     string          `json:"id,omitempty"`
+	Answer json.RawMessage `json:"answer,omitempty"`
+	Device string          `json:"device" minLength:"1"`
+}
+
+// endDevice is endSession for all that one person has on a device. On another server's, that's all this one has heard of.
+func (s *Server) endDevice(ctx context.Context, me *account, in DeviceEnd) (*Empty, error) {
+	return s.end(ctx, me, endAnyDevice, in.Device, Answered{in.ID, in.Answer}, func(one store.Session) string { return one.Device }, s.Store.EndDevice)
+}
+
+// end ends the sessions of which name gives the target: here with do, or if there are none, at the first other server that has some.
+func (s *Server) end(ctx context.Context, me *account, action, target string, proof Answered, name func(store.Session) string, do func(ctx context.Context, person, target string) error) (*Empty, error) {
+	allowed := func(person string) error {
+		if person == me.ID {
 			return nil
 		}
 		if !me.Admin {
 			return errAdminsOnly
 		}
-		_, err := s.confirm(ctx, me, endAnySession, in.Session, Answered{in.ID, in.Answer})
+		_, err := s.confirm(ctx, me, action, target, proof)
 		return err
 	}
-	this := func(session store.Session) bool { return session.ID == in.Session }
-	if i := slices.IndexFunc(local, this); i >= 0 {
-		if err := allowed(local[i]); err != nil {
+	local, err := s.Store.Sessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if i := slices.IndexFunc(local, func(one store.Session) bool { return name(one) == target }); i >= 0 {
+		person := local[i].Person
+		if err := allowed(person); err != nil {
 			return nil, err
 		}
-		s.Events.Record(ctx, telemetry.SessionEnded, "person", local[i].Person, "by", me.ID)
-		return &Empty{}, s.Store.EndSession(ctx, local[i].Person, in.Session)
+		s.Events.Record(ctx, telemetry.SessionEnded, "person", person, "by", me.ID)
+		return &Empty{}, do(ctx, person, target)
 	}
 	for _, p := range s.Config.Peers {
 		peer, err := s.Store.Peer(ctx, p.Name())
 		if err != nil {
 			return nil, err
 		}
-		if i := slices.IndexFunc(peer.Sessions, this); i >= 0 {
-			if err := allowed(peer.Sessions[i]); err != nil {
-				return nil, err
+		person, ids := "", []string{}
+		for _, one := range peer.Sessions {
+			if name(one) == target {
+				person, ids = one.Person, append(ids, one.ID)
 			}
-			s.Events.Record(ctx, telemetry.SessionEnded, "person", peer.Sessions[i].Person, "by", me.ID)
-			defer s.Peers.Changed()
-			return &Empty{}, s.Store.EndElsewhere(ctx, p.Name(), in.Session)
 		}
+		if len(ids) == 0 {
+			continue
+		}
+		if err := allowed(person); err != nil {
+			return nil, err
+		}
+		s.Events.Record(ctx, telemetry.SessionEnded, "person", person, "by", me.ID)
+		defer s.Peers.Changed()
+		return &Empty{}, s.Store.EndElsewhere(ctx, p.Name(), ids...)
 	}
 	return nil, store.ErrNotFound
+}
+
+// DeviceName is a new name for a device.
+type DeviceName struct {
+	Answered
+	Device string `json:"device"`
+	Name   string `json:"name"`
+}
+
+// renameDevice changes what one calls one of one's own devices.
+func (s *Server) renameDevice(ctx context.Context, me *account, in DeviceName) (*Empty, error) {
+	name, err := cleanName(in.Name)
+	if err != nil {
+		return nil, err
+	}
+	// A thief with an open page could give their own device the name of a trusted one.
+	if _, err := s.confirm(ctx, me, renameDevice, in.Device, in.Answered); err != nil {
+		return nil, err
+	}
+	return &Empty{}, s.Store.RenameDevice(ctx, me.ID, in.Device, name)
 }
 
 // PersonBlock names a person to block, with proof.

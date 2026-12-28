@@ -375,13 +375,13 @@ try {
   assert.deepEqual((await used.allTextContents()).sort(), ["lab not an app of this server", "wiki Team handbook"]);
   if (shots) {
     await page.setViewportSize({ width: 360, height: 720 });
-    await page.click("summary:has-text('session')");
+    await page.click("summary:has-text('device')");
     await used.last().scrollIntoViewIfNeeded();
     await page.waitForTimeout(800);
-    await fits("the list of sessions");
-    await page.screenshot({ path: join(shots, "sessions-phone.png") });
+    await fits("the list of devices");
+    await page.screenshot({ path: join(shots, "devices-phone.png") });
     await page.setViewportSize({ width: 760, height: 720 });
-    await page.screenshot({ path: join(shots, "sessions.png") });
+    await page.screenshot({ path: join(shots, "devices.png") });
   }
 
   // Keeping someone out, and letting them in again.
@@ -445,9 +445,37 @@ try {
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Sign out");
 
-  // Leaving: the app's session from the portal, then the portal, then the sign-in page's own list.
-  await page.goto(request);
+  // One browser is one device, however often it signs in, but the portal counts apart.
+  await page.goto(`${request}&prompt=login`);
+  await page.click("text=Use your passkey");
+  await page.waitForSelector("text=Continue as Ada Lovelace");
+  await page.click("text=Continue to Notes");
+  await arrived();
   await page.goto(account);
+  const mine = page.locator("section:has(h2:text-is('Devices')) > ul > li");
+  const desk = mine.filter({ hasText: "· from 127.0.0.1" }).filter({ hasText: "2 sign-ins" });
+  assert.deepEqual([await mine.count(), await desk.count(), await mine.locator(".tag:text-is('New')").count()], [2, 1, 2]);
+  await desk.locator("text=Rename").click();
+  await page.fill("dialog input", "Desk");
+  await page.press("dialog input", "Enter");
+  await desk.locator("strong:has-text('Desk')").waitFor();
+  await desk.locator("summary").click();
+  assert.equal(await desk.locator("li:has-text('Notes')").count(), 2);
+  if (shots) {
+    await page.waitForTimeout(800);
+    await mine.last().scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(shots, "own-devices.png") });
+    await page.setViewportSize({ width: 360, height: 720 });
+    await fits("one's own devices");
+    await desk.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(shots, "own-devices-phone.png") });
+    await page.setViewportSize({ width: 760, height: 720 });
+  }
+  await desk.locator("li").last().locator("text=End").click();
+  await desk.waitFor({ state: "detached" });
+  await page.click("li:has-text('Desk') >> text=Notes");
+
+  // Leaving: the app's device from the portal, then the portal, then the sign-in page's own list.
   await page.click("li:has-text('Notes') >> text=End");
   await page.waitForSelector("li:has-text('Notes')", { state: "detached" });
   await page.click("text=Sign out");

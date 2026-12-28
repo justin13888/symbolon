@@ -33,7 +33,21 @@ type Session struct {
 	Passkey string   `json:"passkey" doc:"The name of the passkey it began with, or the start of its hash. Empty if the server doesn't say."`
 	Current bool     `json:"current"`
 	Apps    []string `json:"apps" doc:"Names in one's own sessions, or an ID if this server doesn't have the app. In other people's, always IDs."`
+	Address string   `json:"address,omitempty" doc:"Where the sign-in came from. Only for sessions on this server."`
+	Device  *Device  `json:"device,omitempty" doc:"Absent if the server doesn't say, as for a sign-in at an older version. Such a session is on its own: nothing else shows that two share a device."`
 }
+
+// Device is one browser, as one person uses it on one server's sign-in page or portal. Its sessions have the same ID and Where.
+type Device struct {
+	ID    string `json:"id"`
+	Name  string `json:"name,omitempty" doc:"What one calls it. Absent for other people's, and on other servers."`
+	Since int64  `json:"since" doc:"When they first signed in there, in Unix milliseconds."`
+	New   bool   `json:"new" doc:"That was within the last week."`
+	Here  bool   `json:"here" doc:"It's one's own and on this server, so it can be renamed."`
+}
+
+// newFor is how long the portal says that a device is new.
+const newFor = 7 * 24 * time.Hour
 
 // Person is a person or machine an admin looks after.
 type Person struct {
@@ -263,7 +277,7 @@ func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]Ses
 	if err != nil {
 		return nil, err
 	}
-	where := make([]string, len(local))
+	all, where := local, make([]string, len(local))
 	for i, session := range local {
 		if where[i] = host(s.Config.Issuer); session.Portal {
 			where[i] = host(s.Config.Portal.URL)
@@ -275,7 +289,7 @@ func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]Ses
 			return nil, err
 		}
 		for _, session := range peer.Sessions {
-			local, where = append(local, session), append(where, p.Name())
+			all, where = append(all, session), append(where, p.Name())
 		}
 	}
 	names, err := s.Store.PasskeyNames(ctx)
@@ -283,7 +297,7 @@ func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]Ses
 		return nil, err
 	}
 	byPerson := map[string][]Session{}
-	for i, session := range local {
+	for i, session := range all {
 		apps := orEmpty(session.Apps)
 		if session.Person == me.ID {
 			apps = make([]string, len(session.Apps))
@@ -291,10 +305,17 @@ func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]Ses
 				apps[i] = s.appName(app)
 			}
 		}
+		var device *Device
+		if session.Device != "" {
+			device = &Device{ID: session.Device, Since: session.Since, New: time.Since(time.UnixMilli(session.Since)) < newFor}
+			if session.Person == me.ID {
+				device.Name, device.Here = session.Name, i < len(local)
+			}
+		}
 		byPerson[session.Person] = append(byPerson[session.Person],
 			Session{
 				session.ID, session.Agent, where[i], session.Created, max(session.Used, session.Created),
-				cmp.Or(names[session.Person][session.Passkey], session.Passkey), session.ID == me.Session, apps,
+				cmp.Or(names[session.Person][session.Passkey], session.Passkey), session.ID == me.Session, apps, session.Address, device,
 			})
 	}
 	for _, list := range byPerson {
