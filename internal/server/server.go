@@ -21,6 +21,7 @@ import (
 	"github.com/justin13888/symbolon/internal/provider"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
+	"github.com/justin13888/symbolon/internal/trail"
 	"github.com/justin13888/symbolon/internal/web"
 )
 
@@ -46,6 +47,8 @@ type Server struct {
 	peers  *peers.Peers
 	apps   *provider.Provider
 	events *telemetry.Recorder
+	// failed is why the trail took nothing the last time, so that the log says it once.
+	failed error
 }
 
 // New opens the database and prepares the handlers.
@@ -54,7 +57,7 @@ func New(ctx context.Context, c *config.Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{config: c, store: db, events: &telemetry.Recorder{}}
+	s := &Server{config: c, store: db, events: &telemetry.Recorder{Trail: &trail.Log{Server: c.Name()}}}
 	if err := errors.Join(db.Trust(ctx, c.LineKey, c.RPID), s.prepare()); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
@@ -141,15 +144,21 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		uses, err = s.store.SecretUses(ctx)
 	}
+	var entries int64
+	if err == nil {
+		entries, err = s.store.TrailSize(ctx)
+	}
 	if err == nil {
 		gauges := map[string]float64{
+			"symbolon_trail_entries":                                      float64(entries),
+			"symbolon_trail_entries_limit":                                float64(s.config.Trail.Entries),
 			fmt.Sprintf("symbolon_state_info{hash=%q}", known.Hash()):     1,
 			fmt.Sprintf("symbolon_build_info{version=%q}", Version):       1,
 			fmt.Sprintf("symbolon_config_info{sha256=%q}", s.config.Hash): 1,
-			"symbolon_waiting":     flag(wait != ""),
-			"symbolon_clashes":     float64(len(known.State().Clashes)),
-			"symbolon_later_lines": float64(len(known.Later)),
-			"symbolon_outdated":    flag(known.Partial()),
+			"symbolon_waiting":                                            flag(wait != ""),
+			"symbolon_clashes":                                            float64(len(known.State().Clashes)),
+			"symbolon_later_lines":                                        float64(len(known.Later)),
+			"symbolon_outdated":                                           flag(known.Partial()),
 		}
 		for _, a := range held.Accounts {
 			var last time.Time // a machine works until its last secret for this server ends
@@ -219,6 +228,8 @@ func (s *Server) Run(ctx context.Context) error {
 	s.peers.First(ctx) // before anyone can sign in who was kept out meanwhile
 	wait.Go(func() { s.peers.Run(work) })
 	wait.Go(func() { s.purge(work) })
+	s.events.Trace(ctx, telemetry.ServerStarted, "version", Version)
+	wait.Go(func() { s.record(work) })
 	wait.Go(func() { s.apps.Announce(work) })
 
 	servers := []*http.Server{
@@ -261,7 +272,56 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	stop()
 	wait.Wait()
+	s.events.Trace(ctx, telemetry.ServerStopped, "version", Version)
+	s.write(context.WithoutCancel(ctx), true)
 	return errors.Join(result, s.store.Close())
+}
+
+// record writes the trail, every second. No request waits for it, so neither a slow disk nor a full one keeps anyone out by it.
+func (s *Server) record(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.write(ctx, false)
+		}
+	}
+}
+
+// write writes what waits for the trail. What fails waits for the next time.
+func (s *Server) write(ctx context.Context, last bool) {
+	log := s.events.Trail
+	noted, err := s.store.Noted(ctx)
+	for _, e := range noted {
+		log.Add(e)
+	}
+	entries := log.Take(last)
+	if len(entries) > 0 {
+		took, failed := s.store.Record(ctx, entries, s.config.Trail.Entries)
+		if failed != nil {
+			log.Return(entries[took:], !errors.Is(failed, store.ErrTrailFull))
+		}
+		err = errors.Join(err, failed)
+		if size, failed := s.store.TrailSize(ctx); failed == nil {
+			log.Crowded(size > s.config.Trail.Entries/2)
+		}
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil && s.failed == nil {
+		event := telemetry.TrailFailed
+		if errors.Is(err, store.ErrTrailFull) {
+			event = telemetry.TrailFull
+		}
+		s.events.Record(ctx, event, "error", err)
+	}
+	if err != nil || len(entries) > 0 {
+		s.failed = err
+	}
 }
 
 // purge deletes what has expired, every minute.
@@ -273,7 +333,8 @@ func (s *Server) purge(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := s.store.Purge(ctx); err != nil && ctx.Err() == nil {
+			err := errors.Join(s.store.Purge(ctx), s.store.Shorten(ctx, s.config.Name(), time.Now().Add(-time.Duration(s.config.Trail.Keep))))
+			if err != nil && ctx.Err() == nil {
 				slog.ErrorContext(ctx, "purging", "error", err)
 			}
 		}

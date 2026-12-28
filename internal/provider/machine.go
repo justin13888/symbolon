@@ -38,6 +38,7 @@ func (p *Provider) machineToken(w http.ResponseWriter, r *http.Request) {
 		refuse(refusal(accessDenied, "audience must be the ID of an app this account may use"))
 		return
 	}
+	telemetry.Note(ctx, "person", by.ID, "app", app, by.kind, by.name)
 	out := tokens{Type: "Bearer", Lasts: int64(tokenLifetime / time.Second)}
 	access := store.MachineAccess{Account: by.ID, Credential: by.credential, App: app}
 	if by.assertion != nil {
@@ -240,11 +241,13 @@ func (p *Provider) introspect(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
+		p.events.Trace(ctx, telemetry.AppRequestRefused, "app", app, "reason", string(tokenEnded))
 		answer(w, r, Introspection{})
 	case err != nil:
 		tell(w, r, failure(err))
 	default:
 		machine := found.Machine
+		p.events.Trace(ctx, telemetry.TokenUsed, "person", machine.ID, "app", app, "by", app)
 		about := Introspection{
 			Active: true, App: app, Issuer: p.config.Issuer, Subject: machine.ID, Username: machine.Username, Name: machine.Name,
 			Groups: machine.Apps[app], Attributes: machine.Attributes, Expires: found.Expires / 1000, Machine: true,

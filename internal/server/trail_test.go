@@ -1,0 +1,645 @@
+package server
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/facts"
+	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/testkit"
+	"github.com/justin13888/symbolon/internal/trail"
+)
+
+// trail writes what waits, checks the chain, and returns every entry from the number on.
+func (s *site) trail(t *testing.T, from int64) (all []trail.Entry) {
+	t.Helper()
+	s.Server.write(t.Context(), true)
+	var c trail.Check
+	end, err := s.store.Trail(t.Context(), func(text string) error {
+		e, bad := c.Next(text)
+		if bad != "" {
+			t.Error(bad)
+		}
+		if e.Number >= from {
+			all = append(all, e)
+		}
+		return nil
+	})
+	if bad := c.Finish(end); err != nil || len(bad) > 0 {
+		t.Fatalf("the trail: %v, %q", err, bad)
+	}
+	return all
+}
+
+// next returns the number that the trail's next entry gets.
+func (s *site) next(t *testing.T) int64 {
+	t.Helper()
+	return int64(len(s.trail(t, 0)) + 1)
+}
+
+// elsewhere returns a browser at another address, which calls itself something else.
+func (s *site) elsewhere(t *testing.T, address, agent string) *browser {
+	t.Helper()
+	b := newBrowser(t, s.Server)
+	b.move(address, agent)
+	return b
+}
+
+// move gives a browser another address and name, with the cookies that it has.
+func (b *browser) move(address, agent string) {
+	was := b.client.Transport
+	b.client.Transport = trip(func(r *http.Request) (*http.Response, error) {
+		r = r.Clone(r.Context())
+		r.RemoteAddr = address + ":1"
+		r.Header.Set("User-Agent", agent)
+		return was.RoundTrip(r)
+	})
+}
+
+// find returns the only entry of an event that fits.
+func find(t *testing.T, all []trail.Entry, event string, fits func(trail.Entry) bool) trail.Entry {
+	t.Helper()
+	found := slices.DeleteFunc(slices.Clone(all), func(e trail.Entry) bool { return e.Event != event || !fits(e) })
+	if len(found) != 1 {
+		t.Fatalf("%d of %s fit, in %s", len(found), event, shown(all))
+	}
+	return found[0]
+}
+
+// always fits everything.
+func always(trail.Entry) bool { return true }
+
+// shown puts entries in a line each.
+func shown(all []trail.Entry) string {
+	var out strings.Builder
+	for _, e := range all {
+		raw, _ := json.Marshal(e)
+		out.WriteString("\n" + string(raw))
+	}
+	return out.String()
+}
+
+const (
+	thief  = "203.0.113.9"
+	owner  = "198.51.100.7"
+	stolen = "Thief/1.0"
+)
+
+// Someone uses a synced passkey on a machine of their own. All they did is there, tied to that device, and apart from what the owner did.
+func TestTrailOfAStolenPasskey(t *testing.T) {
+	s := start(t)
+	b := s.elsewhere(t, owner, "Owner/1.0")
+	key, invite := testkit.NewPasskey(), b.invite("ada@example.com", false)
+	key.Options.BackupEligible = true
+	var p prompt
+	b.visit(testkit.Portal + "/join")
+	b.post(testkit.Portal+"/api/invites/begin", fields{"invite": invite}, &p)
+	if status := b.finish(invite, p, key); status != http.StatusOK || s.approve(t) != 1 {
+		t.Fatalf("a passkey: %d", status)
+	}
+	from := s.next(t)
+	_, mine := b.signIn(testkit.Issuer, key)
+	s.token(t, testkit.Secret, "code", b.open(b.begin(), mine))
+
+	other := s.elsewhere(t, thief, stolen)
+	request := other.begin()
+	session := other.signInFor(request, key)
+	first := s.token(t, testkit.Secret, "code", other.open(request, session))
+	second := s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", first.Refresh)
+	s.userinfo(t, second.Access)
+
+	all := s.trail(t, from)
+	in := find(t, all, "signed_in", func(e trail.Entry) bool { return e.Client == thief })
+	if in.Person != "1" || in.Session != session || !in.New || !in.Synced || !in.Verified || in.App != "notes" || in.Request != request || in.Redirect != callback || in.Agent != stolen {
+		t.Errorf("got %+v", in)
+	}
+	own := find(t, all, "signed_in", func(e trail.Entry) bool { return e.Client == owner })
+	if own.Session != mine || own.Device == in.Device || own.Passkey != in.Passkey || in.Passkey != store.PasskeyHash(key.ID()) {
+		t.Errorf("the owner's: %+v", own)
+	}
+	if asked := find(t, all, "passkey_asked", func(e trail.Entry) bool { return e.Client == thief }); asked.App != "notes" || asked.Request != request || asked.Redirect != callback {
+		t.Errorf("got %+v", asked)
+	}
+	sid := store.SID(session, "notes")
+	for _, event := range []string{"app_opened", "token_issued", "token_renewed", "token_used"} {
+		e := find(t, all, event, func(e trail.Entry) bool { return e.Device == in.Device })
+		if e.Session != session || e.Passkey != in.Passkey || e.App != "notes" || e.SID != sid || e.Person != "1" {
+			t.Errorf("got %+v", e)
+		}
+	}
+	find(t, all, "app_opened", func(e trail.Entry) bool { return e.Device == own.Device && e.Session == mine })
+}
+
+// A device is taken while its sessions live. What was used from then on is there, without a new sign-in.
+func TestTrailOfAStolenDevice(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	b.move(owner, "Owner/1.0")
+	_, session := b.signIn(testkit.Issuer, key)
+	b.signIn(testkit.Portal, key)
+	tokens := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+	device := find(t, s.trail(t, 0), "signed_in", func(e trail.Entry) bool { return e.Session == session }).Device
+	from, stolen := s.next(t), time.Now().Truncate(time.Millisecond)
+
+	b.open(b.begin(), session)
+	b.portal()
+	s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", tokens.Refresh)
+	all := s.trail(t, from)
+	for _, event := range []string{"app_opened", "token_renewed"} {
+		if e := find(t, all, event, always); e.Session != session || e.Device != device || e.Time.Before(stolen) {
+			t.Errorf("got %+v", e)
+		}
+	}
+	if e := find(t, all, "portal_used", always); e.Device == "" || e.Session == "" || e.Person != "1" || e.Client != owner {
+		t.Errorf("got %+v", e)
+	}
+	if slices.ContainsFunc(all, func(e trail.Entry) bool { return e.Event == "signed_in" }) {
+		t.Error("nobody signed in")
+	}
+}
+
+// Whoever has a copy of the cookie is in the same session, from another address and with another browser.
+func TestTrailOfACopiedCookie(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	b.move(owner, "Owner/1.0")
+	_, session := b.signIn(testkit.Issuer, key)
+	b.signIn(testkit.Portal, key)
+	from := s.next(t)
+	b.portal()
+	b.open(b.begin(), session)
+	copied := s.elsewhere(t, thief, stolen)
+	copied.client.Jar = b.client.Jar
+	copied.portal()
+	copied.open(copied.begin(), session)
+	all := s.trail(t, from)
+	for _, event := range []string{"portal_used", "app_opened"} {
+		mine := find(t, all, event, func(e trail.Entry) bool { return e.Client == owner && e.Agent == "Owner/1.0" })
+		theirs := find(t, all, event, func(e trail.Entry) bool { return e.Client == thief && e.Agent == stolen })
+		if mine.Session == "" || mine.Session != theirs.Session || mine.Device != theirs.Device {
+			t.Errorf("%s in session %s and %s", event, mine.Session, theirs.Session)
+		}
+	}
+}
+
+// Every attempt is there with its app, and why it failed.
+func TestTrailOfWhatWasTried(t *testing.T) {
+	s := start(t)
+	_, ada := s.member(t, "ada@example.com")
+	_, ben := s.member(t, "ben@example.com") // who may use no app
+	from := s.next(t)
+	b := s.elsewhere(t, thief, stolen)
+
+	request := b.begin()
+	session := b.signInFor(request, ben)
+	if status := b.post(testkit.Issuer+"/api/requests/"+request+"/continue", fields{"session": session}, nil); status != http.StatusForbidden {
+		t.Fatalf("ben gets into Notes: %d", status)
+	}
+
+	answer := func(key *testkit.Passkey) {
+		t.Helper()
+		request := b.begin()
+		var p prompt
+		b.post(testkit.Issuer+"/api/requests/"+request+"/ask", nil, &p)
+		if status := b.post(testkit.Issuer+"/api/sign-in", fields{"request": request, "id": p.ID, "answer": json.RawMessage(key.Answer(t, testkit.Issuer, p.Options))}, nil); status != http.StatusForbidden {
+			t.Errorf("signing in: %d", status)
+		}
+	}
+	unknown := testkit.NewPasskey()
+	unknown.Options.UserHandle = []byte("1")
+	answer(unknown)
+	ada.Sign = func([]byte) []byte { return []byte("made up") }
+	answer(ada)
+	ada.Sign = nil
+	if err := s.store.Block(t.Context(), "1"); err != nil {
+		t.Fatal(err)
+	}
+	answer(ada)
+	request = b.begin() // where someone cancels
+	if status := b.post(testkit.Issuer+"/api/requests/"+request+"/cancel", nil, nil); status != http.StatusOK {
+		t.Fatalf("canceling: %d", status)
+	}
+
+	all := s.trail(t, from)
+	if e := find(t, all, "app_refused", always); e.Person != "2" || e.App != "notes" || e.Session != session || e.Device == "" || e.Client != thief {
+		t.Errorf("got %+v", e)
+	}
+	for reason, want := range map[string]trail.Entry{
+		"unknown_passkey": {Passkey: store.PasskeyHash(unknown.ID())},
+		"wrong_answer":    {Passkey: store.PasskeyHash(ada.ID()), Person: "1"},
+		"blocked":         {Passkey: store.PasskeyHash(ada.ID()), Person: "1"},
+	} {
+		if e := find(t, all, "sign_in_failed", func(e trail.Entry) bool { return e.Reason == reason }); e.App != "notes" || e.Passkey != want.Passkey || e.Person != want.Person || e.Client != thief || e.Redirect == "" {
+			t.Errorf("%s: %+v", reason, e)
+		}
+	}
+	if e := find(t, all, "sign_in_canceled", always); e.App != "notes" || e.Request != request {
+		t.Errorf("got %+v", e)
+	}
+}
+
+// Someone with an admin's passkey changes things. Each is tied to their session, and what needed approval says whether it got it.
+func TestTrailOfWhatWasChanged(t *testing.T) {
+	s := start(t)
+	b, key := s.admin(t)
+	_, victim := b.signIn(testkit.Issuer, key)
+	eve := s.elsewhere(t, thief, stolen)
+	_, session := eve.signIn(testkit.Portal, key)
+	from := s.next(t)
+	owned := func(e trail.Entry) trail.Entry {
+		t.Helper()
+		if e.Session != session || e.Client != thief || e.Device == "" || e.Passkey != store.PasskeyHash(key.ID()) || e.By != "" && e.By != "1" {
+			t.Errorf("not tied to the session: %+v", e)
+		}
+		return e
+	}
+
+	if status, finish := eve.add("Mine", key, eve.keysOn()[0]); status != http.StatusOK {
+		t.Fatalf("a passkey: %d", status)
+	} else if status, _ := finish(); status != http.StatusOK {
+		t.Fatalf("adding it: %d", status)
+	}
+	s.approveOverLink(t)
+	ben := testkit.Accounts()[1]
+	ben.Admin, ben.Name = true, "Benjamin"
+	if status := eve.suggest(fields{"account": ben}); status != http.StatusOK {
+		t.Fatalf("a change: %d", status)
+	}
+	if status := eve.suggest(fields{"remove": "3"}); status != http.StatusOK {
+		t.Fatalf("a removal: %d", status)
+	}
+	if status := eve.post(testkit.Portal+"/api/sessions/end", fields{"session": victim, "where": "auth.example.com"}, nil); status != http.StatusOK {
+		t.Fatalf("ending a session: %d", status)
+	}
+	eve.block(testkit.Portal, "2", key)
+
+	all := s.trail(t, from)
+	purpose := func(want facts.Purpose) func(trail.Entry) bool {
+		return func(e trail.Entry) bool { return e.Purpose == string(want) }
+	}
+	asked := owned(find(t, all, "change_asked", purpose(facts.AddPasskey)))
+	if added := find(t, all, "passkey_added", always); asked.Target == "" || added.Target != asked.Target || added.Person != "1" {
+		t.Errorf("asked for %+v, and got %+v", asked, added)
+	}
+	change := owned(find(t, all, "change_asked", purpose(facts.SetAccount)))
+	if change.Person != "2" || change.Was != "name: \"Ben\"\nadmin: no" || change.Is != "name: \"Benjamin\"\nadmin: yes" || change.Change == "" {
+		t.Errorf("got %+v", change)
+	}
+	if removal := owned(find(t, all, "change_asked", purpose(facts.RemoveAccount))); removal.Is != "" || !strings.Contains(removal.Was, "username") || strings.Contains(removal.Was, testkit.Accounts()[2].Secrets[0].Hash) {
+		t.Errorf("got %+v", removal)
+	}
+	if slices.ContainsFunc(all, func(e trail.Entry) bool { return e.Event == "account_saved" }) {
+		t.Error("nobody approved it")
+	}
+	if ended := owned(find(t, all, "session_ended", always)); ended.Target != victim || ended.Person != "1" {
+		t.Errorf("got %+v", ended)
+	}
+	if closed := find(t, all, "session_closed", func(e trail.Entry) bool { return e.Session == victim }); closed.Person != "1" || closed.Device == "" {
+		t.Errorf("got %+v", closed)
+	}
+	if blocked := owned(find(t, all, "person_blocked", always)); blocked.Person != "2" {
+		t.Errorf("got %+v", blocked)
+	}
+
+	from = s.next(t)
+	s.approveOverLink(t)
+	if saved := find(t, s.trail(t, from), "account_saved", always); saved.Change != change.Change || saved.Is != change.Is || saved.Person != "2" {
+		t.Errorf("approved %+v, not %+v", saved, change)
+	}
+}
+
+// approveOverLink signs what waits and pastes it, so that the server records it as from anyone who does.
+func (s *site) approveOverLink(t *testing.T) {
+	t.Helper()
+	pending, err := s.store.Pending(t.Context())
+	if err != nil || len(pending) == 0 {
+		t.Fatalf("%d changes wait, %v", len(pending), err)
+	}
+	for _, p := range pending {
+		s.use(t, p.Line)
+	}
+}
+
+// An app's log has its sid alone, which leads to the session, the device and the passkey, also once the session is gone.
+func TestTrailFromAnAppsLog(t *testing.T) {
+	s, b, session := signedIn(t)
+	tokens := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+	sid := sidOf(t, s.config, "notes", tokens.ID)
+	b.get(testkit.Issuer + "/end_session?id_token_hint=" + tokens.ID)
+	all := s.trail(t, 0)
+	opened := find(t, all, "app_opened", func(e trail.Entry) bool { return e.SID == sid })
+	in := find(t, all, "signed_in", func(e trail.Entry) bool { return e.Session == opened.Session })
+	if in.Device == "" || in.Device != opened.Device || in.Passkey != opened.Passkey || in.Session != session {
+		t.Errorf("the app was opened by %+v, who signed in as %+v", opened, in)
+	}
+	if ended := find(t, all, "session_ended", always); ended.By != "notes" || ended.Person != "1" {
+		t.Errorf("got %+v", ended)
+	}
+}
+
+// What was used before, or by the wrong one, is refused, and the trail says whose it was.
+func TestTrailOfReplays(t *testing.T) {
+	s, b, session := signedIn(t)
+	code := b.open(b.begin(), session)
+	s.token(t, testkit.Secret, "code", code)
+	s.token(t, testkit.Secret, "code", code)
+	tokens := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+	s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", tokens.Refresh)
+	s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", tokens.Refresh)
+	s.userinfo(t, tokens.Access)
+	s.token(t, "wrong", "code", code)
+	all := s.trail(t, 0)
+	for _, event := range []string{"code_replayed", "refresh_reused"} {
+		if e := find(t, all, event, always); e.Session != session || e.Device == "" || e.Passkey == "" || e.App != "notes" || e.Person != "1" {
+			t.Errorf("got %+v", e)
+		}
+	}
+	for _, reason := range []string{"token_ended", "wrong_credentials"} {
+		find(t, all, "app_request_refused", func(e trail.Entry) bool { return e.Reason == reason })
+	}
+}
+
+// Everything that lets someone in is used once, and none of it is in the trail, nor a hash that the database finds it by.
+func TestTrailHoldsNoSecret(t *testing.T) {
+	s := start(t)
+	b, key := s.admin(t)
+	secrets := map[string]string{"app's and machine's secret": testkit.Secret, "machine's secret's hash": testkit.Accounts()[2].Secrets[0].Hash}
+	keep := func(name, secret string) {
+		t.Helper()
+		if len(secret) < 20 {
+			t.Fatalf("%s is %q", name, secret)
+		}
+		secrets[name] = secret
+	}
+	cookies := func(when string) {
+		for _, at := range []string{testkit.Issuer, testkit.Portal} {
+			site, _ := url.Parse(at)
+			for _, c := range b.client.Jar.Cookies(site) {
+				keep("cookie "+when+" at "+at, c.Value)
+			}
+		}
+	}
+	b.visit(testkit.Issuer + "/")
+	cookies("before")
+	_, session := b.signIn(testkit.Issuer, key)
+	b.signIn(testkit.Portal, key)
+	cookies("after")
+	code := b.open(b.begin(), session)
+	s.token(t, testkit.Secret, "code", code)
+	s.token(t, testkit.Secret, "code", code)
+	first := s.token(t, testkit.Secret, "code", b.open(b.begin(), session))
+	second := s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", first.Refresh)
+	s.userinfo(t, second.Access)
+	s.userinfo(t, code) // sent where it doesn't belong
+	s.token(t, second.Access, "code", second.Refresh)
+	keep("code", code)
+	keep("access token", second.Access)
+	keep("used refresh token", first.Refresh)
+	keep("refresh token", second.Refresh)
+	keep("ID token", first.ID)
+	machine := s.machine(t, "backup", testkit.Secret, "notes").Access
+	s.introspect(t, "notes", testkit.Secret, machine)
+	keep("machine token", machine)
+	strict := s.ledger(t, b, session)
+	proof := prove(t, testkit.AppKey, "POST", "/oauth/token")
+	_, bound := s.redeem(t, []string{proof}, strict)
+	s.redeem(t, []string{proof}, strict)
+	keep("strict app's code", strict)
+	keep("proof", proof)
+	keep("bound access token", bound["access_token"].(string))
+
+	ben := testkit.Accounts()[1]
+	proven := b.prove(testkit.Portal, "invite", "2", key)
+	proven["person"], proven["replace"] = "2", false
+	var made struct{ Link string }
+	b.post(testkit.Portal+"/api/invites/new", proven, &made)
+	_, invite, _ := strings.Cut(made.Link, "#")
+	keep("link", invite)
+	_, joined := newBrowser(t, s.Server).join(invite)
+	keep("whole ID of a new passkey", string(joined.ID()))
+	_, kept := accounts.NewSecret(time.Now().Add(time.Hour))
+	kept.Servers = []string{"auth.example.com"}
+	backup := *backup(func(a *accounts.Account) { a.From = []string{accounts.Anywhere} }).Account
+	backup.Secrets = append(backup.Secrets, kept)
+	keep("hash of a new secret", kept.Hash)
+	var why any
+	if status := b.post(testkit.Portal+"/api/changes/suggest", fields{"account": backup}, &why); status != http.StatusOK {
+		t.Fatalf("a secret: %v", why)
+	}
+	ben.Name = "Benjamin"
+	line := testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &ben}).Text
+	b.paste(line)
+	keep("signed line", line)
+	b.block(testkit.Portal, "2", key)
+
+	s.Server.write(t.Context(), true)
+	seen, text := 0, ""
+	if _, err := s.store.Trail(t.Context(), func(one string) error {
+		seen++
+		text += one
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if seen < 25 || !strings.Contains(text, session) || len(secrets) != 19 {
+		t.Fatalf("%d entries, and %d secrets", seen, len(secrets))
+	}
+	for name, secret := range secrets {
+		for what, form := range map[string]string{"": secret, "the hash of ": fmt.Sprintf("%x", sha256.Sum256([]byte(secret)))} {
+			if strings.Contains(strings.ToLower(text), strings.ToLower(form)) {
+				t.Errorf("it has %sthe %s", what, name)
+			}
+		}
+	}
+}
+
+// Whatever keeps the trail from being written, people still sign in, and an event says it. Nothing that fits in memory is lost.
+func TestTrailKeepsNobodyOut(t *testing.T) {
+	s := start(t)
+	b, key := s.member(t, "ada@example.com")
+	from := s.next(t)
+	out := logged(t)
+	signIn := func(when string) string {
+		t.Helper()
+		status, session := b.signIn(testkit.Issuer, key)
+		if status != http.StatusOK {
+			t.Fatalf("%s: %d", when, status)
+		}
+		return session
+	}
+	count := func(event string) int { return strings.Count(out.String(), `"event":"`+event+`"`) }
+
+	s.write(t, "CREATE TRIGGER broken BEFORE INSERT ON trail BEGIN SELECT raise(ABORT, 'the disk is full'); END")
+	first := signIn("while the trail can't be written")
+	for range 3 {
+		s.Server.write(t.Context(), false)
+	}
+	if count("trail_failed") != 1 {
+		t.Errorf("trail_failed %d times", count("trail_failed"))
+	}
+	s.write(t, "DROP TRIGGER broken")
+	all := s.trail(t, from)
+	find(t, all, "signed_in", func(e trail.Entry) bool { return e.Session == first })
+	find(t, all, "trail_failed", always)
+
+	s.config.Trail.Entries = s.next(t) + 2
+	for i := range 4 {
+		signIn("when it's full")
+		s.Server.write(t.Context(), i == 3)
+	}
+	if count("trail_full") != 1 || !s.counts(t, `symbolon_events_total{event="trail_full"} 1`) {
+		t.Errorf("trail_full %d times", count("trail_full"))
+	}
+	if all := s.trail(t, 0); all[len(all)-1].Event != trail.Full || int64(len(all)) != s.config.Trail.Entries {
+		t.Errorf("it ends with %+v", all[len(all)-1])
+	}
+	s.config.Trail.Entries *= 2
+	last := signIn("after that")
+	all = s.trail(t, 0)
+	find(t, all, "signed_in", func(e trail.Entry) bool { return e.Session == last })
+	if missed := find(t, all, trail.Missed, always); missed.Times < 2 {
+		t.Errorf("got %+v", missed)
+	}
+}
+
+// Another writer can hold the database for seconds, or the disk can be that slow. What happens meanwhile waits in memory.
+func TestNoRequestWaitsForTheTrail(t *testing.T) {
+	s := start(t)
+	from := s.next(t)
+	db, err := sql.Open("sqlite", s.config.Database+"?_txlock=immediate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close() //nolint:errcheck // a test
+	held, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writing := make(chan struct{})
+	go func() {
+		defer close(writing)
+		s.Server.write(t.Context(), false)
+	}()
+	began := time.Now()
+	for range 20 {
+		s.userinfo(t, "a token that nobody has")
+	}
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("20 requests took %s", took)
+	}
+	if err := held.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	<-writing
+	find(t, s.trail(t, from), "app_request_refused", func(e trail.Entry) bool { return e.Times == 0 })
+}
+
+// The trail has what an older version did as far as it can be known, says that one ran, and stays whole.
+func TestOlderVersionIsAGap(t *testing.T) {
+	s := start(t)
+	b, _ := s.admin(t)
+	from := s.next(t)
+	s.write(t, "UPDATE meta SET value = value WHERE key = 'written'") // as an older version does when it starts
+	b.portal()
+	if e := find(t, s.trail(t, from), trail.OlderVersion, always); !e.Older || e.Person != "" {
+		t.Errorf("got %+v", e)
+	}
+	// This one, started again and changing an account, doesn't look like it.
+	from = s.next(t)
+	ben := testkit.Accounts()[1]
+	ben.Name = "Benjamin"
+	s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &ben})
+	again := &site{run(t, s.config), s.config}
+	if all := again.trail(t, from); slices.ContainsFunc(all, func(e trail.Entry) bool { return e.Older }) {
+		t.Errorf("got %s", shown(all))
+	}
+}
+
+// TestTrailBesideTheRealThing has the last release share a database with this version, then go on alone, and then this one again. The trail is
+// whole at the end, and says what the last release did, or that it ran.
+func TestTrailBesideTheRealThing(t *testing.T) {
+	released, this := versions(t)
+	t.Parallel()
+	a, b := testkit.Configs(t)
+	now := launch(t, [2]string{this, this}, a, b)
+	key := join(t, this, now, "1", "ada")
+	signIn := func(at *process) string {
+		t.Helper()
+		ada := at.browse()
+		status, session := ada.signIn(testkit.Issuer, key)
+		if status != http.StatusOK {
+			t.Fatalf("signing in: %d", status)
+		}
+		ada.open(ada.begin(), session)
+		return session
+	}
+	read := func() (all []trail.Entry) {
+		t.Helper()
+		db, err := store.OpenAsIs(t.Context(), a.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close() //nolint:errcheck // a test
+		var c trail.Check
+		end, err := db.Trail(t.Context(), func(text string) error {
+			e, bad := c.Next(text)
+			if all = append(all, e); bad != "" {
+				t.Error(bad)
+			}
+			return nil
+		})
+		if bad := c.Finish(end); err != nil || len(bad) > 0 {
+			t.Errorf("%v, %q", err, bad)
+		}
+		return all
+	}
+	opened := func(all []trail.Entry, session string) (count int, older bool) {
+		for _, e := range all {
+			if e.Session == session && (e.Event == "signed_in" || e.Event == "app_opened") {
+				count, older = count+1, older || e.Older
+			}
+		}
+		return count, older
+	}
+	has := func(session string) { wait(t, func() bool { count, _ := opened(read(), session); return count == 2 }) }
+
+	before := signIn(now[0])
+	has(before)
+	old := launch(t, [2]string{released, released}, a, b)
+	beside, during := signIn(old[0]), signIn(now[0])
+	has(beside)
+	has(during)
+	now[0].stop()
+	now[1].stop()
+	alone := signIn(old[0])
+	old[0].stop()
+	old[1].stop()
+	launch(t, [2]string{this, this}, a, b)
+	after := func() []trail.Entry { has(alone); return read() }()
+	for session, want := range map[string]bool{before: false, during: false, beside: true, alone: true} {
+		if count, older := opened(after, session); count != 2 || older != want {
+			t.Errorf("%d entries, by an older version %v, not %v", count, older, want)
+		}
+	}
+	starts, ran := 0, 0
+	for _, e := range after {
+		switch e.Event {
+		case "server_started":
+			starts++
+		case trail.OlderVersion:
+			ran++
+		}
+	}
+	if starts != 2 || ran == 0 {
+		t.Errorf("this version started %d times, and an older one ran %d times", starts, ran)
+	}
+}

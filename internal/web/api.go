@@ -98,6 +98,9 @@ func (s *Server) startSession(ctx context.Context, in SignInAnswer, agent string
 	if err != nil {
 		return nil, err
 	}
+	if in.Request != "" {
+		_, _, _ = s.request(ctx, in.Request) // which notes the app, also if the passkey is refused
+	}
 	person, key, err := s.Passkeys.Check(ctx, browser(ctx), signInFor(in.Request), in.ID, in.Answer)
 	if err != nil {
 		return nil, err
@@ -117,7 +120,8 @@ func (s *Server) startSession(ctx context.Context, in SignInAnswer, agent string
 	if err != nil {
 		return nil, err
 	}
-	s.Events.Record(ctx, telemetry.SignedIn, "person", person.ID, "portal", portal, "device", made.Device, "new_device", made.New)
+	s.Events.Record(ctx, telemetry.SignedIn, "person", person.ID, "portal", portal, "device", made.Device, "new_device", made.New,
+		"session", made.ID, "passkey", store.PasskeyHash(key))
 	return &Opened{made.ID}, nil
 }
 
@@ -150,7 +154,7 @@ func (s *Server) explain(ctx context.Context, err error) problem {
 		s.Events.Record(ctx, telemetry.SignInFailed, "error", err)
 		return problem{http.StatusForbidden, "That passkey wasn't accepted. Try again."}
 	case errors.Is(err, store.ErrBlocked):
-		s.Events.Record(ctx, telemetry.SignInFailed, "error", err)
+		s.Events.Record(ctx, telemetry.SignInFailed, "error", err, "reason", "blocked")
 		return problem{http.StatusForbidden, "This account is blocked. Ask an admin."}
 	case errors.Is(err, provider.ErrNoAccess):
 		return problem{http.StatusForbidden, "This account has no access to that app. Ask an admin."}

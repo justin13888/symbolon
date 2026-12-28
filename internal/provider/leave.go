@@ -62,7 +62,7 @@ func (p *Provider) leave(ctx context.Context, query url.Values) (string, error) 
 			next = home
 		}
 	} else if err = p.store.EndBrowserSessions(ctx, Browser(ctx), person); err == nil {
-		p.events.Record(ctx, telemetry.SessionEnded, "person", person, "by", id)
+		p.events.Record(ctx, telemetry.SessionEnded, "person", person, "by", id, "app", id)
 	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return "", &Error{serverError, "error terminating session", err}

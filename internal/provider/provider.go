@@ -174,12 +174,13 @@ var (
 
 // Continue signs a session in to the app that made the request, and returns where to send the browser.
 func (p *Provider) Continue(ctx context.Context, r *Request, app *config.App, s store.Session) (string, error) {
+	telemetry.Note(ctx, "device", s.Device, "request", r.ID, "redirect", r.RedirectURI)
 	person, err := p.store.Account(ctx, s.Person)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return "", err
 	}
 	if err != nil || !person.CanUse(app.ID) {
-		p.events.Record(ctx, telemetry.AppRefused, "person", s.Person, "app", app.ID)
+		p.events.Record(ctx, telemetry.AppRefused, "person", s.Person, "app", app.ID, "session", s.ID, "passkey", s.Passkey)
 		return "", ErrNoAccess
 	}
 	if !r.accepts(app, s) {

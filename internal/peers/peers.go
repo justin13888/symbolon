@@ -582,6 +582,9 @@ func (p *Peers) answer(ctx context.Context, from *peer, said message) (message, 
 		if err := p.store.EndSessions(ctx, said.End); err != nil {
 			return message{}, err
 		}
+		for _, id := range said.End {
+			p.events.Trace(ctx, telemetry.SessionEnded, "peer", from.Name(), "target", id)
+		}
 	}
 	if said.Told {
 		if err := p.learn(ctx, from, said); err != nil {

@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"errors"
 
 	"github.com/justin13888/symbolon/internal/config"
@@ -154,8 +155,9 @@ func refusals(app string, why reason) string {
 	return telemetry.Series("symbolon_app_refusals_total", "app", app, "reason", string(why))
 }
 
-// count counts a refusal. id is what the request says, so it counts only if it's an app here.
-func (p *Provider) count(id string, err error) {
+// count counts a refusal, which is in the trail too unless the request already put something else there. id is what the request says, so it
+// counts only if it's an app here.
+func (p *Provider) count(ctx context.Context, id string, err error) {
 	if p.config.App(id) == nil {
 		id = ""
 	}
@@ -176,6 +178,13 @@ func (p *Provider) count(id string, err error) {
 		}
 	}
 	p.events.Use(refusals(id, why))
+	if telemetry.Traced(ctx) {
+		return
+	}
+	if id != "" { // or what was noted of the token says more
+		telemetry.Note(ctx, "app", id)
+	}
+	p.events.Trace(ctx, telemetry.AppRequestRefused, "reason", string(why))
 }
 
 // declare lists every series at zero.

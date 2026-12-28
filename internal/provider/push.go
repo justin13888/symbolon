@@ -86,7 +86,7 @@ func (p *Provider) pushed(r *http.Request) (string, error) {
 func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	query, ctx := r.URL.Query(), r.Context()
 	if err := once(query); err != nil {
-		p.count(query.Get("client_id"), err)
+		p.count(ctx, query.Get("client_id"), err)
 		http.Error(w, "a parameter is there more than once", http.StatusBadRequest)
 		return
 	}
@@ -99,7 +99,7 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 			query, err = url.ParseQuery(data)
 		}
 		if err = p.fault(ctx, err); err != nil || !ours {
-			p.count(id, because(pushedEnded, nil))
+			p.count(ctx, id, because(pushedEnded, nil))
 			if errors.Is(err, errFault) {
 				tell(w, r, err)
 				return
@@ -111,13 +111,13 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	app := p.config.App(id)
 	if app == nil {
-		p.count("", because(badRequest, nil))
+		p.count(ctx, "", because(badRequest, nil))
 		tellPerson(w, r, refusal(invalidRequest, "unable to retrieve client by id"))
 		return
 	}
 	request, err := p.read(app, query)
 	if request == nil {
-		p.count(id, err)
+		p.count(ctx, id, err)
 		tellPerson(w, r, err)
 		return
 	}
@@ -129,7 +129,7 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		err = p.keep(ctx, request)
 	}
 	if err != nil {
-		p.count(id, err)
+		p.count(ctx, id, err)
 		p.tellApp(w, r, request, err)
 		return
 	}

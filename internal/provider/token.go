@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/telemetry"
 )
 
 // revocation is where an app gives up its access (RFC 7009).
@@ -28,6 +29,8 @@ func (p *Provider) introspectPerson(ctx context.Context, token, app string) (abo
 	if client == nil || !slices.Contains(client.Audience, app) || !person.CanUse(client.ID) || !person.CanUse(app) {
 		return about, store.ErrNotFound
 	}
+	noteGrant(ctx, g.Grant)
+	p.events.Trace(ctx, telemetry.TokenUsed, "by", app)
 	about = Introspection{
 		Active: true, App: app, Issuer: p.config.Issuer, Subject: person.ID, Username: person.Username,
 		Groups: person.Apps[app], Expires: g.Expires / 1000, Client: client.ID, Scope: strings.Join(g.Scopes, " "),
@@ -86,7 +89,10 @@ func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err == nil && g.App == app.ID {
-		err = db.EndGrant(ctx, g.ID)
+		if err = db.EndGrant(ctx, g.ID); err == nil {
+			noteGrant(ctx, g)
+			p.events.Trace(ctx, telemetry.TokenRevoked, "by", app.ID)
+		}
 	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		p.refuse(w, r, failure(err))

@@ -13,6 +13,7 @@ import (
 	"github.com/justin13888/symbolon/internal/passkey"
 	"github.com/justin13888/symbolon/internal/provider"
 	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/telemetry"
 )
 
 // account is someone signed in on this browser.
@@ -107,6 +108,7 @@ func (s *Server) request(ctx context.Context, id string) (*provider.Request, *co
 	if err != nil {
 		return nil, nil, problem{http.StatusBadRequest, "This sign-in has expired, or began in another browser. Open the app and try again."}
 	}
+	telemetry.Note(ctx, "app", app.ID, "request", request.ID, "redirect", request.RedirectURI)
 	if request.Done() {
 		return nil, nil, problem{http.StatusConflict, "This sign-in is already finished. Open the app."}
 	}
@@ -203,7 +205,15 @@ func (s *Server) cancel(ctx context.Context, in *struct {
 		return nil, err
 	}
 	next, err := s.Provider.Cancel(ctx, request, app)
+	if err == nil {
+		s.Events.Trace(ctx, telemetry.SignInCanceled)
+	}
 	return &Next{next}, err
+}
+
+// noteSession notes who does what the request asks for.
+func noteSession(ctx context.Context, s store.Session) {
+	telemetry.Note(ctx, "person", s.Person, "session", s.ID, "device", s.Device, "passkey", s.Passkey)
 }
 
 // ownSession returns a session of this browser that it can still use.
@@ -214,6 +224,7 @@ func (s *Server) ownSession(ctx context.Context, id string, portal bool) (*store
 	}
 	for _, session := range sessions {
 		if session.ID == id {
+			noteSession(ctx, session)
 			return &session, nil
 		}
 	}

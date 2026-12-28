@@ -39,7 +39,7 @@ func (p *Provider) refuse(w http.ResponseWriter, r *http.Request, err error) {
 	if !basic {
 		id = r.PostFormValue("client_id")
 	}
-	p.count(id, err)
+	p.count(r.Context(), id, err)
 	var known *Error
 	if errors.Is(err, store.ErrBusy) {
 		tooMany(w)
@@ -221,6 +221,7 @@ func (p *Provider) appByAssertion(r *http.Request) (*config.App, error) {
 	if _, err := p.checkAssertion(r, token, claims, app.Keys); err != nil {
 		return nil, err
 	}
+	telemetry.Note(r.Context(), "app", app.ID)
 	if err := p.useOnce(r.Context(), "assertion "+app.ID+" "+claims.ID, claims.Expires.Time(), badAssertion(assertionReplayed, "already used")); err != nil {
 		return nil, err
 	}

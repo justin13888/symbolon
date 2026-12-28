@@ -40,6 +40,7 @@ type Config struct {
 	TrustedProxies []netip.Prefix `toml:"trusted_proxies"`
 	// MachineTokens is how many unexpired tokens each machine may have here.
 	MachineTokens int      `toml:"machine_tokens"`
+	Trail         Trail    `toml:"trail"`
 	Database      string   `toml:"database"`
 	SigningFiles  []string `toml:"signing_keys"`
 	Brand         Brand    `toml:"brand"`
@@ -66,6 +67,14 @@ type Config struct {
 type Brand struct {
 	Name   string `toml:"name"`
 	Accent string `toml:"accent"`
+}
+
+// Trail is how much of the audit trail is kept.
+type Trail struct {
+	// Keep is how long an entry stays.
+	Keep Duration `toml:"keep"`
+	// Entries is how many there may be. Beyond it, none is added until enough have expired.
+	Entries int64 `toml:"entries"`
 }
 
 // Portal is where people manage their passkeys, and admins the accounts. Each server may have one.
@@ -224,6 +233,7 @@ func LoadWithoutKeys(path string) (*Config, error) { return load(path, true) }
 // load does the work of both.
 func load(path string, withoutKeys bool) (*Config, error) {
 	c := &Config{Listen: ":8080", InternalListen: ":9090", MachineTokens: 100, withoutKeys: withoutKeys}
+	c.Trail = Trail{Keep: Duration(365 * 24 * time.Hour), Entries: 500_000}
 	text, err := os.ReadFile(path) //nolint:gosec // the path is the deploy's own setting
 	if err != nil {
 		return nil, err
@@ -315,6 +325,12 @@ func (c *Config) checkServer() error {
 	}
 	if c.MachineTokens < 1 {
 		fail("machine_tokens must be at least 1")
+	}
+	if c.Trail.Keep < Duration(24*time.Hour) {
+		fail("trail.keep must be at least 24h")
+	}
+	if c.Trail.Entries < 1000 {
+		fail("trail.entries must be at least 1000")
 	}
 	if c.Database == "" {
 		fail("database is required")
