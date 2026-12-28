@@ -1039,7 +1039,7 @@ func TestWhatAppsAreTold(t *testing.T) {
 	}{
 		"ended by an admin":         {end(func(s *Store, id string) error { return s.EndSession(ctx, "1", id) }), false, true},
 		"signed out":                {end(func(s *Store, _ string) error { return s.EndBrowserSessions(ctx, browser, "1") }), false, true},
-		"ended from another server": {end(func(s *Store, id string) error { return s.EndSessions(ctx, []string{id}) }), false, true},
+		"ended from another server": {end(func(s *Store, id string) error { _, err := s.EndSessions(ctx, []string{id}); return err }), false, true},
 		"every session ended":       {end(func(s *Store, _ string) error { _, err := s.EndEverything(ctx); return err }), false, true},
 		"the passkey removed": {end(func(s *Store, _ string) error {
 			return s.RemovePasskey(ctx, "1", []byte("a"))

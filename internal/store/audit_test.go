@@ -222,7 +222,10 @@ func TestEveryEndIsNoted(t *testing.T) {
 		"account removed": func(s *Store, _ string) error {
 			return s.Learn(t.Context(), []facts.Line{testkit.Sign(t, facts.Line{Purpose: facts.RemoveAccount, Who: "1"})}, nil)
 		},
-		"another server": func(s *Store, session string) error { return s.EndSessions(t.Context(), []string{session}) },
+		"another server": func(s *Store, session string) error {
+			_, err := s.EndSessions(t.Context(), []string{session})
+			return err
+		},
 		"everything": func(s *Store, _ string) error {
 			_, err := s.EndEverything(t.Context())
 			return err

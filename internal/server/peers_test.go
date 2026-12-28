@@ -80,6 +80,16 @@ func TestTwoServers(t *testing.T) {
 	if _, _, body := ben.get(testkit.Other + "/api/accounts"); strings.Contains(body, "ben@example.com") {
 		t.Error("the session goes on")
 	}
+	// Its trail says whose it was, and only an admin sees the other server's address.
+	ended := find(t, second.trail(t, 0), "session_ended", always)
+	if ended.Person != "2" || ended.Target != session || ended.Peer != "auth.example.com" || ended.Client == "" {
+		t.Errorf("got %+v", ended)
+	}
+	ben.signIn(testkit.Portal2, benKey)
+	var history web.History
+	if _, _, body := ben.get(testkit.Portal2 + "/api/history"); json.Unmarshal([]byte(body), &history) != nil || find(t, history.Entries, "session_ended", always).Client != "" {
+		t.Errorf("got %s", body)
+	}
 
 	// The second portal takes changes too, and they reach the first.
 	there := newBrowser(t, second.Server)

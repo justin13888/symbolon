@@ -508,7 +508,9 @@ func TestSessionsElsewhere(t *testing.T) {
 
 	mine := must[Session](t)(s.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Length: hour})).ID
 	must[Session](t)(s.CreateSession(ctx, SignIn{Browser: browser, Person: "1", Passkey: []byte("a"), Length: hour}))
-	check(t, s.EndSessions(ctx, []string{mine, "unknown"}), nil)
+	if ended := must[[]Session](t)(s.EndSessions(ctx, []string{mine, "unknown"})); len(ended) != 1 || ended[0].ID != mine || ended[0].Person != "1" {
+		t.Errorf("ended %+v", ended)
+	}
 	if live(t, s) != 1 {
 		t.Errorf("%d sessions left", live(t, s))
 	}

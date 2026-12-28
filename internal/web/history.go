@@ -51,6 +51,9 @@ func (s *Server) history(ctx context.Context, in *struct {
 	}
 	for i := range found {
 		e := &found[i]
+		if !me.Admin && e.By == "" && e.Peer != "" {
+			e.Client = "" // that's another server's
+		}
 		signed := e.By == "" && e.Change != ""
 		if !me.Admin && (signed || e.By != "" && e.By != me.ID && e.By != "idle" && e.App == "") { // it shows what an admin did, but not from where
 			e.By, e.Session, e.Device, e.Passkey, e.Client, e.Agent = "an admin", "", "", "", "", ""
