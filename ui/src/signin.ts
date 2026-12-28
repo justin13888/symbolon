@@ -36,9 +36,12 @@ const list = (title: string, claims: Record<string, unknown>) => [h("p", {}, tit
 }))];
 
 /** Shows all that apps are told about someone who goes on to one. */
-const learned = ({ app, stays }: Schemas["SignInRequest"], { learns, through }: Schemas["Choice"]) => h("div", { className: "learned" },
-  ...(learns ? list(`${app} learns${stays ? ", now and when it changes" : ""}:`, learns) : [h("p", {}, `This account has no access to ${app}.`)]),
-  ...(through ?? []).flatMap((other) => list(`Through ${app}, ${other.app} learns:`, { ...other.learns })));
+const learned = ({ app, stays }: Schemas["SignInRequest"], { learns, through }: Schemas["Choice"]) => {
+  const when = stays ? ", now and when it changes" : ""; // for the others too, which ask about the app's renewed tokens
+  return h("div", { className: "learned" },
+    ...(learns ? list(`${app} learns${when}:`, learns) : [h("p", {}, `This account has no access to ${app}.`)]),
+    ...(through ?? []).flatMap((other) => list(`Through ${app}, ${other.app} learns${when}:`, { ...other.learns })));
+};
 
 /** The page an app sends people to. */
 export async function loginPage() {

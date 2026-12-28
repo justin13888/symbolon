@@ -401,7 +401,7 @@ try {
     await guest.click("text=Use your passkey");
     await guest.waitForSelector("text=Continue as Grace Hopper");
     const told = "NameGrace HopperEmailgrace@example.comUsernamegraceID2";
-    const through = id === "wiki" ? `Through ${name}, Notes learns:${told}` : "";
+    const through = id === "wiki" ? `Through ${name}, Notes learns, now and when it changes:${told}` : "";
     assert.equal(await guest.locator(".learned").textContent(), `${name} learns, now and when it changes:${told}${through}`);
     if (shots && through) await guest.screenshot({ path: join(shots, "through.png"), fullPage: true });
     await guest.click(`text=Continue to ${name}`);
@@ -467,15 +467,16 @@ try {
   // On a phone, someone in many groups sees who they are first, and all of the rest.
   await page.setViewportSize({ width: 390, height: 720 });
   await page.route("**/api/requests/*", async (route) => {
-    const answer = await (await route.fetch()).json() as { stays: boolean; accounts: { learns: { groups: string[] } }[] };
+    const answer = await (await route.fetch()).json() as { stays: boolean; accounts: { learns: { groups: string[] }; through: object[] }[] };
     answer.stays = false;
     answer.accounts[0]!.learns.groups = Array.from({ length: 40 }, (_, i) => `group ${i} of the people who look after ${"engines".repeat(i % 7)}`);
+    answer.accounts[0]!.through = [{ app: "Mail", learns: { username: "ada" } }];
     await route.fulfill({ json: answer });
   }, { times: 1 });
   await page.goto(request);
   await page.waitForSelector("text=Choose an account");
   const box = page.locator("li .learned");
-  assert.match(await box.textContent() ?? "", /^Notes learns:NameAda LovelaceEmailada@example.comUsernameadaID1Groupsgroup 0 .*group 39 .*Attributesteam: engines$/);
+  assert.match(await box.textContent() ?? "", /^Notes learns:NameAda LovelaceEmailada@example.comUsernameadaID1Groupsgroup 0 .*group 39 .*Attributesteam: enginesThrough Notes, Mail learns:Usernameada$/);
   assert(await box.evaluate((all) => all.scrollHeight <= all.clientHeight), "what an app learns is cut");
   assert(await box.locator("dt:text-is('ID')").evaluate((id) => id.getBoundingClientRect().bottom < innerHeight), "a list hides who they are");
   await fits("what an app learns");
