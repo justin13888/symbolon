@@ -71,6 +71,26 @@ mkdir -p bin
 RELEASED="$PWD/bin/released" go test ./internal/server -run RealThing -count 1 -v
 '''
 
+[tasks.last-candidate]
+description = "Do the same with the candidate before this version, whose image is built again from its commit"
+depends = ["ui"]
+# Until it's published, and RELEASE names it. The clone must have the commit.
+env = { CANDIDATE = "v0.7.0-rc.1", COMMIT = "94f181ae628fbab2dd6b15ec5620092b2b701520" }
+run = '''
+set -e
+source=$(mktemp -d)
+trap 'rm -rf "$source"' EXIT
+git archive --output "$source/all.tar" "$COMMIT"
+tar -xf "$source/all.tar" -C "$source"
+engine=$(command -v docker || command -v podman)
+"$engine" build --file "$source/Containerfile" --build-arg "VERSION=$CANDIDATE" --tag "localhost/symbolon:$CANDIDATE" "$source"
+container=$("$engine" create "localhost/symbolon:$CANDIDATE")
+mkdir -p bin
+"$engine" cp "$container:/symbolon" bin/candidate
+"$engine" rm "$container"
+RELEASE="$CANDIDATE" RELEASED="$PWD/bin/candidate" go test ./internal/server -run RealThing -count 1 -v
+'''
+
 [tasks.reproduce]
 description = "Build the binary in IMAGE again, for VERSION and ARCH, and fail if a byte differs"
 depends = ["ui"]
@@ -164,4 +184,4 @@ run = ["govulncheck ./...", "pnpm --dir ui audit"]
 
 [tasks.ci]
 description = "What CI runs"
-run = ["mise run lint", "mise run test", "mise run race", "mise run fuzz", "mise run last-release", "mise run vuln", "mise run browser"]
+run = ["mise run lint", "mise run test", "mise run race", "mise run fuzz", "mise run last-release", "mise run last-candidate", "mise run vuln", "mise run browser"]

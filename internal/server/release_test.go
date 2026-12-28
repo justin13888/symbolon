@@ -470,18 +470,27 @@ func together(t *testing.T, oldName, old, newName, new string) {
 					t.Errorf("a colour: %q", why)
 				}
 			}
-			// 0.6 would let a machine in from anywhere, so until it's gone nobody can say otherwise, and nobody has to.
-			if oldName == "the release" && i%2 == 1 {
+			// 0.6 would let a machine in from anywhere, so until it's gone nobody can say otherwise, and nobody has to. After that everybody must.
+			if i%2 == 1 {
+				before, after := "", "Upgrade first: auth2.example.com."
+				if oldName != "the release" || !strings.HasPrefix(os.Getenv("RELEASE"), "v0.6.") {
+					before, after = "must name the servers it works at", ""
+				}
 				machine := testkit.Accounts()[2]
-				if why := here.suggested(fields{"account": machine}); why != "" {
-					t.Errorf("a machine: %q", why)
+				suggest := func(what, want string) {
+					t.Helper()
+					why := here.suggested(fields{"account": machine})
+					if (why == "") != (want == "") || !strings.Contains(why, want) {
+						t.Fatalf("%s: %q, not %q", what, why, want)
+					}
+					if want == "" {
+						approves(t, approver, servers)
+						agree(t, servers)
+					}
 				}
-				approves(t, approver, servers)
-				agree(t, servers)
-				machine.From = []string{accounts.Anywhere}
-				if why := here.suggested(fields{"account": machine}); !strings.Contains(why, "Upgrade first: auth2.example.com.") {
-					t.Errorf("a machine that says where it calls from: %q", why)
-				}
+				suggest("a machine", before)
+				machine.From, machine.Secrets[0].Servers = []string{accounts.Anywhere}, []string{"auth.example.com"}
+				suggest("a machine that says where it calls from", after)
 			}
 		})
 	}

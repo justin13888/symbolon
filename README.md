@@ -144,6 +144,7 @@ symbolon public --key link.key      # goes in the others' configurations
 | `mise run build` | Build the pages and `bin/symbolon` |
 | `mise run test` | Run the tests |
 | `mise run last-release` | Run the last release beside this version. Needs `gh`, and Docker or Podman |
+| `mise run last-candidate` | The same with the last release candidate, built again from its commit. Needs Docker or Podman |
 | `IMAGE=… VERSION=… mise run reproduce` | Build an image's binary again and compare. Needs Docker or Podman |
 | `mise run fuzz` | Search for input that breaks what strangers send, for `FUZZTIME` (10s) each |
 | `mise run vuln` | Look for known vulnerabilities. GitHub does so every day |
