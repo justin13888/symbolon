@@ -90,7 +90,7 @@ func TestMachine(t *testing.T) {
 // backup returns the machine of testkit's, which says that it may be anywhere, changed.
 func backup(change func(*accounts.Account)) facts.Line {
 	a := testkit.Accounts()[2]
-	a.From = []string{accounts.Anywhere}
+	a.From, a.LegacyWithoutDPoP = []string{accounts.Anywhere}, true
 	a.Secrets[0].Servers = []string{"auth.example.com", "auth2.example.com"}
 	change(&a)
 	return facts.Line{Purpose: facts.SetAccount, Account: &a}

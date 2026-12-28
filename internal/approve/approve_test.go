@@ -1,6 +1,7 @@
 package approve
 
 import (
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -212,7 +213,7 @@ func TestShowsWhereAMachineMayBe(t *testing.T) {
 	secret := machine.Secrets[0]
 	machine.From = []string{"192.0.2.0/24", "2001:db8::1"}
 	secret.Servers = []string{"auth.example.com"}
-	machine.Secrets = []accounts.Secret{secret}
+	machine.Secrets, machine.LegacyWithoutDPoP = []accounts.Secret{secret}, true
 	h := held(t, "a", testkit.Seed(t), facts.Line{Purpose: facts.SetAccount, Account: &machine})
 	h.Says = facts.Say("v0.7.0")
 	until := "until " + secret.Expires.UTC().Format(time.RFC3339)
@@ -229,7 +230,10 @@ func TestShowsWhereAMachineMayBe(t *testing.T) {
 	shows("  * calls from, now: ANYWHERE, since it doesn't say", `  * calls from, after: "192.0.2.0/24", "2001:db8::1"`,
 		"  * "+name+", now: "+until+", at EVERY SERVER, since it doesn't say", "  * "+name+", after: "+until+`, at "auth.example.com"`)
 	machine.From = []string{accounts.Anywhere}
-	shows("  * calls from, after: ANYWHERE")
+	shows("  * calls from, after: ANYWHERE", "  * tokens, now: WORK FOR WHOEVER HOLDS THEM, since it doesn't say", "  * tokens, after: WORK FOR WHOEVER HOLDS THEM")
+	key := accounts.NewKey(testkit.AppKey.Public().(ed25519.PublicKey))
+	machine.Secrets, machine.LegacyWithoutDPoP, machine.Keys = nil, false, []accounts.Key{key}
+	shows("  * tokens, after: work only with a key that it proves", `  * key "`+key.Text()+`", now: -`, `  * key "`+key.Text()+`", after: Ed25519`, "  * "+name+", after: -")
 }
 
 // The approver holds a machine to the same rules as the portal, which may have been taken over. A server that lies about what others can read
@@ -253,6 +257,16 @@ func TestMachineMustSayWhereItMayBe(t *testing.T) {
 	machine.From = []string{accounts.Anywhere}
 	machine.Secrets = []accounts.Secret{{Hash: strings.Repeat("a1", 32), Expires: time.Now().AddDate(2, 0, 0), Servers: []string{"auth.example.com"}}}
 	refuses(t, "a secret for too long", "must end within 400 days", h)
+	machine.Secrets[0].Expires = time.Now().Add(time.Hour)
+	refuses(t, "a secret that nobody chose", "must say legacy_without_dpop", h)
+	h.LackingKeys = []string{"c\n"}
+	if c := one(t, merge(t, h)); !strings.Contains(c.Text, `It can't have keys in place of secrets before an upgrade of "c\n".`) {
+		t.Errorf("got %s", c.Text)
+	}
+	h.LackingKeys, machine.LegacyWithoutDPoP = nil, true
+	if c := one(t, merge(t, h)); strings.Contains(c.Text, "upgrade") {
+		t.Errorf("got %s", c.Text)
+	}
 }
 
 // A list can't bring in a machine that couldn't be saved by itself. One that's as it was, or that nothing signed tells of, can stay.

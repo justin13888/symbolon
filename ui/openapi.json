@@ -534,7 +534,7 @@
         "additionalProperties": false,
         "properties": {
           "name": {
-            "description": "The start of its hash, as in the logs.",
+            "description": "The start of a secret's hash or of a key, as in the logs.",
             "type": "string"
           },
           "used": {
@@ -782,6 +782,13 @@
           "id": {
             "type": "string"
           },
+          "keys": {
+            "description": "A machine's, if it has those in place of secrets.",
+            "items": {
+              "$ref": "#/components/schemas/MachineSecret"
+            },
+            "type": "array"
+          },
           "machine": {
             "type": "boolean"
           },
@@ -891,6 +898,13 @@
           },
           "lacking": {
             "description": "The servers that can't read yet where a machine calls from and its secrets work, so that no account can say it. For admins only.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "lackingKeys": {
+            "description": "The servers that can't read yet that a machine has keys, so that no account can have any. For admins only.",
             "items": {
               "type": "string"
             },
@@ -1083,6 +1097,15 @@
           },
           "id": {
             "type": "string"
+          },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "legacy_without_dpop": {
+            "type": "boolean"
           },
           "machine": {
             "type": "boolean"

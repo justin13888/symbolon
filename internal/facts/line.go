@@ -26,6 +26,9 @@ const (
 	// Restricted starts one that says where a machine calls from, or where its secrets work. 0.6 would ignore both, and let it in. It's also
 	// the name of that Feature.
 	Restricted = "symbolon-line-v3"
+	// Keys is the Feature of a machine with keys, and of one that has secrets by choice. A version from before finds no way in for the first,
+	// so it needs no new version of lines.
+	Keys = "machine-keys"
 	// MaxLater and MaxLaterSize bound the lines of later versions that a server takes from others, and the bytes of each. They can be
 	// neither understood nor forgotten.
 	MaxLater, MaxLaterSize = 64, 16 << 10
@@ -162,7 +165,7 @@ func (l *List) check() error {
 
 // CheckNew returns why the list can't be signed or taken after these accounts. One that's as it was stays, however weak. Each other machine
 // is held to what one is that's saved by itself, or a list would be the way around that.
-func (l *List) CheckNew(before []accounts.Account, readable bool) error {
+func (l *List) CheckNew(before []accounts.Account, readable, keys bool) error {
 	old := map[string]*accounts.Account{}
 	for i := range before {
 		if a := &before[i]; a.Machine && old[a.ID] == nil {
@@ -178,7 +181,7 @@ func (l *List) CheckNew(before []accounts.Account, readable bool) error {
 		if is, _ := json.Marshal(a); bytes.Equal(was, is) {
 			continue
 		}
-		if err := a.CheckNew(old[a.ID], readable); err != nil {
+		if err := a.CheckNew(old[a.ID], readable, keys); err != nil {
 			return fmt.Errorf("account %q: %w", a.ID, err)
 		}
 	}
@@ -259,6 +262,12 @@ func (l *Line) Unread() bool {
 func (l *Line) restricts() bool {
 	people, _ := l.parts()
 	return slices.ContainsFunc(people, (*accounts.Account).Restricted)
+}
+
+// keyed reports whether an account in the line says what came with Keys.
+func (l *Line) keyed() bool {
+	people, _ := l.parts()
+	return slices.ContainsFunc(people, (*accounts.Account).Keyed)
 }
 
 // Replaces reports whether the line takes the place of all that was signed about one account.

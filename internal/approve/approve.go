@@ -217,8 +217,8 @@ func (w *World) change(before facts.State, from *Held, p Pending) (*Change, erro
 		if w.with(l).Clashing(before) {
 			return nil, fmt.Errorf("account %s would have the username or email of another", ascii(l.About()))
 		}
-		lacking := w.lacking()
-		if err := l.Account.CheckNew(old, len(lacking) == 0); err != nil {
+		lacking, keyless := w.lacking(facts.Restricted), w.lacking(facts.Keys)
+		if err := l.Account.CheckNew(old, len(lacking) == 0, len(keyless) == 0); err != nil {
 			return nil, fmt.Errorf("account %s can't be approved: %w", ascii(l.About()), err)
 		}
 		if text, _ = compare(rows(old), rows(l.Account), "now", "after"); old == nil {
@@ -226,6 +226,9 @@ func (w *World) change(before facts.State, from *Held, p Pending) (*Change, erro
 		}
 		if l.Account.Machine && len(lacking) > 0 {
 			text = append(text, "", "  It can't say where it calls from, or where its secrets work, before an upgrade of "+strings.Join(lacking, ", ")+".")
+		}
+		if len(l.Account.Secrets) > 0 && len(keyless) > 0 {
+			text = append(text, "", "  It can't have keys in place of secrets before an upgrade of "+strings.Join(keyless, ", ")+".")
 		}
 		switch c.Title = "Change " + who; {
 		case unknown:
@@ -302,13 +305,17 @@ func (w *World) change(before facts.State, from *Held, p Pending) (*Change, erro
 	return c, err
 }
 
-// lacking returns the servers that can't read a facts.Restricted line, among those asked and those that they name.
-func (w *World) lacking() (names []string) {
+// lacking returns the servers that can't read facts.Restricted or facts.Keys, among those asked and those that they name.
+func (w *World) lacking(feature string) (names []string) {
 	for _, h := range w.Held {
-		if h.Lacks([]string{facts.Restricted}) {
+		if h.Lacks([]string{feature}) {
 			names = append(names, h.label())
 		}
-		for _, name := range h.Lacking {
+		others := h.Lacking
+		if feature == facts.Keys {
+			others = slices.Concat(others, h.LackingKeys) // whoever can't read the older one can't read this
+		}
+		for _, name := range others {
 			names = append(names, ascii(name))
 		}
 	}
@@ -416,6 +423,17 @@ func rows(a *accounts.Account) []row {
 	}
 	if a.Machine {
 		all = append(all, row{"calls from", places(a.From, "ANYWHERE", a.Open())})
+	}
+	switch {
+	case len(a.Keys) > 0:
+		all = append(all, row{"tokens", "work only with a key that it proves"})
+	case a.LegacyWithoutDPoP:
+		all = append(all, row{"tokens", "WORK FOR WHOEVER HOLDS THEM"})
+	case len(a.Secrets) > 0:
+		all = append(all, row{"tokens", "WORK FOR WHOEVER HOLDS THEM, since it doesn't say"})
+	}
+	for _, key := range a.Keys {
+		all = append(all, row{"key " + ascii(key.Text()), "Ed25519"})
 	}
 	for _, s := range a.Secrets {
 		all = append(all, row{"secret " + ascii(s.Hash), "until " + s.Expires.UTC().Format(time.RFC3339) + ", at " + places(s.Servers, "EVERY SERVER", len(s.Servers) == 0)})

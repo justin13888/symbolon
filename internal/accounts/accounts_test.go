@@ -1,6 +1,7 @@
 package accounts
 
 import (
+	"crypto/ed25519"
 	"net/netip"
 	"regexp"
 	"strings"
@@ -14,10 +15,35 @@ func at(s Secret, servers ...string) []Secret {
 	return []Secret{s}
 }
 
+// newKey returns the public half of a new key.
+func newKey() Key {
+	public, _, _ := ed25519.GenerateKey(nil)
+	return NewKey(public)
+}
+
+// privateKey is one from RFC 8037, appendix A.1, which must never get into an account.
+const privateKey Key = `{"kty":"OKP","crv":"Ed25519","d":"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}`
+
+// An error goes to logs and pages, so it can't have what was pasted by mistake.
+func TestPrivateKeyIsNotRepeated(t *testing.T) {
+	a := Account{ID: "2", Username: "backup", Name: "Backup", Machine: true, Keys: []Key{privateKey}}
+	if err := a.Check(); err == nil || strings.Contains(err.Error(), "nWGxne") {
+		t.Errorf("got %v", err)
+	}
+	if a.Keys[0].Name() != "" || Key("x").Name() != "" {
+		t.Error("what's no key has a name")
+	}
+	if key := newKey(); len(key.Text()) != 43 || len(key.Name()) != 12 || !strings.Contains(string(key), `"x":"`+key.Name()) {
+		t.Errorf("%s is called %s", key, key.Name())
+	}
+}
+
 func TestCheckAccount(t *testing.T) {
 	_, kept := NewSecret(time.Now().Add(time.Hour))
 	person := Account{ID: "1", Username: "ada", Name: "Ada", Email: "ada@example.com"}
 	machine := Account{ID: "2", Username: "backup", Name: "Backup", Machine: true, Secrets: []Secret{kept}}
+	signs, key := machine, newKey()
+	signs.Secrets, signs.Keys = nil, []Key{key}
 	for name, tt := range map[string]struct {
 		account Account
 		change  func(*Account)
@@ -56,6 +82,19 @@ func TestCheckAccount(t *testing.T) {
 		"a secret for someone at one":  {machine, func(a *Account) { a.Secrets = at(kept, "ada@auth.example.com") }, false},
 		"a secret for a URL":           {machine, func(a *Account) { a.Secrets = at(kept, "https://auth.example.com") }, false},
 		"a secret for no name":         {machine, func(a *Account) { a.Secrets = at(kept, "") }, false},
+		"a machine with a key":         {signs, func(*Account) {}, true},
+		"with two keys":                {signs, func(a *Account) { a.Keys = []Key{key, newKey()} }, true},
+		"with one key twice":           {signs, func(a *Account) { a.Keys = []Key{key, key} }, false},
+		"a secret beside the key":      {signs, func(a *Account) { a.Secrets = []Secret{kept} }, false},
+		"a key that needs no proof":    {signs, func(a *Account) { a.LegacyWithoutDPoP = true }, false},
+		"secrets by choice":            {machine, func(a *Account) { a.LegacyWithoutDPoP = true }, true},
+		"a person with a key":          {person, func(a *Account) { a.Keys = []Key{key} }, false},
+		"a person without DPoP":        {person, func(a *Account) { a.LegacyWithoutDPoP = true }, false},
+		"no key":                       {signs, func(a *Account) { a.Keys = []Key{""} }, false},
+		"a key that says more":         {signs, func(a *Account) { a.Keys = []Key{key[:len(key)-1] + `,"kid":"x"}`} }, false},
+		"a key in another form":        {signs, func(a *Account) { a.Keys = []Key{" " + key} }, false},
+		"a private key":                {signs, func(a *Account) { a.Keys = []Key{privateKey} }, false},
+		"a key of another kind":        {signs, func(a *Account) { a.Keys = []Key{`{"kty":"oct","k":"AAAA"}`} }, false},
 		"too much":                     {person, func(a *Account) { a.Attributes = map[string]string{"x": strings.Repeat("x", maxSize)} }, false},
 	} {
 		tt.change(&tt.account)
@@ -120,10 +159,19 @@ func TestCheckNew(t *testing.T) {
 		"too long, but less than before": {machine(anywhere, named(late)), machine(nil, later), true, true},
 	} {
 		for readable, want := range map[bool]bool{false: tt.before, true: tt.onward} {
-			if err := tt.a.CheckNew(tt.old, readable); (err == nil) != want {
+			if err := tt.a.CheckNew(tt.old, readable, false); (err == nil) != want {
 				t.Errorf("%s, readable %v: %v", name, readable, err)
 			}
 		}
+	}
+	// Once there can be keys, secrets are someone's choice.
+	plain, chosen, signs := machine(anywhere, named(soon)), machine(anywhere, named(soon)), machine(anywhere)
+	chosen.LegacyWithoutDPoP, signs.Keys = true, []Key{newKey()}
+	if plain.CheckNew(plain, true, true) == nil || chosen.CheckNew(nil, true, true) != nil || signs.CheckNew(nil, true, true) != nil {
+		t.Error("only secrets need the word for them")
+	}
+	if signs.From = nil; signs.CheckNew(nil, true, true) == nil {
+		t.Error("a machine with a key doesn't say where it calls from")
 	}
 }
 
@@ -149,9 +197,12 @@ func TestMachineWarnings(t *testing.T) {
 		want    []string
 	}{
 		"a person":        {Account{}, nil},
-		"the best":        {Account{Machine: true, From: []string{"192.0.2.1"}, Secrets: []Secret{named(soon), ended}}, nil},
-		"one from before": {Account{Machine: true, Secrets: []Secret{late}}, []string{"doesn't say where", late.Name() + " names no servers", late.Name() + " works until"}},
-		"anywhere":        {Account{Machine: true, From: []string{Anywhere}, Secrets: []Secret{named(soon)}}, []string{`from = ["anywhere"]`}},
+		"the best":        {Account{Machine: true, From: []string{"192.0.2.1"}, Keys: []Key{newKey()}}, nil},
+		"a stolen key":    {Account{Machine: true, From: []string{Anywhere}, Keys: []Key{newKey()}}, []string{"lets a stolen key work from anywhere"}},
+		"only ended ones": {Account{Machine: true, From: []string{"192.0.2.1"}, Secrets: []Secret{ended}}, nil},
+		"by choice":       {Account{Machine: true, From: []string{"192.0.2.1"}, Secrets: []Secret{named(soon), ended}, LegacyWithoutDPoP: true}, []string{"secrets in place of keys"}},
+		"one from before": {Account{Machine: true, Secrets: []Secret{late}}, []string{"doesn't say where", "secrets in place of keys", late.Name() + " names no servers", late.Name() + " works until"}},
+		"anywhere":        {Account{Machine: true, From: []string{Anywhere}, Secrets: []Secret{named(soon)}}, []string{`from = ["anywhere"]`, "secrets in place of keys"}},
 	} {
 		got := tt.account.Warnings()
 		if len(got) != len(tt.want) {

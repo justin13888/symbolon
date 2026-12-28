@@ -86,13 +86,17 @@ func (s *Server) ready(ctx context.Context, l *facts.Line) error {
 	if lacking, err = s.lacking(ctx, []string{facts.Restricted}); err != nil {
 		return err
 	}
+	keyless, err := s.lacking(ctx, []string{facts.Keys})
+	if err != nil {
+		return err
+	}
 	known, _, wait, err := s.Store.Facts(ctx)
 	if err != nil {
 		return err
 	}
 	signed := known.State()
 	if l.Purpose == facts.SetAccount {
-		if err := l.Account.CheckNew(signed.Find(l.About()), len(lacking) == 0); err != nil {
+		if err := l.Account.CheckNew(signed.Find(l.About()), len(lacking) == 0, len(keyless) == 0); err != nil {
 			return cantSave(err)
 		}
 		return nil
@@ -101,7 +105,7 @@ func (s *Server) ready(ctx context.Context, l *facts.Line) error {
 	if wait != "" || len(known.Lines) == 0 { // it can't tell a new account from one that it lost, so the approver's check has to do
 		before = append(before, l.Baseline.Accounts...)
 	}
-	if err := l.Baseline.CheckNew(before, len(lacking) == 0); err != nil {
+	if err := l.Baseline.CheckNew(before, len(lacking) == 0, len(keyless) == 0); err != nil {
 		return problem{http.StatusBadRequest, "That list can't be saved: " + err.Error() + "."}
 	}
 	return nil
@@ -175,7 +179,7 @@ func (s *Server) written(ctx context.Context, fits func(store.Pending) bool, adm
 	if a := held.Pending[0].Line.Account; a != nil && a.Machine { // which only an admin gets, to be told why it may say less
 		held.Reads = facts.Say("").Reads
 	} else {
-		held.Lacking = nil
+		held.Lacking, held.LackingKeys = nil, nil
 	}
 	held.Blocks = slices.DeleteFunc(held.Blocks, func(b store.Learned) bool { return b.Account != who })
 	for _, b := range held.Blocks {
@@ -442,6 +446,9 @@ func (s *Server) held(ctx context.Context, fits func(store.Pending) bool, by *fa
 		}
 		if said.Lacks([]string{facts.Restricted}) {
 			out.Lacking = append(out.Lacking, p.Name())
+		}
+		if said.Lacks([]string{facts.Keys}) {
+			out.LackingKeys = append(out.LackingKeys, p.Name())
 		}
 	}
 	for _, l := range known.Lines {

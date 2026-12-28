@@ -496,6 +496,7 @@ func together(t *testing.T, oldName, old, newName, new string) {
 				}
 				suggest("a machine", before)
 				machine.From, machine.Secrets[0].Servers = []string{accounts.Anywhere}, []string{"auth.example.com"}
+				machine.LegacyWithoutDPoP = oldName != "the release" // which can't read that somebody chose secrets, so nobody has to say it yet
 				suggest("a machine that says where it calls from", after)
 			}
 		})

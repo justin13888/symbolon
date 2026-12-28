@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/alecthomas/kong"
-	"github.com/go-jose/go-jose/v4"
 
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
@@ -183,8 +182,8 @@ func (c *endSessions) Run() error {
 type keygen struct {
 	Signing signingKey `cmd:"" help:"A key for signing_keys."`
 	Hybrid  hybridKey  `cmd:"" help:"The line key, or a key for the link to other servers."`
-	App     appKey     `cmd:"" help:"A key for an app to prove itself with, and the public half to configure."`
-	Secret  newSecret  `cmd:"" help:"A secret for a machine, or for an app that can't use a key, and the hash of it to configure."`
+	App     appKey     `cmd:"" help:"A key for an app or a machine to prove itself with, and the public half to configure."`
+	Secret  newSecret  `cmd:"" help:"A secret for a machine or an app that can't use a key, and the hash of it to configure."`
 }
 
 // signingKey is the command that makes a key for signing ID tokens.
@@ -217,7 +216,7 @@ func printKey(key any) error {
 	return pem.Encode(os.Stdout, &pem.Block{Type: "PRIVATE KEY", Bytes: der})
 }
 
-// appKey is the command that makes a key for an app.
+// appKey is the command that makes a key for an app or a machine.
 type appKey struct{}
 
 // Run prints the private key alone on standard output, and what this server keeps of it on standard error.
@@ -226,11 +225,7 @@ func (appKey) Run() error {
 	if err != nil {
 		return err
 	}
-	jwk, err := jose.JSONWebKey{Key: public}.MarshalJSON()
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(os.Stderr, "# In the configuration:\nkeys = ['%s']\n", jwk)
+	fmt.Fprintf(os.Stderr, "# For an app, in the configuration. For a machine, in its account:\nkeys = ['%s']\n", accounts.NewKey(public))
 	return printKey(key)
 }
 
@@ -261,7 +256,7 @@ func (c *newSecret) Run() error {
 	fmt.Fprintf(os.Stderr, `# For an app, in the configuration:
 secret_sha256 = %q
 
-# For a machine, in its account. servers names those it works at, as their issuers do without https://.
+# For a machine that can't use a key, in its account, which also needs legacy_without_dpop = true at the top. servers names those it works at, as their issuers do without https://.
 [[secrets]]
 hash = %q
 expires = %s

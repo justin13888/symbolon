@@ -62,11 +62,12 @@ type Person struct {
 	Record   Record          `json:"record" doc:"The whole account, to edit."`
 	Sessions []Session       `json:"sessions"`
 	Secrets  []MachineSecret `json:"secrets,omitempty" doc:"A machine's."`
+	Keys     []MachineSecret `json:"keys,omitempty" doc:"A machine's, if it has those in place of secrets."`
 }
 
-// MachineSecret is what's known of a machine's secret beside what was signed.
+// MachineSecret is what's known of a machine's secret or key beside what was signed.
 type MachineSecret struct {
-	Name string `json:"name" doc:"The start of its hash, as in the logs."`
+	Name string `json:"name" doc:"The start of a secret's hash or of a key, as in the logs."`
 	Used int64  `json:"used" doc:"When it was last used on this server, in Unix milliseconds, or 0 if never."`
 }
 
@@ -92,15 +93,16 @@ type Change struct {
 
 // Portal is everything the portal shows.
 type Portal struct {
-	Me       Account   `json:"me"`
-	Passkeys []Passkey `json:"passkeys"`
-	Sessions []Session `json:"sessions"`
-	Changes  []Change  `json:"changes" doc:"What waits for approval: for admins everything, and for others what's their own."`
-	People   []Person  `json:"people,omitempty" doc:"For admins only."`
-	Apps     []AppName `json:"apps,omitempty" doc:"For admins only."`
-	Servers  []string  `json:"servers,omitempty" doc:"The name of each server, where a secret can work. For admins only."`
-	Lacking  []string  `json:"lacking,omitempty" doc:"The servers that can't read yet where a machine calls from and its secrets work, so that no account can say it. For admins only."`
-	Version  string    `json:"version" doc:"As in Status, from just before the rest was read."`
+	Me          Account   `json:"me"`
+	Passkeys    []Passkey `json:"passkeys"`
+	Sessions    []Session `json:"sessions"`
+	Changes     []Change  `json:"changes" doc:"What waits for approval: for admins everything, and for others what's their own."`
+	People      []Person  `json:"people,omitempty" doc:"For admins only."`
+	Apps        []AppName `json:"apps,omitempty" doc:"For admins only."`
+	Servers     []string  `json:"servers,omitempty" doc:"The name of each server, where a secret can work. For admins only."`
+	Lacking     []string  `json:"lacking,omitempty" doc:"The servers that can't read yet where a machine calls from and its secrets work, so that no account can say it. For admins only."`
+	LackingKeys []string  `json:"lackingKeys,omitempty" doc:"The servers that can't read yet that a machine has keys, so that no account can have any. For admins only."`
+	Version     string    `json:"version" doc:"As in Status, from just before the rest was read."`
 }
 
 // SignedIn is the portal of whoever is signed in.
@@ -202,6 +204,9 @@ func (s *Server) portal(ctx context.Context, me *account) (*Portal, error) {
 	if out.Lacking, err = s.lacking(ctx, []string{facts.Restricted}); err != nil {
 		return nil, err
 	}
+	if out.LackingKeys, err = s.lacking(ctx, []string{facts.Keys}); err != nil {
+		return nil, err
+	}
 	blocked, err := s.Store.Blocked(ctx)
 	if err != nil {
 		return nil, err
@@ -236,6 +241,9 @@ func (s *Server) portal(ctx context.Context, me *account) (*Portal, error) {
 		}
 		for _, secret := range person.Secrets {
 			row.Secrets = append(row.Secrets, MachineSecret{secret.Name(), uses[store.SecretUse{Account: person.ID, Secret: secret.Hash}]})
+		}
+		for _, key := range person.Keys {
+			row.Keys = append(row.Keys, MachineSecret{key.Name(), uses[store.SecretUse{Account: person.ID, Secret: string(key)}]})
 		}
 		out.People = append(out.People, row)
 	}

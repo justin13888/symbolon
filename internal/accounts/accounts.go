@@ -1,4 +1,4 @@
-// Package accounts describes who and what may use this server: people with passkeys, and machines with secrets.
+// Package accounts describes who and what may use this server: people with passkeys, and machines with keys or secrets.
 package accounts
 
 import (
@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -33,9 +34,14 @@ type Account struct {
 	Email    string `json:"email,omitempty" toml:"email,omitempty"`
 	// Admin lets a person change accounts, block them and end sessions in the portal.
 	Admin bool `json:"admin,omitempty" toml:"admin,omitempty"`
-	// Machine accounts sign in with a secret, and have no passkeys or pages.
+	// Machine accounts sign in with a key or a secret, and have no passkeys or pages.
 	Machine bool     `json:"machine,omitempty" toml:"machine,omitempty"`
 	Secrets []Secret `json:"secrets,omitempty" toml:"secrets,omitempty"`
+	// Keys are what a machine proves itself with in place of secrets. It then gets tokens that work only with a key that it proves too.
+	Keys []Key `json:"keys,omitempty" toml:"keys,omitempty"`
+	// LegacyWithoutDPoP says that someone chose secrets, and so tokens that work for whoever holds them. One that was signed before there were
+	// keys says nothing, which means the same.
+	LegacyWithoutDPoP bool `json:"legacy_without_dpop,omitempty" toml:"legacy_without_dpop,omitempty"`
 	// From lists the addresses and networks that a machine calls from, or holds only Anywhere. One that was signed before 0.7 says nothing,
 	// which means the same.
 	From []string `json:"from,omitempty" toml:"from,omitempty"`
@@ -123,6 +129,18 @@ func (a *Account) Check() error {
 		fail("a machine has no email and can't be an admin")
 	case !a.Machine && len(a.From) > 0:
 		fail("only a machine says where it calls from")
+	case !a.Machine && a.Keyed():
+		fail("only a machine has keys or legacy_without_dpop")
+	case len(a.Keys) > 0 && len(a.Secrets) > 0:
+		fail("a machine has keys or secrets, not both: a secret beside the keys would let in whoever sees it")
+	case len(a.Keys) > 0 && a.LegacyWithoutDPoP:
+		fail("legacy_without_dpop is for a machine without keys")
+	}
+	for i, key := range a.Keys {
+		// In one form only, or an approver would be shown less than what's signed.
+		if public, err := key.Public(); err != nil || NewKey(public) != key || slices.Contains(a.Keys[:i], key) {
+			fail("each key must be there once, exactly as `symbolon keygen app` prints it")
+		}
 	}
 	if !slices.Equal(a.From, []string{Anywhere}) {
 		for _, text := range a.From {
@@ -151,8 +169,9 @@ func (a *Account) Check() error {
 }
 
 // CheckNew returns why the account can't take the place of old, which is nil if there's none. A secret keeps the end it was signed with.
-// Where a machine calls from and where its secrets work has to be said, once every server can read that.
-func (a *Account) CheckNew(old *Account, readable bool) error {
+// Where a machine calls from and where its secrets work has to be said, once every server can read that. So does that it has secrets by choice,
+// once every server can read keys.
+func (a *Account) CheckNew(old *Account, readable, keys bool) error {
 	if !a.Machine {
 		return nil
 	}
@@ -168,6 +187,9 @@ func (a *Account) CheckNew(old *Account, readable bool) error {
 	if readable && len(a.From) == 0 {
 		return fmt.Errorf("a machine must list the addresses or networks it calls from, or say %q", Anywhere)
 	}
+	if keys && len(a.Secrets) > 0 && !a.LegacyWithoutDPoP {
+		return errors.New("a machine with secrets must say legacy_without_dpop = true, since its tokens work for whoever holds them. If it can sign, give it keys instead")
+	}
 	return nil
 }
 
@@ -180,10 +202,17 @@ func (a *Account) Warnings() (all []string) {
 	warn := func(format string, args ...any) {
 		all = append(all, fmt.Sprintf("account %q: ", a.ID)+fmt.Sprintf(format, args...))
 	}
+	kind := "secret"
+	if len(a.Keys) > 0 {
+		kind = "key"
+	}
 	if len(a.From) == 0 {
-		warn("it doesn't say where the machine calls from, so a stolen secret works from anywhere")
+		warn("it doesn't say where the machine calls from, so a stolen %s works from anywhere", kind)
 	} else if a.Open() {
-		warn("from = [%q] lets a stolen secret work from anywhere", Anywhere)
+		warn("from = [%q] lets a stolen %s work from anywhere", Anywhere, kind)
+	}
+	if slices.ContainsFunc(a.Secrets, func(s Secret) bool { return !s.Ended() }) {
+		warn("it has secrets in place of keys, so whoever sees one can be the machine, and its tokens work for whoever steals them")
 	}
 	for _, s := range a.Secrets {
 		if s.Ended() {
@@ -247,6 +276,10 @@ func (a *Account) Restricted() bool {
 	return len(a.From) > 0 || slices.ContainsFunc(a.Secrets, func(s Secret) bool { return len(s.Servers) > 0 })
 }
 
+// Keyed reports whether the account says anything that came with keys. A version from before ignores that, and keeps such a machine out, since it
+// sees no secret.
+func (a *Account) Keyed() bool { return len(a.Keys) > 0 || a.LegacyWithoutDPoP }
+
 // Open reports whether the machine may call from anywhere, whether it says so or nothing.
 func (a *Account) Open() bool { return len(a.From) == 0 || slices.Equal(a.From, []string{Anywhere}) }
 
@@ -279,3 +312,18 @@ func (k Key) Public() (ed25519.PublicKey, error) {
 	}
 	return public, nil
 }
+
+// NewKey writes a key in the one form that an account takes.
+func NewKey(public ed25519.PublicKey) Key {
+	text, _ := jose.JSONWebKey{Key: public}.MarshalJSON() // fails only for what's no key, and then is empty
+	return Key(text)
+}
+
+// Text is the key itself, as it's in the JSON Web Key, and empty if that isn't one.
+func (k Key) Text() string {
+	public, _ := k.Public()
+	return base64.RawURLEncoding.EncodeToString(public)
+}
+
+// Name is what people and logs call the key: the start of its text.
+func (k Key) Name() string { return k.Text()[:min(12, len(k.Text()))] }
