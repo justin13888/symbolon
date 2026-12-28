@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -503,10 +504,13 @@ func TestLeavingOutAnAccountTakesItsPasskeys(t *testing.T) {
 }
 
 // quick fails if something takes far longer than it does when its time grows with what a portal sent, and not with the square of that.
+// The race detector slows everything down, by how much depends on the machine, so there's no limit with it.
 func quick(t *testing.T, do func()) {
 	t.Helper()
+	built, _ := debug.ReadBuildInfo()
+	slowed := slices.Contains(built.Settings, debug.BuildSetting{Key: "-race", Value: "true"})
 	began := time.Now()
-	if do(); time.Since(began) > 20*time.Second {
+	if do(); time.Since(began) > 20*time.Second && !slowed {
 		t.Errorf("it took %v", time.Since(began))
 	}
 }
