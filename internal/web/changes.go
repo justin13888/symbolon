@@ -66,8 +66,14 @@ func (s *Server) suggest(ctx context.Context, me *account, in Suggestion) (*Empt
 	if err := s.Store.Suggest(ctx, l, me.ID); err != nil {
 		return nil, err
 	}
-	s.Events.Record(ctx, telemetry.ChangeAsked, "person", l.About(), "purpose", l.Purpose, "by", me.ID)
+	s.Events.Record(ctx, telemetry.ChangeAsked, "person", l.About(), "unknown", s.unknown(ctx, l.About()), "purpose", l.Purpose, "by", me.ID)
 	return &Empty{}, nil
+}
+
+// unknown reports whether an ID that someone sent is no account's, so that the trail doesn't take it for one.
+func (s *Server) unknown(ctx context.Context, id string) bool {
+	_, err := s.Store.Account(ctx, id)
+	return errors.Is(err, store.ErrNotFound)
 }
 
 // note notes for the trail what a line would change, before it does. The change has one name, whether it was asked for or signed.
@@ -170,7 +176,7 @@ func (s *Server) cancelChange(ctx context.Context, me *account, in OfChange) (*E
 	}
 	for _, p := range pending {
 		if p.ID == in.Change {
-			s.Events.Trace(ctx, telemetry.ChangeCanceled, "person", p.Account, "purpose", p.Line.Purpose, "change", store.PasskeyHash([]byte(p.Line.Content())), "by", me.ID)
+			s.Events.Trace(ctx, telemetry.ChangeCanceled, "person", p.Account, "unknown", s.unknown(ctx, p.Account), "purpose", p.Line.Purpose, "change", store.PasskeyHash([]byte(p.Line.Content())), "by", me.ID)
 		}
 	}
 	return &Empty{}, nil

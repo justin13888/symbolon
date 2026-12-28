@@ -30,6 +30,8 @@ type Entry struct {
 	// Person is the account it's about, and By who did it: an account, an app, or "idle".
 	Person string `json:"person,omitempty"`
 	By     string `json:"by,omitempty"`
+	// Unknown means that there was no such account or app here, so whoever sent it may have made that up.
+	Unknown bool `json:"unknown,omitempty"`
 	// Session is the one that did it, with its Device. Passkey is the hash of the one used for it, or else of the one that began the session.
 	Session string `json:"session,omitempty"`
 	Device  string `json:"device,omitempty"`

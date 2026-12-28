@@ -43,7 +43,7 @@ func (s *Server) history(ctx context.Context, in *struct {
 		return nil, err
 	}
 	if (in.Of != "" || in.All) && len(found) > 0 { // whoever read it is in it. An ID that's made up shows nothing, and isn't
-		s.Events.Trace(ctx, telemetry.PortalUsed, "purpose", "history", "target", in.Of)
+		s.Events.Trace(ctx, telemetry.PortalUsed, "purpose", "history", "target", in.Of, "unknown", in.Of != "" && s.unknown(ctx, in.Of))
 	}
 	out := &History{Entries: orEmpty(found)}
 	if len(found) == historyPage {

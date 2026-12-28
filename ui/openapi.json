@@ -439,6 +439,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "unknown": {
+            "type": "boolean"
+          },
           "verified": {
             "type": "boolean"
           },

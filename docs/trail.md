@@ -39,6 +39,7 @@ checked if it was printed without a filter: its last line says where it must end
 | --- | --- |
 | `event`, `cause` | What happened, and the `id` of the first entry from the same request |
 | `person`, `by` | Whose account it's about, by ID, and who did it if that's not the same: an account, an app, or `idle` |
+| `unknown` | There was no such account or app at the time, so whoever sent it may have made that up |
 | `session`, `device`, `new_device`, `portal` | In which session, on which [device](deployment.md#devices), whether that was its first sign-in, and whether it was at the portal |
 | `passkey`, `synced`, `verified` | Which passkey was used for it, or began the session: the first 16 characters of the SHA-256 of its ID. Whether it can be on other devices too, and whether its device checked who holds it |
 | `app`, `sid`, `request`, `redirect` | The app, what it calls the session, its sign-in request, and where that leads |

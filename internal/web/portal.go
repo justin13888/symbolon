@@ -157,6 +157,7 @@ func (s *Server) confirm(ctx context.Context, me *account, action, target string
 	telemetry.Note(ctx, "purpose", action)
 	person, key, err := s.Passkeys.Check(ctx, browser(ctx), action+" "+target, in.ID, in.Answer)
 	if err != nil {
+		telemetry.Note(ctx, "person", me.ID) // who tried, whoever's passkey it says it is
 		return nil, err
 	}
 	if person.ID != me.ID {

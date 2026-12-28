@@ -34,7 +34,7 @@ func (p *Provider) machineToken(w http.ResponseWriter, r *http.Request) {
 	// A token works at one app only, so that no app can use it at another.
 	app := r.PostFormValue("audience")
 	if p.config.App(app) == nil || !by.CanUse(app) {
-		p.events.Record(ctx, telemetry.AppRefused, "person", by.ID, "app", app, by.kind, by.name)
+		p.events.Record(ctx, telemetry.AppRefused, "person", by.ID, "app", app, "unknown", p.config.App(app) == nil, by.kind, by.name)
 		refuse(refusal(accessDenied, "audience must be the ID of an app this account may use"))
 		return
 	}
