@@ -68,7 +68,12 @@ The event `signed_in` names the `device`, and `new_device` says whether that's t
 **People who share a browser don't hear of each other.** Each has an ID, a first time and a name of their own for it. Others, also admins, never see the name, and other servers aren't told of it, nor of the address someone signed in from.
 A passkey confirms a new name, so that nobody with an open page can give their own device the name of a trusted one.
 
-**The cookie can be copied.** Whoever has a copy looks like that device until the next sign-in there, which renews it. They still need a passkey to sign in, so a sign-in that you don't know is somebody else's even on a device that you do.
+**The cookie can be copied.** Whoever has a copy looks like that device until the next sign-in there, which renews it. Two cases leave the old cookie its device for as long as this server knows that, which is 400 days from the last sign-in on it:
+
+- That next sign-in was at a version before 0.7.0-rc.2, as during a swap.
+- Two tabs signed in at once. The cookie that the browser didn't keep still counts.
+
+They still need a passkey to sign in, so a sign-in that you don't know is somebody else's even on a device that you do.
 On another server, ending a device ends what this one has heard of. A sign-in from the last moment shows up again, to be ended too.
 
 ### When something fails
@@ -591,7 +596,7 @@ standard library has SLH-DSA: as of 1.27 it has only ML-DSA. It then comes as a 
   stays listed. Before creating it, the page says to choose another place. symbolon doesn't tell the browser which passkeys
   exist, because macOS then hides Apple Passwords.
 - **A stolen browser cookie works** until the sign-in ends, at every app the person may use.
-- **A copied cookie passes for its device** in the portal until the next sign-in there, [as "Devices" says](#devices). No browser but Chromium has a key for this that can't be copied.
+- **A copied cookie passes for its device** in the portal until the next sign-in there, and in two cases for longer, [as "Devices" says](#devices). No browser but Chromium has a key for this that can't be copied.
 
 ### Not yet
 

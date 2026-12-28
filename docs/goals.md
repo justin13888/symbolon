@@ -76,7 +76,7 @@ By default a code or token works only with a key that never leaves the app. Each
 
 **Except:**
 
-- A stolen browser cookie works until the sign-in ends. Until the next sign-in in that browser, whoever has it also passes for [that device](deployment.md#devices), if they have a passkey too.
+- A stolen browser cookie works until the sign-in ends. Until the next sign-in in that browser, and in [two cases](deployment.md#devices) for longer, whoever has it also passes for that device, if they have a passkey too.
 - A stolen passkey, with what unlocks it, works until it's removed.
 - A machine's token works for whoever has it, for 10 minutes, or until the machine revokes it. Its secret works until it ends, for whoever calls from an address that the account lists. An account that says `anywhere` lists them all, and so does one from
   before 0.7 that says nothing. Either has a warning, but no count.
