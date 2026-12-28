@@ -109,7 +109,7 @@ In HAProxy it's `http-request set-header X-Client-Cert-SHA256 %[ssl_c_der,sha2(2
 anyone, so it can find out who else uses the same one elsewhere, such as two people at one computer. Leave `device_header` out where that matters. `device_join` tells nothing of the kind. A server that has a setting off is told nothing for it, and keeps nothing: what's there from before goes when it starts.
 - Two portals can't be joined with each other, but a certificate is recognised at both.
 
-**To turn it off,** take `[beta]` out. The portal then shows each place on its own again, and nothing needs what's left in the database.
+**To turn it off,** take `[beta]` out. The portal then shows each place on its own again, and the server empties the table `joins`. Leave the table itself in the database: the server doesn't start without it.
 
 ### When something fails
 
