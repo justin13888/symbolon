@@ -464,12 +464,16 @@ try {
   if (shots) await page.screenshot({ path: join(shots, "choose.png"), fullPage: true });
   await page.click("li button >> text=Ada Lovelace");
   await arrived();
-  // On a phone, someone in many groups sees who they are first, and all of the rest.
+  // On a phone, someone in many groups sees who they are first, and all of the rest. Blanks in a name don't make it look like two.
+  const blanks = [..." \t\u00a0\u2003\u2028\u3000\ufeff\u115f\u1160\u2800\u3164\uffa0\u{13441}\u{13442}\u{1d159}"];
+  const hidden = [..."\0\u00ad\u200b\u200d\u202e\ufe0f\ufff9\ufffc\u{13430}\u{16fe4}\u{e0020}"];
+  const wide = [...blanks.map((blank) => blank.repeat(22)), ...hidden.map((one) => `\u2003${one}`.repeat(22) + " ")];
+  const plain = ["on call", "山田\u3000太郎", "می\u200cخواهم", "क्\u200dष", "\u2764\ufe0f\u200d🔥 crew", "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} team", "1\u202f000"];
   await page.setViewportSize({ width: 390, height: 720 });
   await page.route("**/api/requests/*", async (route) => {
     const answer = await (await route.fetch()).json() as { stays: boolean; accounts: { learns: { groups: string[] }; through: object[] }[] };
     answer.stays = false;
-    answer.accounts[0]!.learns.groups = Array.from({ length: 40 }, (_, i) => `group ${i} of the people who look after ${"engines".repeat(i % 7)}`);
+    answer.accounts[0]!.learns.groups = Array.from({ length: 40 }, (_, i) => `group ${i} of the people who look after ${"engines".repeat(i % 7)}`).concat(wide.map((gap) => `editors${gap}administrators`), plain);
     answer.accounts[0]!.through = [{ app: "Mail", learns: { username: "ada" } }];
     await route.fulfill({ json: answer });
   }, { times: 1 });
@@ -480,6 +484,10 @@ try {
   assert(await box.evaluate((all) => all.scrollHeight <= all.clientHeight), "what an app learns is cut");
   assert(await box.locator("dt:text-is('ID')").evaluate((id) => id.getBoundingClientRect().bottom < innerHeight), "a list hides who they are");
   await fits("what an app learns");
+  const values = await box.locator("dd").evaluateAll((all) => all.map((value) => ({ text: value.textContent, height: value.clientHeight })));
+  const height = values.find(({ text }) => text === "ada")!.height;
+  assert.deepEqual(values.slice(44, 44 + wide.length), wide.map(() => ({ text: "editors administrators", height })));
+  assert.deepEqual(values.slice(44 + wide.length, -2).map(({ text }) => text), plain);
   // The next value starts further below a line than the same value goes on.
   const lines = await box.evaluate((all) => [...all.querySelectorAll("dd")].map((value) => {
     const text = document.createRange();
