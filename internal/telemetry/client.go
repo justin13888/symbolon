@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -26,6 +27,40 @@ func Client(ctx context.Context) netip.Addr {
 	return client
 }
 
+// certificateKey is where a context keeps the fingerprint of the client's certificate.
+type certificateKey struct{}
+
+// fingerprint is a SHA-256 in hex.
+var fingerprint = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Certificates tells a request's handler which client certificate a trusted proxy names in the header. From anyone else that's made up. Two
+// headers mean that the proxy let through what a client sent, so neither counts.
+func Certificates(trusted []netip.Prefix, header string, next http.Handler) http.Handler {
+	if header == "" {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		from, err := netip.ParseAddrPort(r.RemoteAddr)
+		if sent := r.Header.Values(header); err == nil && len(sent) == 1 && among(trusted, from.Addr().Unmap()) {
+			if name := strings.ToLower(strings.ReplaceAll(sent[0], ":", "")); fingerprint.MatchString(name) {
+				r = r.WithContext(context.WithValue(r.Context(), certificateKey{}, name))
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// Certificate returns the fingerprint that Certificates found, or nothing.
+func Certificate(ctx context.Context) string {
+	name, _ := ctx.Value(certificateKey{}).(string)
+	return name
+}
+
+// among reports whether an address is in one of the ranges.
+func among(ranges []netip.Prefix, one netip.Addr) bool {
+	return slices.ContainsFunc(ranges, func(p netip.Prefix) bool { return p.Contains(one) })
+}
+
 // address returns the peer's address, or if that's a trusted proxy, the last one in forwarded that isn't. Each proxy
 // adds its own peer at the end, so everything before that may be made up.
 func address(trusted []netip.Prefix, peer string, forwarded []string) string {
@@ -36,7 +71,7 @@ func address(trusted []netip.Prefix, peer string, forwarded []string) string {
 	client := from.Addr().Unmap()
 	hops := strings.Split(strings.Join(forwarded, ","), ",")
 	for _, hop := range slices.Backward(hops) {
-		if !slices.ContainsFunc(trusted, func(p netip.Prefix) bool { return p.Contains(client) }) {
+		if !among(trusted, client) {
 			break
 		}
 		next, err := netip.ParseAddr(strings.TrimSpace(hop))

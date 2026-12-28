@@ -263,6 +263,8 @@ func TestPeerIsNotTrusted(t *testing.T) {
 		{ID: "a device", Person: "1", Passkey: key, Created: 2, Expires: later, Device: device, Since: 1},
 		{ID: "a message as a device", Person: "1", Passkey: key, Created: 2, Expires: later, Device: "Call this number", Since: 1},
 		{ID: "a device from later", Person: "1", Passkey: key, Created: 2, Expires: later, Device: device, Since: 3},
+		{ID: "marks", Person: "1", Passkey: key, Created: 2, Expires: later, Certificate: strings.Repeat("a1", 16), Joined: strings.Repeat("b2", 16)},
+		{ID: "messages as marks", Person: "1", Passkey: key, Created: 2, Expires: later, Certificate: "Call this number", Joined: strings.Repeat("b2", 17)},
 		{ID: "stranger", Person: "9", Passkey: key, Created: 1, Expires: later},
 		{ID: strings.Repeat("x", maxID+1), Person: "1", Passkey: key, Created: 1, Expires: later},
 		{Person: "1", Passkey: key, Created: 1, Expires: later},
@@ -274,9 +276,10 @@ func TestPeerIsNotTrusted(t *testing.T) {
 	if got := says(t, home); got != before+" !2" {
 		t.Errorf("got %q, want %q and a block", got, before)
 	}
-	if got, err := home.store.Peer(ctx, "auth2.example.com"); err != nil || len(got.Sessions) != 5 || got.Sessions[0].ID != "good" || got.Sessions[0].Agent != "Firefox on Linux" ||
+	if got, err := home.store.Peer(ctx, "auth2.example.com"); err != nil || len(got.Sessions) != 7 || got.Sessions[0].ID != "good" || got.Sessions[0].Agent != "Firefox on Linux" ||
 		got.Sessions[1].Agent != "Unknown browser" || !slices.Equal(got.Sessions[1].Apps, []string{"notes"}) ||
-		got.Sessions[2].Device != device || got.Sessions[2].Since != 1 || got.Sessions[3].Device != "" || got.Sessions[4].Device != "" || got.Sessions[4].Since != 0 {
+		got.Sessions[2].Device != device || got.Sessions[2].Since != 1 || got.Sessions[3].Device != "" || got.Sessions[4].Device != "" || got.Sessions[4].Since != 0 ||
+		got.Sessions[5].Certificate == "" || got.Sessions[5].Joined == "" || got.Sessions[6].Certificate != "" || got.Sessions[6].Joined != "" {
 		t.Errorf("kept %+v, %v", got.Sessions, err)
 	}
 	if slices.ContainsFunc(known(t, home).Lines, func(l facts.Line) bool { return l.Purpose == facts.Invite }) {

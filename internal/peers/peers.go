@@ -456,10 +456,11 @@ func (p *Peers) Status(ctx context.Context) ([]Status, error) {
 	return all, nil
 }
 
-// passkeyHash matches a store.PasskeyHash, and deviceID the ID of a device. A peer can't make people read text of its own there.
+// passkeyHash matches a store.PasskeyHash, deviceID the ID of a device, and mark a store.Mark. A peer can't make people read text of its own there.
 var (
 	passkeyHash = regexp.MustCompile(`^[0-9a-f]{16}$`)
 	deviceID    = regexp.MustCompile(`^[A-Z2-7]{26}$`)
+	mark        = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 
 // plausible drops sessions the peer can't really have, and words of its own, so that it can't have people read any: a browser is
@@ -477,6 +478,12 @@ func plausible(sessions []store.Session, known []accounts.Account) []store.Sessi
 		}
 		if !deviceID.MatchString(one.Device) || one.Since <= 0 || one.Since > one.Created {
 			one.Device, one.Since = "", 0
+		}
+		if !mark.MatchString(one.Certificate) {
+			one.Certificate = ""
+		}
+		if !mark.MatchString(one.Joined) {
+			one.Joined = ""
 		}
 		said := one.Apps
 		one.Apps = slices.DeleteFunc(slices.Sorted(maps.Keys(known[i].Apps)), func(app string) bool { return !slices.Contains(said, app) })
@@ -601,7 +608,33 @@ func (p *Peers) answer(ctx context.Context, from *peer, said message) (message, 
 	}
 	answer.Sessions, err = p.store.Sessions(ctx)
 	answer.Sessions = answer.Sessions[:min(len(answer.Sessions), maxSessions)]
-	return answer, err
+	if err != nil {
+		return answer, err
+	}
+	return answer, p.mark(ctx, from, answer.Sessions)
+}
+
+// mark adds what tells a peer's portal which of its devices each session is on, as far as that's configured. No other peer hears of a join.
+func (p *Peers) mark(ctx context.Context, from *peer, sessions []store.Session) error {
+	joined := map[string]string{}
+	if p.config.Beta.DeviceJoin {
+		all, err := p.store.Joins(ctx)
+		if err != nil {
+			return err
+		}
+		for _, j := range all {
+			if j.Server == from.Name() && !j.Portal {
+				joined[j.Device] = j.Mark
+			}
+		}
+	}
+	for i := range sessions {
+		sessions[i].Joined = joined[sessions[i].Device]
+		if p.config.Beta.DeviceHeader == "" {
+			sessions[i].Certificate = ""
+		}
+	}
+	return nil
 }
 
 // caller returns the peer at the other end, or fails if it's none.

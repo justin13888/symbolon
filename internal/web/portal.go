@@ -29,6 +29,7 @@ const (
 	endAnySession = "end-session"
 	endAnyDevice  = "end-device"
 	renameDevice  = "rename-device"
+	joinDevice    = "join-device"
 )
 
 // portalPages serves the portal's host.
@@ -82,6 +83,8 @@ func (s *Server) portalAPI(api huma.API) {
 	action(s, api, "/api/sessions/end", "endSession", s.endSession)
 	action(s, api, "/api/devices/rename", "renameDevice", s.renameDevice)
 	action(s, api, "/api/devices/end", "endDevice", s.endDevice)
+	action(s, api, "/api/devices/join", "joinDevice", s.joinDevice)
+	action(s, api, "/api/devices/joined", "deviceJoined", s.deviceJoined)
 	action(s, api, "/api/people/block", "block", s.block)
 	action(s, api, "/api/changes/suggest", "suggestChange", s.suggest)
 	action(s, api, "/api/changes/cancel", "cancelChange", s.cancelChange)
@@ -156,8 +159,8 @@ var (
 
 // Confirmation is what a fresh passkey should allow.
 type Confirmation struct {
-	Action string `json:"action" enum:"add-passkey,rename-passkey,remove-passkey,block,invite,end-session,rename-device,end-device"`
-	Target string `json:"target" doc:"The passkey, person, session or device it's for. To end a session or device, its Where and a space come first. Empty for a new passkey of one's own."`
+	Action string `json:"action" enum:"add-passkey,rename-passkey,remove-passkey,block,invite,end-session,rename-device,end-device,join-device"`
+	Target string `json:"target" doc:"The passkey, person, session, device or server it's for. To end a session or device, its Where and a space come first. Empty for a new passkey of one's own."`
 }
 
 // ask prompts for a passkey to confirm exactly one action on one target.

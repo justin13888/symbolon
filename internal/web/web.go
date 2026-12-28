@@ -62,14 +62,15 @@ func (s *Server) Handler() (http.Handler, error) {
 	if s.Config.Portal != nil {
 		hosts[host(s.Config.Portal.URL)] = s.portalPages()
 	}
-	return telemetry.Clients(s.Config.TrustedProxies, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	serve := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		pages, ok := hosts[r.Host]
 		if !ok {
 			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
 			return
 		}
 		pages.ServeHTTP(w, r)
-	})), nil
+	})
+	return telemetry.Clients(s.Config.TrustedProxies, telemetry.Certificates(s.Config.TrustedProxies, s.Config.Beta.DeviceHeader, serve)), nil
 }
 
 // host returns the host and port of an origin.

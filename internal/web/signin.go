@@ -38,6 +38,7 @@ func (s *Server) signInPages() http.Handler {
 	s.Provider.Handle(mux)
 	mux.HandleFunc("GET /{$}", s.page("accounts"))
 	mux.HandleFunc("GET /login", s.loginPage)
+	mux.HandleFunc("GET /device", s.page("device"))
 	api := newAPI(mux)
 	s.sharedAPI(api, false)
 	s.signInAPI(api)
@@ -51,6 +52,8 @@ func (s *Server) signInAPI(api huma.API) {
 	handle(s, api, http.MethodPost, "/api/requests/{id}/ask", "askRequest", s.askFor)
 	handle(s, api, http.MethodPost, "/api/requests/{id}/continue", "continue", s.continueTo)
 	handle(s, api, http.MethodPost, "/api/requests/{id}/cancel", "cancel", s.cancel)
+	handle(s, api, http.MethodPost, "/api/device/ask", "askDevice", s.askDevice)
+	handle(s, api, http.MethodPost, "/api/device", "answerDevice", s.answerDevice)
 }
 
 // accounts lists each signed-in person once, by their newest session.

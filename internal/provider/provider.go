@@ -189,7 +189,7 @@ func (p *Provider) Continue(ctx context.Context, r *Request, app *config.App, s 
 		return "", err
 	}
 	// The app knows the sign-in by its sid alone. This line leads from there to the rest.
-	p.events.Record(ctx, telemetry.AppOpened, "person", s.Person, "app", app.ID, "sid", store.SID(s.ID, app.ID), "session", s.ID, "passkey", s.Passkey)
+	p.events.Record(ctx, telemetry.AppOpened, "person", s.Person, "app", app.ID, "sid", store.SID(s.ID, app.ID), "session", s.ID, "passkey", s.Passkey, "device", s.Device)
 	return "/authorize/callback?id=" + r.ID, nil
 }
 

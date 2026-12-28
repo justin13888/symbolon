@@ -28,6 +28,7 @@ const (
 	PasskeyAdded    Event = "passkey_added"
 	PasskeyRemoved  Event = "passkey_removed"
 	SessionEnded    Event = "session_ended"
+	DeviceJoined    Event = "device_joined"
 	LogoutTaken     Event = "logout_taken"
 	LogoutMissed    Event = "logout_missed"
 	PersonBlocked   Event = "person_blocked"
@@ -49,7 +50,7 @@ const (
 
 // events are listed at zero from the start, so an alert sees the first one as an increase.
 var events = []Event{
-	SignedIn, SignInFailed, AppOpened, AppRefused, CodeReplayed, RefreshReused, ProofReplayed, PasskeyAdded, PasskeyRemoved, SessionEnded, LogoutTaken, LogoutMissed,
+	SignedIn, SignInFailed, AppOpened, AppRefused, CodeReplayed, RefreshReused, ProofReplayed, PasskeyAdded, PasskeyRemoved, SessionEnded, DeviceJoined, LogoutTaken, LogoutMissed,
 	PersonBlocked, PersonUnblocked, AccountSaved, AccountRemoved, MachineRefused, MachineUnknown, LineUsed, LineRefused, LineMalformed, ChangeAsked, ApproverRefused, PeerRefused, PeerFailed, PeerOutdated, InternalError,
 }
 

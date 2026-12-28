@@ -103,6 +103,9 @@ func launch(t *testing.T, binaries [2]string, configs ...*config.Config) (both [
 			t.Fatal(err)
 		}
 		text := strings.NewReplacer("peer.invalid", hosts[1-i], "[link]\n", fmt.Sprintf("[link]\nlisten = \"%s:9443\"\n", hosts[i])).Replace(string(raw))
+		if c.Beta.DeviceJoin {
+			text = "beta = { device_join = true }\n" + text
+		}
 		path := filepath.Join(t.TempDir(), "config.toml")
 		if err := os.WriteFile(path, fmt.Appendf(nil, "listen = %q\ninternal_listen = %q\n%s", p.public, p.internal, text), 0o600); err != nil {
 			t.Fatal(err)
