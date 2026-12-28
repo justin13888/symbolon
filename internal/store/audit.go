@@ -59,14 +59,14 @@ func ends(ctx context.Context, db queryer) (e trailEnds, err error) {
 func chain(ctx context.Context, tx *sql.Tx, end *trailEnds, entries ...trail.Entry) error {
 	for _, e := range entries {
 		e.Number, e.Before = end.last+1, end.hash
-		raw, err := json.Marshal(e) //nolint:gosec // it has a secret's name alone
+		text, err := e.Text()
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO trail (number, time, text) VALUES (?, ?, ?)", e.Number, e.Time.UnixMilli(), string(raw)); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO trail (number, time, text) VALUES (?, ?, ?)", e.Number, e.Time.UnixMilli(), text); err != nil {
 			return err
 		}
-		end.first, end.last, end.hash = cmp.Or(end.first, e.Number), e.Number, trail.Hash(string(raw))
+		end.first, end.last, end.hash = cmp.Or(end.first, e.Number), e.Number, trail.Hash(text)
 	}
 	return set(ctx, tx, metaTrail, trail.End(end.last, end.hash))
 }

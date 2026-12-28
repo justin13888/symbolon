@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 // Entry is one thing that happened, or how often something did. Nothing here may be a token, code, cookie or key, or the hash of one. What a
@@ -66,6 +68,22 @@ type Entry struct {
 	Times int       `json:"times,omitempty"`
 	First time.Time `json:"first,omitzero"`
 	Last  time.Time `json:"last,omitzero"`
+}
+
+// Text returns the entry as it's kept. It's ASCII alone, since a stranger chooses some of it, and a terminal does what other characters say.
+func (e Entry) Text() (string, error) {
+	raw, err := json.Marshal(e) //nolint:gosec // it has a secret's name alone
+	var out strings.Builder
+	for _, r := range string(raw) {
+		if r < 0x7f {
+			out.WriteRune(r)
+			continue
+		}
+		for _, unit := range utf16.Encode([]rune{r}) {
+			fmt.Fprintf(&out, `\u%04x`, unit)
+		}
+	}
+	return out.String(), err
 }
 
 // The events that the trail has about itself.

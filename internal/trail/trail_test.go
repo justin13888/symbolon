@@ -74,6 +74,24 @@ func TestTamperingShows(t *testing.T) {
 	}
 }
 
+// What a stranger's browser calls itself can't turn around or hide what a terminal shows, and is still there in full.
+func TestTextIsPlain(t *testing.T) {
+	agent := "a\u202eb\u2066c\u009b2Jd\x7fe\u200bf\x1b[2Jg\n\"\\é😀"
+	text, err := Entry{Agent: agent}.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []byte(text) {
+		if b < ' ' || b > '~' {
+			t.Errorf("it has a %#x: %s", b, text)
+		}
+	}
+	var c Check
+	if got, bad := c.Next(text); bad != "" || got.Agent != agent {
+		t.Errorf("%q, and %q", got.Agent, bad)
+	}
+}
+
 // Those that expired are missing from the start, but only up to where an entry says so.
 func TestExpiredIsNotMissing(t *testing.T) {
 	all := chained(t, 5)

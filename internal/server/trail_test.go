@@ -31,6 +31,9 @@ func (s *site) trail(t *testing.T, from int64) (all []trail.Entry) {
 		if bad != "" {
 			t.Error(bad)
 		}
+		if strings.ContainsFunc(text, func(r rune) bool { return r < ' ' || r > '~' }) {
+			t.Errorf("entry %d isn't plain: %q", e.Number, text)
+		}
 		if e.Number >= from {
 			all = append(all, e)
 		}
@@ -93,7 +96,7 @@ func shown(all []trail.Entry) string {
 const (
 	thief  = "203.0.113.9"
 	owner  = "198.51.100.7"
-	stolen = "Thief/1.0"
+	stolen = "Thief/1.0 \u202e\u2066\u009b2J\x7f\u200b" // none of which may get to a terminal
 )
 
 // Someone uses a synced passkey on a machine of their own. All they did is there, tied to that device, and apart from what the owner did.

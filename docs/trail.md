@@ -12,7 +12,7 @@ symbolon audit --copy trail.jsonl --account 1                # from that copy, a
 symbolon audit --config config.toml --device ID --since 2026-10-01T00:00:00Z
 ```
 
-It prints one entry in each line, as JSON, oldest first. `--account`, `--device`, `--passkey`, `--session`, `--address`, `--since` and `--until` choose, and can be combined. `--session` also takes the `sid` from an app's log.
+It prints one entry in each line, as JSON, oldest first. That's plain ASCII, so nothing that a stranger's browser calls itself can change what a terminal shows. `--account`, `--device`, `--passkey`, `--session`, `--address`, `--since` and `--until` choose, and can be combined. `--session` also takes the `sid` from an app's log.
 
 **It always checks the whole trail,** whatever it prints. Each entry has the hash of the one before, so one that was changed, removed or put in between shows, and so do missing ones at the end. The command then says `WRONG:` and fails. A copy can be
 checked if it was printed without a filter: its last line says where it must end.
