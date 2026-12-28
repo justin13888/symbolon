@@ -55,7 +55,7 @@ Going back to 0.7.0-rc.1 is always possible, but it lets in no machine that has 
   - The answer to a revocation, which is empty, no longer has a `Content-Type`.
   - A public app at `http://NAME.localhost`, which the configuration always accepted, can now sign in.
   - `symbolon_app_refusals_total` counts a few refusals of pushed requests as `invalid_request` instead of `other`, and a sign-in that failed because of this server the other way round.
-- **The sign-in page shows what the app learns** about whoever continues, such as their email and groups, and what other apps learn through it (`audience`), each time it's shown. It says so if they also hear of changes later (`offline_access`).
+- **The sign-in page shows what the app learns** about whoever continues, such as their email and groups, and what other apps learn through it (`audience`), each time it's shown. It says so if the app and those others also hear of changes later (`offline_access`).
   Continuing takes no more clicks than before.
 - **An app that signs someone in without a page (`prompt=none`) gets no more than pages have shown them.** One of their sign-ins in that browser must already have opened the app for every scope that it asks for, such as `email`. Otherwise it gets
   `login_required`, and its usual sign-in then shows the page. Before, it got everything. The app hears only of the person that it names (`id_token_hint`), or else of the one whose sign-in there is the newest that opened it and hasn't ended,
