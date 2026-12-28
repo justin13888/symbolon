@@ -34,7 +34,7 @@ accent = "#4f86c6"
 [trail]
 # How long an entry stays, with what it says of people. At least 24h.
 keep = "8760h"
-# How many there may be, at about 800 bytes each. A full trail takes no more until some have expired, and never keeps anyone out.
+# How many there may be, at about 800 bytes each. This many are a year of about 20 people. A full trail takes no more until some have expired, and never keeps anyone out.
 entries = 500000
 
 # Where people manage their passkeys, and admins the accounts. One portal is enough for all servers. If some are more

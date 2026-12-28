@@ -28,7 +28,7 @@ The audit trail doesn't either: it goes on once 0.7 is back, and says that an ol
 ### New
 
 - **An audit trail shows what someone did with a stolen passkey or device.** Each server keeps [what happened at it](https://github.com/justin13888/symbolon/blob/master/docs/trail.md) for a year, with the account, session, device, passkey, app and
-  address, and nothing that lets anyone in. People see their own history in the portal, and admins everyone's. `symbolon audit` prints it, and says if an entry was changed or removed, also in a copy. It takes up to about 400 MB, so make sure there's
+  address, and nothing that lets anyone in. People see their own history in the portal, and admins everyone's. `symbolon audit` prints it, and says if an entry was changed or removed, also in a copy. It takes up to about 400 MB, which is a year of about 20 people, so make sure there's
   room, and alert on `trail_full` and `trail_failed`. **It holds addresses and what people did,** so whoever tells them what's kept should say so.
 - **An app can end its own session when someone is blocked or signs out.** Give it a `backchannel_logout_uri`, and symbolon [tells it within seconds](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#apps-with-sessions-of-their-own), and
   again for three days if it's down. Alert on the event `logout_missed`.
