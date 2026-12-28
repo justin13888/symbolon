@@ -15,148 +15,148 @@ GET /keys
   {"keys":[{"alg":"EdDSA","crv":"Ed25519","kid":"<the EdDSA key>","kty":"OKP","use":"sig","x":"<its x>"},{"alg":"RS256","e":"AQAB","kid":"<the RS256 key>","kty":"RSA","n":"<its n>","use":"sig"}]}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize -response_type
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_request&error_description=The+response+type+is+missing+in+your+request.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize response_type=
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_request&error_description=The+response+type+is+missing+in+your+request.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize response_type=token
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=unauthorized_client&error_description=The+requested+response+type+is+missing+in+the+client+configuration.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize response_type=id_token
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback#error=unauthorized_client&error_description=The+requested+response+type+is+missing+in+the+client+configuration.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize response_type=code id_token
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=unauthorized_client&error_description=The+requested+response+type+is+missing+in+the+client+configuration.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize response_type=id_token token
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback#error=unauthorized_client&error_description=The+requested+response+type+is+missing+in+the+client+configuration.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize response_type=id_token response_mode=query
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=unauthorized_client&error_description=The+requested+response+type+is+missing+in+the+client+configuration.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize response_type=id_token response_mode=form_post
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback#error=unauthorized_client&error_description=The+requested+response+type+is+missing+in+the+client+configuration.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize response_type=code id_token response_mode=fragment
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback#error=unauthorized_client&error_description=The+requested+response+type+is+missing+in+the+client+configuration.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize -scope
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_request&error_description=The+scope+of+your+request+is+missing.+Please+ensure+some+scopes+are+requested.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize scope=
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_scope&error_description=openid+is+required&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize scope=email
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_scope&error_description=openid+is+required&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize scope=openid
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid"],"silent":false,"state":"state"}
 
 GET /authorize scope=openid  email made_up
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","email"],"silent":false,"state":"state"}
 
 GET /authorize scope=openid phone address openid
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","phone","address","openid"],"silent":false,"state":"state"}
 
 GET /authorize scope=OPENID
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_scope&error_description=openid+is+required&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize prompt=
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize prompt=none
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":true,"state":"state"}
 
 GET /authorize prompt=none login
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_request&error_description=The+prompt+parameter+%60none%60+must+only+be+used+as+a+single+value&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize prompt=none 
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_request&error_description=The+prompt+parameter+%60none%60+must+only+be+used+as+a+single+value&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize prompt=login
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":0,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize prompt=consent select_account
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize prompt=login consent max_age=60
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":0,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize max_age=
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":0,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize max_age=0
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":0,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize max_age=3600
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":3600,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -182,70 +182,70 @@ GET /authorize max_age=x scope=
   cannot parse auth request
 
 GET /authorize response_mode=
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize response_mode=query
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize response_mode=fragment
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback#error=invalid_request&error_description=only+response_mode%3Dquery+is+supported&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize response_mode=form_post
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_request&error_description=only+response_mode%3Dquery+is+supported&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize -code_challenge
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_request&error_description=code_challenge+is+required&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize -code_challenge -code_challenge_method
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_request&error_description=code_challenge+is+required&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize -code_challenge_method
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_request&error_description=code_challenge_method+must+be+S256&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize code_challenge_method=plain
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_request&error_description=code_challenge_method+must+be+S256&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize code_challenge_method=S512
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_request&error_description=The+code_challenge_method+is+not+supported.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize request=x
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=request_not_supported&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize request=x scope=email
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=request_not_supported&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize request=
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize request_uri=
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -256,102 +256,102 @@ GET /authorize request_uri=https://notes.example.com/request
   This sign-in has expired or was already used. Open the app and try again.
 
 GET /authorize -state
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":""}
 
 GET /authorize -nonce
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize state=a b&c=d<é"/+%
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"a b&c=d<é\"/+%"}
 
 GET /authorize state=a b&c=d<é"/+% scope=email
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_scope&error_description=openid+is+required&iss=https%3A%2F%2Fauth.example.com&state=a+b%26c%3Dd%3C%C3%A9%22%2F%2B%25
 
 GET /authorize id_token_hint=<JWT> #expired
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"1","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize id_token_hint=<JWT> #someone else
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"2","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize id_token_hint=<JWT> #nobody
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize id_token_hint=<JWT> #without exp
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"1","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize id_token_hint=<JWT> #another issuer
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=login_required&error_description=The+id_token_hint+is+invalid.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize id_token_hint=<JWT> #no issuer
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=login_required&error_description=The+id_token_hint+is+invalid.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize id_token_hint=<JWT> #a number as issuer
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=login_required&error_description=The+id_token_hint+is+invalid.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize id_token_hint=<JWT> #another key
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=login_required&error_description=The+id_token_hint+is+invalid.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize id_token_hint=x
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=login_required&error_description=The+id_token_hint+is+invalid.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize id_token_hint=
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize id_token_hint=<JWT> #HS256
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=login_required&error_description=The+id_token_hint+is+invalid.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize id_token_hint=<JWT> #RS256
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"1","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize display=popup ui_locales=fr xx acr_values=gold login_hint=ben claims={} made_up=x
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize -scope SCOPE=openid
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid"],"silent":false,"state":"state"}
@@ -377,22 +377,22 @@ GET /authorize redirect_uri=
   The redirect_uri is missing in the request. Please ensure it is added to the request. If you have any questions, you may contact the administrator of the application.
 
 GET /authorize response_type=x scope= prompt=none login id_token_hint=x
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_request&error_description=The+prompt+parameter+%60none%60+must+only+be+used+as+a+single+value&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize response_type=x scope=email id_token_hint=x
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=unauthorized_client&error_description=The+requested+response+type+is+missing+in+the+client+configuration.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize code_challenge_method=S512 id_token_hint=x
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_request&error_description=The+code_challenge_method+is+not+supported.+If+you+have+any+questions%2C+you+may+contact+the+administrator+of+the+application.&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize state=<many x>
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=invalid_request&error_description=the+request+is+too+long&iss=https%3A%2F%2Fauth.example.com&state=<many x>
 
@@ -422,56 +422,56 @@ GET /authorize redirect_uri=https://notes.example.com:8443/callback
   The requested redirect_uri is missing in the client configuration. If you have any questions, you may contact the administrator of the application.
 
 GET /authorize redirect_uri=https://notes.example.com/callback?b=2&a=1&iss=x&%69ss=y&state=mine&e=%7E+~
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback?b=2&a=1&iss=x&%69ss=y&state=mine&e=%7E+~","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize redirect_uri=https://notes.example.com/callback?b=2&a=1&iss=x&%69ss=y&state=mine&e=%7E+~ scope=email
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?a=1&b=2&e=~+~&error=invalid_scope&error_description=openid+is+required&iss=https%3A%2F%2Fauth.example.com&state=mine&state=state
 
 GET /authorize redirect_uri=https://notes.example.com/callback?b=2&a=1&iss=x&%69ss=y&state=mine&e=%7E+~ response_mode=fragment
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?b=2&a=1&iss=x&%69ss=y&state=mine&e=%7E+~#error=invalid_request&error_description=only+response_mode%3Dquery+is+supported&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize client_id=short redirect_uri=https://short.example.com/callback -code_challenge -code_challenge_method
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"short","challenge":"","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://short.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize client_id=short redirect_uri=https://short.example.com/callback -code_challenge
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"short","challenge":"","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://short.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize client_id=ledger redirect_uri=https://ledger.example.com/callback
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://ledger.example.com/callback?error=invalid_request&error_description=this+app+must+push+its+requests&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize client_id=mail redirect_uri=https://mail.example.com/callback
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://mail.example.com/callback?error=invalid_request&error_description=this+app+must+push+its+requests&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize client_id=phone redirect_uri=http://127.0.0.1:49152/
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"phone","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"http://127.0.0.1:49152/","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize client_id=phone redirect_uri=http://127.0.0.1:49152/ scope=email
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: http://127.0.0.1:49152/?error=invalid_scope&error_description=openid+is+required&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize client_id=phone redirect_uri=http://127.0.0.1/
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"phone","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"http://127.0.0.1/","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -487,18 +487,18 @@ GET /authorize client_id=phone redirect_uri=http://localhost:49152/
   The requested redirect_uri is missing in the client configuration. If you have any questions, you may contact the administrator of the application.
 
 GET /authorize client_id=phone redirect_uri=com.example.phone:/callback
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"phone","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"com.example.phone:/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize client_id=phone redirect_uri=com.example.phone:/callback scope=email
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: com.example.phone:/callback?error=invalid_scope&error_description=openid+is+required&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize client_id=phone redirect_uri=com.example.phone:/callback response_mode=fragment
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: com.example.phone:/callback#error=invalid_request&error_description=only+response_mode%3Dquery+is+supported&iss=https%3A%2F%2Fauth.example.com&state=state
 
@@ -508,12 +508,12 @@ GET /authorize client_id=phone redirect_uri=com.example.phone:/other
   The requested redirect_uri is missing in the client configuration. If you have any questions, you may contact the administrator of the application.
 
 GET /authorize client_id=phone redirect_uri=http://127.0.0.1:49152/ -code_challenge -code_challenge_method
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: http://127.0.0.1:49152/?error=invalid_request&error_description=code_challenge+is+required&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize client_id=phone redirect_uri=http://phone.localhost:8000/
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"phone","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"http://phone.localhost:8000/","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -524,13 +524,13 @@ GET /authorize client_id=phone redirect_uri=http://phone.localhost:8001/
   The requested redirect_uri is missing in the client configuration. If you have any questions, you may contact the administrator of the application.
 
 GET /authorize dpop_jkt=some-key
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","key":"some-key","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
 
 GET /authorize dpop_jkt=
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -555,7 +555,7 @@ POST /oauth/par
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -626,7 +626,7 @@ POST /oauth/par scope=openid
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid"],"silent":false,"state":"state"}
@@ -637,7 +637,7 @@ POST /oauth/par scope=openid  email made_up
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","email"],"silent":false,"state":"state"}
@@ -648,7 +648,7 @@ POST /oauth/par scope=openid phone address openid
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","phone","address","openid"],"silent":false,"state":"state"}
@@ -664,7 +664,7 @@ POST /oauth/par prompt=
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -675,7 +675,7 @@ POST /oauth/par prompt=none
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":true,"state":"state"}
@@ -696,7 +696,7 @@ POST /oauth/par prompt=login
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":0,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -707,7 +707,7 @@ POST /oauth/par prompt=consent select_account
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -718,7 +718,7 @@ POST /oauth/par prompt=login consent max_age=60
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":0,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -729,7 +729,7 @@ POST /oauth/par max_age=
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":0,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -740,7 +740,7 @@ POST /oauth/par max_age=0
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":0,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -751,7 +751,7 @@ POST /oauth/par max_age=3600
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":3600,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -782,7 +782,7 @@ POST /oauth/par response_mode=
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -793,7 +793,7 @@ POST /oauth/par response_mode=query
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -849,7 +849,7 @@ POST /oauth/par request=
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -860,7 +860,7 @@ POST /oauth/par request_uri=
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -876,7 +876,7 @@ POST /oauth/par -state
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":""}
@@ -887,7 +887,7 @@ POST /oauth/par -nonce
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -898,7 +898,7 @@ POST /oauth/par state=a b&c=d<é"/+%
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"a b&c=d<é\"/+%"}
@@ -914,7 +914,7 @@ POST /oauth/par id_token_hint=<JWT> #expired
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"1","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -925,7 +925,7 @@ POST /oauth/par id_token_hint=<JWT> #someone else
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"2","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -936,7 +936,7 @@ POST /oauth/par id_token_hint=<JWT> #nobody
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -947,7 +947,7 @@ POST /oauth/par id_token_hint=<JWT> #without exp
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"1","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -983,7 +983,7 @@ POST /oauth/par id_token_hint=
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -999,7 +999,7 @@ POST /oauth/par id_token_hint=<JWT> #RS256
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"1","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -1010,7 +1010,7 @@ POST /oauth/par display=popup ui_locales=fr xx acr_values=gold login_hint=ben cl
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","profile","email","offline_access"],"silent":false,"state":"state"}
@@ -1021,7 +1021,7 @@ POST /oauth/par -scope SCOPE=openid
   {"expires_in":300,"request_uri":"urn:ietf:params:oauth:request_uri:<52 random letters>"}
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
   stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid"],"silent":false,"state":"state"}
@@ -1127,12 +1127,12 @@ GET /authorize/callback
   this sign-in has expired, or began in another browser
 
 GET /login
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=login_required&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /authorize/callback
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=interaction_required&error_description=Unfortunately%2C+the+user+may+be+not+logged+in+and%2For+additional+interaction+is+required.&iss=https%3A%2F%2Fauth.example.com&state=a+b%26c
 
@@ -1142,32 +1142,32 @@ POST /api/requests/ID/continue
   {"next":"/authorize/callback?id=<26 random letters>"}
 
 GET /authorize/callback
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?code=<52 random letters>&iss=https%3A%2F%2Fauth.example.com&state=a+b%26c
 
 GET /authorize/callback
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=server_error&error_description=not+found&iss=https%3A%2F%2Fauth.example.com&state=a+b%26c
 
 GET /login
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: /authorize/callback?id=<26 random letters>
 
 GET /authorize/callback
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?code=<52 random letters>&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /login
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=login_required&iss=https%3A%2F%2Fauth.example.com&state=state
 
 GET /login
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: http://127.0.0.1:1/?error=login_required&iss=https%3A%2F%2Fauth.example.com&state=state
 
@@ -1182,7 +1182,7 @@ POST /api/requests/ID/continue
   {"next":"/authorize/callback?id=<26 random letters>"}
 
 GET /authorize/callback
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?code=<52 random letters>&iss=https%3A%2F%2Fauth.example.com&state=state
 
@@ -1197,7 +1197,7 @@ POST /api/requests/ID/continue
   {"next":"/authorize/callback?id=<26 random letters>"}
 
 GET /authorize/callback
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?code=<52 random letters>&iss=https%3A%2F%2Fauth.example.com
 
@@ -1212,7 +1212,7 @@ POST /api/requests/ID/continue
   {"next":"/authorize/callback?id=<26 random letters>"}
 
 GET /authorize/callback
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: com.example.phone:/callback?code=<52 random letters>&iss=https%3A%2F%2Fauth.example.com&state=state
 
@@ -1227,7 +1227,7 @@ POST /api/requests/ID/continue
   {"next":"/authorize/callback?id=<26 random letters>"}
 
 GET /authorize/callback
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?a=1&b=2&code=<52 random letters>&e=~+~&iss=https%3A%2F%2Fauth.example.com&state=mine&state=state
 
@@ -1237,7 +1237,7 @@ POST /api/requests/ID/continue
   {"next":"/authorize/callback?id=<26 random letters>"}
 
 GET /authorize/callback
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: com.example.phone:/callback?error=invalid_client&error_description=unknown+client&iss=https%3A%2F%2Fauth.example.com&state=state
 
@@ -1582,12 +1582,12 @@ POST /oauth/token audience=mail
   {"error":"access_denied","error_description":"audience must be the ID of an app this account may use"}
 
 GET /end_session
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://auth.example.com/
 
 GET /end_session state=mine
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://auth.example.com/
 
@@ -1597,7 +1597,7 @@ GET /end_session client_id=nobody
   {"error":"invalid_client","error_description":"unknown client"}
 
 GET /end_session client_id=notes post_logout_redirect_uri=https://notes.example.com/
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://auth.example.com/
 
@@ -1607,7 +1607,7 @@ GET /end_session client_id=notes post_logout_redirect_uri=https://evil.example.c
   {"error":"invalid_request","error_description":"post_logout_redirect_uri invalid"}
 
 GET /end_session post_logout_redirect_uri=https://notes.example.com/
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://auth.example.com/
 
@@ -1647,7 +1647,7 @@ GET /end_session id_token_hint=<JWT> #another key
   {"error":"invalid_request","error_description":"id_token_hint invalid"}
 
 GET /end_session client_id=phone post_logout_redirect_uri=http://127.0.0.1:1/bye?x=1
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://auth.example.com/
 
@@ -1657,52 +1657,52 @@ GET /end_session client_id=phone post_logout_redirect_uri=http://127.0.0.1:1/oth
   {"error":"invalid_request","error_description":"post_logout_redirect_uri invalid"}
 
 GET /end_session id_token_hint=<JWT> post_logout_redirect_uri=https://notes.example.com/ #someone else
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/
 
 GET /end_session id_token_hint=<JWT> post_logout_redirect_uri=https://notes.example.com/ #nobody
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://auth.example.com/
 
 GET /end_session id_token_hint=<JWT> post_logout_redirect_uri=https://notes.example.com/ state=a b&c ui_locales=fr xx logout_hint=ben
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/?state=a+b%26c
 
 GET /end_session id_token_hint=<JWT> post_logout_redirect_uri=https://notes.example.com/
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/
 
 GET /end_session id_token_hint=<JWT> post_logout_redirect_uri=https://notes.example.com/ #no azp
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://auth.example.com/
 
 GET /end_session client_id=notes post_logout_redirect_uri=https://notes.example.com/
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/
 
 GET /end_session client_id=notes post_logout_redirect_uri=https://notes.example.com/ state=mine
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/?state=mine
 
 GET /end_session post_logout_redirect_uri=https://notes.example.com/ state=mine
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://auth.example.com/?state=mine
 
 GET /end_session client_id=phone post_logout_redirect_uri=http://127.0.0.1:1/bye?x=1 state=s
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: http://127.0.0.1:1/bye?state=s&x=1
 
 GET /end_session client_id=phone post_logout_redirect_uri=http://127.0.0.1:1/bye?x=1
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: http://127.0.0.1:1/bye?x=1
 
@@ -1711,7 +1711,7 @@ POST /end_session post_logout_redirect_uri=https://notes.example.com/
   Location: /end_session?post_logout_redirect_uri=https%3A%2F%2Fnotes.example.com%2F
 
 GET /authorize
-  302
+  303
   Content-Type: text/html; charset=utf-8
   Location: https://notes.example.com/callback?error=server_error&iss=https%3A%2F%2Fauth.example.com&state=state
 

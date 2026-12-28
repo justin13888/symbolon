@@ -506,7 +506,7 @@ func TestFaultIsNotAnEndedSession(t *testing.T) {
 		t.Errorf("userinfo: %d %v", status, claims)
 	}
 	for path, want := range map[string]int{
-		strings.TrimPrefix(authorize(), testkit.Issuer): http.StatusFound, "/authorize/callback?id=" + waiting: http.StatusInternalServerError,
+		strings.TrimPrefix(authorize(), testkit.Issuer): http.StatusSeeOther, "/authorize/callback?id=" + waiting: http.StatusInternalServerError,
 		"/api/requests/" + waiting: http.StatusInternalServerError,
 	} {
 		status, next, body := b.get(testkit.Issuer + path)

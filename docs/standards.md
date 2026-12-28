@@ -109,7 +109,7 @@ no hybrid for passkeys, so they'd depend on it alone, and each further kind is o
 | 5.3.2.2 | shall | [x] | No redirect URI over plain HTTP, unless the issuer itself is on `localhost` | `TestLoad` |
 | 5.3.2.2 | shall | [x] | Refuse a used code | `TestReplayedCodeEndsItsTokens`, `TestCodeReplayEndsTheGrant` |
 | 5.3.2.2 | shall | [x] | Never redirect what was posted with 307 | `TestRedirectsDropWhatWasPosted` |
-| 5.3.2.2 | should | [ ] | Always redirect with 303 | – |
+| 5.3.2.2 | should | [x] | Always redirect with 303 | `TestRedirectsDropWhatWasPosted` |
 | 5.3.2.2 | shall | [x] | `request_uri` expires in less than 600 seconds | `TestStrictApp`, `TestPushedRequestExpires` |
 | 5.3.2.2 | should | [ ] | Show the person the app and the scope | – |
 | 5.3.2.2 | shall | [x] | Take a `nonce` of 64 characters | `TestStrictApp` |
@@ -497,7 +497,7 @@ lets them choose, and doesn't send them on.
 | 4.2.4 | SHOULD | [x] | No third-party resources on the sign-in page | `TestPagesKeepToThemselves` |
 | 4.2.4 | SHOULD | [x] | Send no `Referer` | `TestPagesKeepToThemselves` |
 | 4.12 | MUST | [x] | Never redirect what was posted with 307 | `TestRedirectsDropWhatWasPosted` |
-| 4.12 | SHOULD | [ ] | Always redirect with 303 | – |
+| 4.12 | SHOULD | [x] | Always redirect with 303 | `TestRedirectsDropWhatWasPosted` |
 | 4.13 | MUST | proxy | Clean the headers that the proxy sets | – |
 | 4.14.2 | MUST | [x] | Bind refresh tokens to what the person agreed to | `TestTokenEndpointRefuses` |
 | 4.14.2 | MUST | [x] | Notice a public app's refresh token that's used twice, or bind it | `TestPublicAppIsBoundToItsKey`, `TestRefreshTokenWorksOnce` |
