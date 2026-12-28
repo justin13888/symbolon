@@ -560,7 +560,7 @@ func TestOutdatedPeer(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 	said, err := a.store.Peer(ctx, "auth2.example.com")
-	if err != nil || !slices.Equal(said.Reads, []string{"symbolon-line-v2", "symbolon-line-v3"}) {
+	if err != nil || !slices.Equal(said.Reads, []string{"symbolon-line-v2", "symbolon-line-v3", "machine-keys"}) {
 		t.Errorf("got %+v, %v", said, err)
 	}
 
