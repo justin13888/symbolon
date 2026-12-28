@@ -276,10 +276,12 @@ try {
   await page.click("dialog >> text=It's a machine");
   await page.click("text=Continue");
   // It has keys, unless someone chooses secrets. While the fields above are still empty, a row can be added, and typed in at once.
+  await page.waitForSelector("text=Add a key");
   assert(!await page.isVisible("text=Add a secret"), "a secret is as good as a key");
   await page.click("text=Add a key");
   assert.equal(await page.evaluate(() => document.activeElement?.ariaLabel), "Public key");
   await page.click("dialog >> text=It can't use a key"); // the empty key doesn't keep the form from being sent
+  await page.waitForSelector("text=Add a secret");
   assert(!await page.isVisible("text=Add a key"), "it can have both");
   await page.click("text=Add a secret");
   assert.equal(await page.evaluate(() => document.activeElement?.ariaLabel), "Hash");
@@ -492,6 +494,7 @@ try {
   await page.goto(account);
   const mine = page.locator("section:has(h2:text-is('Devices')) > ul > li");
   const desk = mine.filter({ hasText: "· from 127.0.0.1" }).filter({ hasText: "2 sign-ins" });
+  await desk.waitFor(); // counting waits for nothing
   assert.deepEqual([await mine.count(), await desk.count(), await mine.locator(".tag:text-is('New')").count()], [2, 1, 2]);
   await desk.locator("text=Rename").click();
   await page.fill("dialog input", "Desk");
