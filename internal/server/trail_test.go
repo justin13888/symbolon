@@ -1518,6 +1518,10 @@ func TestTrailBesideTheRealThing(t *testing.T) {
 	}
 
 	session := signIn(last[0])
+	// The first may have called before the other one listened, and tries again after a minute, or once something changes.
+	if status := last[0].browse().paste(testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &testkit.Accounts()[1]}).Text); status != http.StatusOK {
+		t.Fatalf("another account: %d", status)
+	}
 	db, err := store.OpenAsIs(t.Context(), b.Database)
 	if err != nil {
 		t.Fatal(err)
