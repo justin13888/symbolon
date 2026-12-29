@@ -366,7 +366,7 @@ func TestAccessAndAge(t *testing.T) {
 	t.Run("a huge max_age", func(t *testing.T) { ada.open(ada.begin("max_age", "18446744073709551615"), session) })
 }
 
-// opening is a sign-in, and the scopes that notes then asked for with a page, if it was opened.
+// opening is a sign-in, and the scopes that notes then asked for with a page. Without any, it opened phone instead.
 type opening struct {
 	key    *testkit.Passkey
 	scopes string
@@ -383,11 +383,11 @@ func (s *site) silent(t *testing.T, signIns []opening, asked string, before func
 		if status != http.StatusOK {
 			t.Fatalf("signing in: %d", status)
 		}
-		code := ""
+		asks := phone
 		if in.scopes != "" {
-			code = b.open(b.begin("scope", in.scopes), session)
+			asks = []string{"scope", in.scopes}
 		}
-		sessions, codes = append(sessions, session), append(codes, code)
+		sessions, codes = append(sessions, session), append(codes, b.open(b.begin(asks...), session))
 	}
 	before(sessions, codes)
 	_, next, _ := b.get(testkit.Issuer + "/login?request=" + b.begin("prompt", "none", "scope", asked))
@@ -401,14 +401,14 @@ func (s *site) silent(t *testing.T, signIns []opening, asked string, before func
 	return claims["sub"].(string)
 }
 
-// adaAndBen starts a server where both may use notes.
+// adaAndBen starts a server where both may use notes and phone.
 func adaAndBen(t *testing.T) (s *site, ada, ben *testkit.Passkey) {
 	t.Helper()
 	s = start(t)
 	_, ada = s.member(t, "ada@example.com")
 	_, ben = s.member(t, "ben@example.com")
 	account := testkit.Accounts()[1]
-	account.Apps = map[string][]string{"notes": nil}
+	account.Apps = map[string][]string{"notes": nil, "phone": nil}
 	s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &account})
 	return s, ada, ben
 }
@@ -425,15 +425,16 @@ func TestSilentGoesBackForOnePerson(t *testing.T) {
 		signIns []opening
 		want    string
 	}{
-		"an older one covers it":           {older(1), "1"},
-		"one between never opened the app": {[]opening{{adaKey, "openid email"}, {adaKey, ""}, {adaKey, "openid"}}, "1"},
-		"someone else's is between":        {[]opening{{adaKey, "openid email"}, {benKey, "openid email"}, {adaKey, "openid"}}, "1"},
-		"only someone else's covers it":    {[]opening{{benKey, "openid email"}, {adaKey, "openid"}}, page},
-		"someone else's, behind two":       {[]opening{{benKey, "openid email"}, {adaKey, "openid"}, {adaKey, "openid"}}, page},
-		"the last that's looked at":        {older(4), "1"},
-		"too many before it":               {older(5), page},
-		"many that never opened the app":   {append(older(0), slices.Repeat([]opening{{adaKey, ""}}, 6)...), "1"},
-		"many of someone else's":           {append(append(older(0), slices.Repeat([]opening{{benKey, "openid email"}}, 6)...), opening{adaKey, "openid"}), "1"},
+		"an older one covers it":          {older(1), "1"},
+		"one between opened another app":  {[]opening{{adaKey, "openid email"}, {adaKey, ""}, {adaKey, "openid"}}, "1"},
+		"someone else opened another app": {[]opening{{adaKey, "openid email"}, {benKey, ""}}, "1"},
+		"someone else's is between":       {[]opening{{adaKey, "openid email"}, {benKey, "openid email"}, {adaKey, "openid"}}, "1"},
+		"only someone else's covers it":   {[]opening{{benKey, "openid email"}, {adaKey, "openid"}}, page},
+		"someone else's, behind two":      {[]opening{{benKey, "openid email"}, {adaKey, "openid"}, {adaKey, "openid"}}, page},
+		"the last that's looked at":       {older(4), "1"},
+		"too many before it":              {older(5), page},
+		"many that opened another app":    {append(older(0), slices.Repeat([]opening{{adaKey, ""}}, 6)...), "1"},
+		"many of someone else's":          {append(append(older(0), slices.Repeat([]opening{{benKey, "openid email"}}, 6)...), opening{adaKey, "openid"}), "1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := s.silent(t, tt.signIns, "openid email", func(_, _ []string) {}); got != tt.want {
