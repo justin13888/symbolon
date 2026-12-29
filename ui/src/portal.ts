@@ -23,10 +23,10 @@ function here<T>(begun: Promise<T>) {
 
 /** Returns a call's answer while the portal is there, or throws what went wrong. An answered call is use from when it began, unless the page called by itself. Every tab is one session, so they share when that was. */
 function ok<T>(call: Parameters<typeof result<T>>[0], use = true) {
-  const [before, began] = [left, Date.now()];
+  const began = Date.now();
   return here(result(call).then((answer) => {
     const last = Number(localStorage["used"]); // another tab's may be later, but not later than now
-    if (use && before === left) localStorage["used"] = String(last > began && last <= Date.now() ? last : began);
+    if (use) localStorage["used"] = String(last > began && last <= Date.now() ? last : began);
     return answer;
   }));
 }
