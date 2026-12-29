@@ -790,7 +790,7 @@ func TestNewDatabaseIsThatOf06(t *testing.T) {
 		}
 		return all
 	}
-	is, was := made(schema), made(released(t, oldest))
+	is, was := made(migrations[0]), made(released(t, oldest))
 	if len(is) < 40 || !slices.Equal(is, was) {
 		t.Errorf("a new database lacks %q, and has %q", without(was, is), without(is, was))
 	}

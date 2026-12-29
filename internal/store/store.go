@@ -5,7 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	_ "embed"
+	"embed"
 	"errors"
 	"fmt"
 	"net/url"
@@ -48,57 +48,29 @@ const (
 	maxGrants = 100
 )
 
-// migrations are applied in order. The first makes a new database, with as many steps as oldest. Only ever append, and only ever add to the
-// schema. TestStepsAreUnchanged pins each. One that an older version can't live with also sets metaOldest.
-var migrations = []string{schema, laterSchema, saysSchema, machinesSchema, logoutsSchema, devicesSchema, machineKeysSchema, joinsSchema, auditSchema}
+// migrations are applied in order. The first is the schema of 0.6 and makes a new database, with as many steps as oldest. Only ever append, and
+// only ever add to the schema. TestStepsAreUnchanged pins each. One that an older version can't live with also sets metaOldest.
+var migrations = steps("schema", "later", "says", "machines", "logouts", "devices", "machinekeys", "joins", "audit")
+
+// files has each step, by name.
+//
+//go:embed *.sql
+var files embed.FS
+
+// steps returns the text of each. One that isn't there is a mistake that no test gets past.
+func steps(names ...string) (all []string) {
+	for _, name := range names {
+		text, err := files.ReadFile(name + ".sql")
+		if err != nil {
+			panic(err)
+		}
+		all = append(all, string(text))
+	}
+	return all
+}
 
 // latest is how many steps a database has had after all of them.
 var latest = oldest + len(migrations) - 1
-
-// schema is that of 0.6.
-//
-//go:embed schema.sql
-var schema string
-
-// laterSchema is the eighth step.
-//
-//go:embed later.sql
-var laterSchema string
-
-// saysSchema is the ninth.
-//
-//go:embed says.sql
-var saysSchema string
-
-// machinesSchema is the tenth.
-//
-//go:embed machines.sql
-var machinesSchema string
-
-// logoutsSchema is the eleventh.
-//
-//go:embed logouts.sql
-var logoutsSchema string
-
-// devicesSchema is the twelfth.
-//
-//go:embed devices.sql
-var devicesSchema string
-
-// machineKeysSchema is the thirteenth.
-//
-//go:embed machinekeys.sql
-var machineKeysSchema string
-
-// joinsSchema is the fourteenth.
-//
-//go:embed joins.sql
-var joinsSchema string
-
-// auditSchema is the fifteenth.
-//
-//go:embed audit.sql
-var auditSchema string
 
 // Store is the database. Its methods are safe for concurrent use, also by another process.
 type Store struct {
