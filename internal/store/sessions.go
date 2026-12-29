@@ -135,8 +135,11 @@ func (s *Store) BrowserSessions(ctx context.Context, browser string, portal bool
 }
 
 // Sessions returns every session that hasn't ended, newest first.
-func (s *Store) Sessions(ctx context.Context) ([]Session, error) {
-	return query(ctx, s.read, scanSession, selectSessions+"WHERE s.expires > ? ORDER BY s.created DESC, s.rowid DESC", now())
+func (s *Store) Sessions(ctx context.Context) ([]Session, error) { return s.Newest(ctx, -1) }
+
+// Newest returns the first of Sessions, at most count, without reading the rest into memory. A count below 0 is no limit.
+func (s *Store) Newest(ctx context.Context, count int) ([]Session, error) {
+	return query(ctx, s.read, scanSession, selectSessions+"WHERE s.expires > ? ORDER BY s.created DESC, s.rowid DESC LIMIT ?", now(), count)
 }
 
 // usedEvery is how often a session's use is written down, since every write waits for the disk.

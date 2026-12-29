@@ -633,8 +633,7 @@ func (p *Peers) answer(ctx context.Context, from *peer, said message) (message, 
 	if answer.Wait = wait; from.Portal == "" {
 		return answer, nil
 	}
-	answer.Sessions, err = p.store.Sessions(ctx)
-	answer.Sessions = answer.Sessions[:min(len(answer.Sessions), maxSessions)]
+	answer.Sessions, err = p.store.Newest(ctx, maxSessions)
 	if err != nil {
 		return answer, err
 	}

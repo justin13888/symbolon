@@ -3,6 +3,7 @@ package peers
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -544,6 +545,34 @@ func TestMessageTakesLittleMemory(t *testing.T) {
 		if err != nil || len(raw) > maxSize || took > most {
 			t.Errorf("%s: %d bytes take %d, and may take %d: %v", name, len(raw), took, most, err)
 		}
+	}
+}
+
+// TestManySessions has a server with far more sessions than fit in an answer. A peer still hears of the newest, and the others cost nothing.
+func TestManySessions(t *testing.T) {
+	servers, ctx := mesh(t, 2), t.Context()
+	a, b := servers[0], servers[1]
+	check(t, b.store.Learn(ctx, testkit.Seed(t), nil))
+	enter(t, b, addPasskey("1", "one"))
+	_, err := b.store.CreateSession(ctx, store.SignIn{Browser: "browser", Person: "1", Passkey: []byte("one"), Agent: "Firefox", Length: time.Hour})
+	check(t, err)
+	db, err := sql.Open("sqlite", b.config.Database)
+	check(t, err)
+	defer db.Close() //nolint:errcheck // a test
+	_, err = db.ExecContext(ctx, `WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n LIMIT 20000)
+		INSERT INTO sessions (id, browser, portal, person, passkey, agent, created, used, reusable, expires, request, device, address)
+		SELECT 'copy' || n, browser, portal, person, passkey, agent, created - n, used, reusable, expires, request, device, address FROM sessions, n`)
+	check(t, err)
+	took := allocated(func() { _, err = b.answer(ctx, b.links[0], message{}) })
+	check(t, err)
+	if most := uint64(maxSize); took > most {
+		t.Errorf("an answer takes %d bytes, and may take %d", took, most)
+	}
+	check(t, a.Talk(ctx, "auth2.example.com"))
+	said, err := a.store.Peer(ctx, "auth2.example.com")
+	check(t, err)
+	if got := said.Sessions; len(got) != maxSessions || strings.HasPrefix(got[0].ID, "copy") || got[maxSessions-1].ID != fmt.Sprint("copy", maxSessions-1) {
+		t.Errorf("it heard of %d sessions", len(got))
 	}
 }
 
