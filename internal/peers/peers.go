@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -41,6 +42,9 @@ const (
 	// maxCommas bounds how many things are in one, since a few bytes of JSON can take hundreds in memory. A refusal has two or three
 	// commas and a session about fourteen, so 500 sessions leave room for 10,000 refusals.
 	maxCommas = 40_000
+	// maxNames bounds the names in all of its objects together, in bytes as sent, quotes included. The decoder keeps names to notice one that's
+	// repeated. Refusals and sessions that fill maxCommas have half as much, which leaves the rest to later versions.
+	maxNames = 512 << 10
 	// maxHash bounds the name of a server's facts, which is kept.
 	maxHash = 2 * sha256.Size
 	// maxStrangers bounds the connections to this server that haven't proven a peer's key.
@@ -99,6 +103,24 @@ func encode(m message) ([]byte, error) {
 	return raw, err
 }
 
+// named reports whether raw is JSON with names of at most maxNames. It keeps none of them, so it takes little memory itself.
+func named(raw []byte) bool {
+	reader := jsontext.NewDecoder(bytes.NewBuffer(raw), jsontext.AllowDuplicateNames(true)) // decode refuses those
+	for size := 0; size <= maxNames; {
+		in, count := reader.StackIndex(reader.StackDepth())
+		if in == jsontext.KindBeginObject && count%2 == 0 && reader.PeekKind() == jsontext.KindString {
+			name, err := reader.ReadValue()
+			if err != nil {
+				return false
+			}
+			size += len(name)
+		} else if _, err := reader.ReadToken(); err != nil {
+			return err == io.EOF //nolint:errorlint // a cut message has another
+		}
+	}
+	return false
+}
+
 // decode reads a message. It counts before it makes anything of what's there, and makes nothing of more than maxSessions sessions: "{}," in a
 // message takes 240 bytes as one, and several times that while a list of them grows. It refuses a name that's in an object twice, which could
 // have it make the same thing thousands of times, and text that isn't valid UTF-8, which grows. encode never writes either.
@@ -108,7 +130,7 @@ func decode(raw []byte) (message, error) {
 		Sessions [maxSessions]store.Session `json:"sessions"`
 	}
 	passOver := json.UnmarshalArrayFromAnyLength(true) // what doesn't fit in the array
-	if bytes.Count(raw, []byte(",")) > maxCommas || jsonv2.Unmarshal(raw, &read, passOver) != nil || len(read.Hash) > maxHash {
+	if bytes.Count(raw, []byte(",")) > maxCommas || !named(raw) || jsonv2.Unmarshal(raw, &read, passOver) != nil || len(read.Hash) > maxHash {
 		return message{}, errMessage
 	}
 	read.message.Sessions = slices.DeleteFunc(read.Sessions[:], func(one store.Session) bool { return one.ID == "" }) // the places left over

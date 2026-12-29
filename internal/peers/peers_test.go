@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/bits"
 	"math/rand/v2"
 	"net/http"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -519,20 +521,25 @@ func allocated(do func()) uint64 {
 	return after.TotalAlloc - before.TotalAlloc
 }
 
-// TestMessageTakesLittleMemory has a peer send as many as it can of each thing that takes more memory than bytes. A list of them is copied
-// while it grows, so it takes several times what's in it.
+// names writes count names that no version knows and that take size bytes together, each after start and around a number. form is what an
+// object has of each, as "%s:0".
+func names(size, count int, start, form string) string {
+	var all []string
+	for i := range count {
+		name := fmt.Sprintf(`"%s%0*d"`, start, size/count/strings.Count(form, "%s")-len(start)-2, i)
+		all = append(all, strings.ReplaceAll(form, "%s", name))
+	}
+	return strings.Join(all, ",")
+}
+
+// TestMessageTakesLittleMemory has a peer send as many as it can of each thing that takes more memory than bytes, alone and with all others.
+// A list of them is copied while it grows, so it takes several times what's in it.
 func TestMessageTakesLittleMemory(t *testing.T) {
-	many := func(one string) string {
-		return strings.Repeat(one+",", min((maxCommas-10)/(strings.Count(one, ",")+1), maxSize/(len(one)+1)-1)) + one
+	upTo := func(one string, commas, size int) string {
+		return strings.Repeat(one+",", max(0, min(commas/(strings.Count(one, ",")+1), size/(len(one)+1)-1))) + one
 	}
+	many := func(one string) string { return upTo(one, maxCommas-10, maxSize) }
 	list := func(name, one string) string { return `"` + name + `":[` + many(one) + `]` }
-	names := func(count int) string { // of things that no version knows, and that fill the message
-		var all []string
-		for i := range count {
-			all = append(all, fmt.Sprintf(`"%0*d":0`, maxSize/count-6, i))
-		}
-		return strings.Join(all, ",")
-	}
 	var cases []string // each way to write a name that another decoder may take for one
 	for i := range 1 << len("sessions") {
 		name := []byte("sessions")
@@ -541,50 +548,122 @@ func TestMessageTakesLittleMemory(t *testing.T) {
 		}
 		cases = append(cases, `"`+string(name)+`":[]`)
 	}
+	const alone, nested = "%s:0", "%s:{%s:0}"
+	signs := strings.Repeat(`\n`, 40)
 	taken := map[string]string{
-		"sessions":             list("sessions", `{}`),
-		"sessions with apps":   list("sessions", `{"apps":[""]}`),
-		"apps":                 `"sessions":[{` + list("apps", `""`) + `}]`,
-		"refusals":             list("refusals", `{}`),
-		"refusals with text":   list("refusals", `{"kind":"0123456789abcdef"}`),
-		"lines":                list("lines", `""`),
-		"later lines":          list("later", `""`),
-		"sessions to end":      list("end", `""`),
-		"what it reads":        list("reads", `""`),
-		"a long text":          `"wait":"` + strings.Repeat("x", maxSize-20) + `"`,
-		"a long text of signs": `"wait":"` + strings.Repeat(`\n`, maxSize/2-20) + `"`,
-		"sessions in capitals": strings.Join(cases, ","),
-		"a few long names":     names(10),
-		"long names":           names(100),
-		"many names":           names(maxCommas - 10),
+		"sessions":                  list("sessions", `{}`),
+		"sessions with apps":        list("sessions", `{"apps":[""]}`),
+		"apps":                      `"sessions":[{` + list("apps", `""`) + `}]`,
+		"refusals":                  list("refusals", `{}`),
+		"refusals with text":        list("refusals", `{"kind":"0123456789abcdef"}`),
+		"lines":                     list("lines", `""`),
+		"later lines":               list("later", `""`),
+		"sessions to end":           list("end", `""`),
+		"what it reads":             list("reads", `""`),
+		"a long text":               `"wait":"` + strings.Repeat("x", maxSize-20) + `"`,
+		"a long text of signs":      `"wait":"` + strings.Repeat(`\n`, maxSize/2-20) + `"`,
+		"sessions in capitals":      strings.Join(cases, ","),
+		"one long name":             names(maxNames, 1, "", alone),
+		"a few long names":          names(maxNames, 10, "", alone),
+		"long names":                names(maxNames, 100, "", alone),
+		"many names":                names(maxNames, maxCommas-10, "", alone),
+		"long names with one sign":  names(maxNames, 100, `\n`, alone),
+		"long names of signs":       names(maxNames, 100, signs, alone),
+		"names inside of others":    strings.Repeat(`"0123456789":{`, 9000) + strings.Repeat("}", 9000),
+		"lists inside of others":    `"x":` + strings.Repeat("[", 9000) + strings.Repeat("]", 9000),
+		"names in unknown objects":  names(maxNames, 1<<13, "", nested),
+		"names in refusals":         `"refusals":[{` + strings.ReplaceAll(names(maxNames-64, 1<<13, "", alone), ",", "},{") + `}]`,
+		"many names in each object": names(100_000, 100, "", `%s:{`+names(4000, 70, "", alone)+`}`),
 	}
 	refused := map[string]string{
-		"text that isn't UTF-8": `"wait":"` + strings.Repeat("\xff", maxSize-20) + `"`,
-		"half characters":       `"wait":"` + strings.Repeat(`\ud800`, maxSize/6-20) + `"`,
-		"repeated apps":         `"sessions":[{` + many(`"apps":null,"apps":[""]`) + `}]`,
+		"text that isn't UTF-8":     `"wait":"` + strings.Repeat("\xff", maxSize-20) + `"`,
+		"half characters":           `"wait":"` + strings.Repeat(`\ud800`, maxSize/6-20) + `"`,
+		"repeated apps":             `"sessions":[{` + many(`"apps":null,"apps":[""]`) + `}]`,
+		"names over the limit":      names(maxNames, 1, "", alone) + `,"":0`,
+		"names over it everywhere":  names(maxNames, 1<<13, "", nested) + `,"sessions":[{}]`,
+		"names that fill it":        names(maxSize-1000, 100, "", alone),
+		"names of signs do":         names(maxSize-1000, 100, signs, alone),
+		"names and things that do":  names(maxSize-200_000, 33, `\n`, alone) + `,"refusals":[` + upTo(`{}`, maxCommas-50, maxSize) + `]`,
+		"things inside of too many": strings.Repeat(`"0":{`, 11_000) + strings.Repeat("}", 11_000),
 	}
 	for _, name := range []string{"sessions", "refusals", "lines", "later", "end", "reads"} {
 		refused["repeated "+name] = many(`"` + name + `":[]`)
 		refused["repeated "+name+" and null"] = many(`"` + name + `":null,"` + name + `":[]`)
 	}
-	for _, all := range []map[string]string{taken, refused} {
-		for name, said := range all {
-			most := uint64(8 * maxSize)
-			if strings.HasSuffix(name, "names") {
-				most = 12 * maxSize // the decoder keeps them to notice one that's repeated
+	try := func(name, said string, refuse bool) {
+		most := uint64(8 * maxSize)
+		if strings.Contains(name, "names") {
+			most = 12 * maxSize // the decoder keeps them to notice one that's repeated
+		}
+		var err error
+		raw := []byte("{" + said + "}")
+		took := allocated(func() { _, err = decode(raw) })
+		if (err != nil) != refuse || len(raw) > maxSize || took > most {
+			t.Errorf("%s: %d bytes take %d, and may take %d: %v", name, len(raw), took, most, err)
+		}
+	}
+	for name, said := range taken {
+		try(name, said, false)
+	}
+	for name, said := range refused {
+		try(name, said, true)
+	}
+	// Every set of lists with as many entries as fit, as many names as may be, and text in the rest.
+	lists := []string{`"sessions":[{}]`, `"sessions":[{"apps":[""]}]`, `"refusals":[{}]`, `"lines":[""]`, `"later":[""]`, `"end":[""]`, `"reads":[""]`}
+	for form, unknown := range map[string]string{
+		"long": names(maxNames-200, 65, "", alone), "signed": names(maxNames-200, 33, `\n`, alone), "nested": names(maxNames-200, 1025, "", nested),
+	} {
+		for set := range 1 << len(lists) {
+			if set&3 == 3 {
+				continue // which would repeat a name
 			}
-			var err error
-			raw := []byte("{" + said + "}")
-			took := allocated(func() { _, err = decode(raw) })
-			if _, refuse := refused[name]; (err != nil) != refuse || len(raw) > maxSize || took > most {
-				t.Errorf("%s: %d bytes take %d, and may take %d: %v", name, len(raw), took, most, err)
+			name, parts := "names, "+form, []string{}
+			for i, one := range lists {
+				if set>>i&1 == 1 {
+					name += ", " + one
+					at := strings.LastIndex(one, "[") + 1
+					parts = append(parts, one[:at]+upTo(one[at:at+2], (maxCommas-20-strings.Count(unknown, ","))/bits.OnesCount(uint(set)), maxSize)+one[at+2:])
+				}
 			}
+			parts = append(parts, unknown)
+			parts = append(parts, `"wait":"\n`+strings.Repeat("x", maxSize-len(strings.Join(parts, ","))-20)+`"`)
+			try(name, strings.Join(parts, ","), false)
+			slices.Reverse(parts)
+			try(name+", backwards", strings.Join(parts, ","), false)
 		}
 	}
 	sent, err := encode(message{Wait: "\xff", Sessions: []store.Session{{ID: "\xff"}}})
 	check(t, err)
 	if got, err := decode(sent); err != nil || len(got.Sessions) != 1 {
 		t.Errorf("a peer doesn't take what's sent of text that isn't UTF-8: %v", err)
+	}
+}
+
+// TestLargestMessageIsRead has a server say all that fits, with fields of a later version in each session and in the message. None of it may
+// be lost, or a block could be.
+func TestLargestMessageIsRead(t *testing.T) {
+	mark := strings.Repeat("a1", 16)
+	said := message{Hash: mark + mark, Told: true, Wait: testkit.BlockID("w"), Says: facts.Say("v0.7.0")}
+	for i := range maxSessions {
+		said.Sessions = append(said.Sessions, store.Session{
+			ID: fmt.Sprint(i), Person: "1", Agent: "Firefox on Linux", Portal: true, Created: 1, Used: 1, Passkey: mark[:16], Reusable: 1, Expires: 1,
+			Apps: []string{"notes"}, Device: testkit.BlockID("d"), Since: 1, Certificate: mark, Joined: mark,
+		})
+	}
+	for i := range (maxCommas - 16*maxSessions - 20) / 3 { // a session has 14, and gets two more
+		said.Refusals = append(said.Refusals, facts.Refusal{Kind: facts.RemovedPasskey, Account: "1", ID: fmt.Sprintf("%064x", i)})
+	}
+	raw, err := encode(said)
+	check(t, err)
+	later := bytes.ReplaceAll(raw, []byte(`"person":`), []byte(`"a_later_field":{"one":1,"two":2},"person":`))
+	later = append([]byte(`{"another_later_field":["x"],`), later[1:]...)
+	for name, sent := range map[string][]byte{"this version": raw, "a later one": later} {
+		if commas := bytes.Count(sent, []byte(",")); len(sent) > maxSize || commas > maxCommas || name == "a later one" && commas < maxCommas-50 {
+			t.Errorf("%s: %d bytes and %d commas", name, len(sent), commas)
+		}
+		if got, err := decode(sent); err != nil || !reflect.DeepEqual(got, said) {
+			t.Errorf("%s: %d of %d refusals and %d sessions: %v", name, len(got.Refusals), len(said.Refusals), len(got.Sessions), err)
+		}
 	}
 }
 
