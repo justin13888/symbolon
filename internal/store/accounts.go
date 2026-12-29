@@ -122,10 +122,9 @@ func (s *Store) CreateMachineToken(ctx context.Context, access MachineAccess, le
 	})
 }
 
-// EndMachineToken ends a token if it's this account's.
+// EndMachineToken ends a token if it's this account's, and returns ErrNotFound if none was.
 func (s *Store) EndMachineToken(ctx context.Context, token, account string) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM machine_tokens WHERE id = ? AND account = ?", hash(token), account)
-	return err
+	return one(s.db.ExecContext(ctx, "DELETE FROM machine_tokens WHERE id = ? AND account = ?", hash(token), account))
 }
 
 // SecretUse is a machine's secret, by its hash, or its key.

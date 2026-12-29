@@ -198,11 +198,11 @@ func (s *Store) EndElsewhere(ctx context.Context, peer string, ids ...string) er
 }
 
 // EndSessions ends sessions that another server asks to end.
-func (s *Store) EndSessions(ctx context.Context, ids []string) error {
+func (s *Store) EndSessions(ctx context.Context, ids []string) ([]Session, error) {
 	raw, err := json.Marshal(ids)
 	if err != nil || len(ids) == 0 {
-		return err
+		return nil, err
 	}
-	_, err = s.db.ExecContext(ctx, "DELETE FROM sessions WHERE id IN (SELECT value FROM json_each(?))", string(raw))
-	return err
+	return query(ctx, s.db, func(rows *sql.Rows, one *Session) error { return rows.Scan(&one.ID, &one.Person) },
+		"DELETE FROM sessions WHERE id IN (SELECT value FROM json_each(?)) RETURNING id, person", string(raw))
 }

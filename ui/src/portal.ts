@@ -1,5 +1,6 @@
 import { api, limited, ok as result, Refused, type Schemas } from "./api";
 import { accountForm, appLabel, type Around, type Record as Account } from "./editor";
+import { showHistory } from "./history";
 import { ask, button, fill, h, join, leave, run, say, showCard, showSections } from "./page";
 import { createPasskey, passkeyButton, usePasskey, type Answered } from "./passkey";
 import { avatar, signIn, signOut } from "./signin";
@@ -175,10 +176,22 @@ export async function portalPage(reload?: AbortSignal) {
     ...(changes.length ? [pending(changes, people)] : []),
     passkeys(portal.passkeys, changes.some(({ account, passkey }) => passkey !== undefined && (!people || people.some(({ id, self }) => self && id === account)))),
     signIns(portal.sessions, portal.joinable),
+    past(people),
     card,
     ...(people ? [section("Accounts", people.map((one) => person(one, changes, portal)),
       button("Add an account", "primary small", () => edit(undefined, portal)))] : []));
 }
+
+/** Offers what happened to one's own account, and to everyone's for an admin. */
+function past(people?: Schemas["Person"][]) {
+  const made = section("History", [], button("Show yours", "quiet small", () => showHistory("Your history", {}, known(people))));
+  made.lastElementChild?.replaceWith(h("p", { className: "note" }, "Every sign-in, app and change here, with where it came from."));
+  if (people) made.append(button("Show everyone's", "quiet small", () => showHistory("Everyone's history", { all: true }, known(people))));
+  return made;
+}
+
+/** Names people by their IDs. */
+const known = (people: Schemas["Person"][] = []) => new Map(people.map(({ id, name }) => [id, name]));
 
 /** Counts down in minutes and seconds, and stops once it's off the page. */
 function countdown(left: number) {
@@ -358,6 +371,7 @@ function person(one: Schemas["Person"], changes: Schemas["Change"][], portal: Ar
         h("small", {}, one.machine ? one.email : `${one.email} · ${count(one.passkeys, "passkey")}`),
         ...[...(one.keys ?? []).map((key) => ({ kind: "Key ", ...key })), ...(one.secrets ?? []).map((secret) => ({ kind: "Secret ", ...secret }))]
           .map(({ kind, name, used }) => h("small", {}, kind, h("code", {}, name), ...(used ? [" · used here ", time(used)] : [" · never used here"])))),
+      button("History", "quiet", () => showHistory(`${one.name}'s history`, { of: one.id }, new Map([[one.id, one.name]]))),
       !waits && button("Edit", "quiet", () => edit(one, portal)),
       !waits && one.blocked && button("Unblock", "quiet", () => suggest({ unblock: one.id })),
       !one.blocked && !one.self && button("Block", "quiet danger", () => block(one))),

@@ -441,6 +441,33 @@ func rows(a *accounts.Account) []row {
 	return all
 }
 
+// Differ returns what isn't the same on two sides of an account, either of which may be nil, for the audit trail. It names secrets as the
+// logs do, since that keeps no hash of one.
+func Differ(old, after *accounts.Account) (was, is string) {
+	side := func(a *accounts.Account) []row {
+		if a == nil {
+			return nil
+		}
+		named := *a
+		named.Secrets = slices.Clone(a.Secrets)
+		for i := range named.Secrets {
+			named.Secrets[i].Hash = a.Secrets[i].Name()
+		}
+		return rows(&named)
+	}
+	left, right := side(old), side(after)
+	text := func(all, other []row) string {
+		var lines []string
+		for _, r := range all {
+			if !slices.Contains(other, r) {
+				lines = append(lines, r.name+": "+r.value)
+			}
+		}
+		return strings.Join(lines, "\n")
+	}
+	return text(left, right), text(right, left)
+}
+
 // places lists where something is allowed, or says in capitals that it's everywhere, and whether that was chosen.
 func places(named []string, all string, open bool) string {
 	if open && len(named) == 0 {

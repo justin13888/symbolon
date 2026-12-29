@@ -499,7 +499,7 @@ func TestGuideWithTheRealThing(t *testing.T) {
 	everyone(t, "in the end", keys, "ada eve fay", r.front[0], r.front[1])
 }
 
-// TestDevicesBesideTheRealThing signs one browser in at both versions in turn, on one database. What the last release did is on its own, and
+// TestDevicesBesideTheRealThing signs one browser in at both versions in turn, on one database. What a release without devices did is on its own, and
 // each version ends what the other began.
 func TestDevicesBesideTheRealThing(t *testing.T) {
 	released, this := versions(t)
@@ -531,6 +531,20 @@ func TestDevicesBesideTheRealThing(t *testing.T) {
 		return all
 	}
 	seen := device()
+	if alike() { // each version knows the other's
+		if len(seen) != 5 || seen[first] == "none" || seen[second] != seen[first] || seen[theirs] != seen[first] || seen[after] != seen[first] {
+			t.Errorf("devices by session: %v", seen)
+		}
+		ada.client.Transport = old[0]
+		if status := ada.post(testkit.Portal+"/api/devices/end", fields{"device": seen[first], "where": "auth.example.com"}, nil); status != http.StatusOK {
+			t.Errorf("ending a device at the last release: %d", status)
+		}
+		ada.client.Transport = now[0]
+		if left := device(); len(left) != 1 {
+			t.Errorf("left: %v", left)
+		}
+		return
+	}
 	if len(seen) != 5 || seen[first] == "none" || seen[first] != seen[second] || seen[theirs] != "none" || seen[after] == "none" || seen[after] == seen[first] {
 		t.Errorf("devices by session: %v", seen)
 	}

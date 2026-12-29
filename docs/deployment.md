@@ -116,6 +116,7 @@ anyone, so it can find out who else uses the same one elsewhere, such as two peo
 | What fails | What happens |
 | --- | --- |
 | The database | Sign-ins, renewals and token checks fail. Apps get a server error, not "this session has ended" |
+| Writing [the audit trail](trail.md) | Nobody notices but the monitor: `trail_failed` or `trail_full`. While it's full, what happens is missing from it, and it says how much |
 | A flood of sign-ins | A few wait, and the rest get an error at once |
 | An app that's to be [told of a sign-out](#apps-with-sessions-of-their-own) | Its session goes on until the app is back and takes the token |
 | The whole server | Apps keep the sessions they have until they next renew. Nobody new gets in |
@@ -131,12 +132,12 @@ A server that starts asks the others first, for up to 10 seconds. Alert on a ser
 | **The line key** | Become anyone, everywhere. Keep it off every server |
 | **One server's host** | Become anyone at that server's apps. At the others: lock people out, but let nobody in, with [three exceptions](goals.md#2-a-server-thats-taken-over-lets-nobody-in-elsewhere). They see any machine's secret that's sent there, so give a machine a key, or a secret of its own for each server. With a portal, they can show an admin a change that nobody asked for, or their own passkey as someone's new one, so approve only what the person behind it is asking for. They can hide who was removed from a server that starts new, empty or from a backup, so take theirs out of its list first. [`peers.md`](peers.md#who-can-do-what) has the whole list |
 | **An admin's passkey, and what unlocks it** | Be that admin everywhere, and keep anyone out. They can only ask for a change of an account, a new passkey or the end of a block: those take the line key. [What to do](peers.md#who-can-do-what) |
-| **An admin's open portal** | Read what's in it: people, groups, sign-ins and servers. Ask for changes and cancel them. Everything that counts at once takes the passkey again, but for ending that admin's own sign-ins |
+| **An admin's open portal** | Read what's in it: people, groups, sign-ins, servers, and [everyone's history](trail.md). Ask for changes and cancel them. Everything that counts at once takes the passkey again, but for ending that admin's own sign-ins |
 | **A signing key** | Make ID tokens for that server's apps, until it's replaced and the apps have fetched the new keys |
 | **The proxy** | Use what passes through while they have it: cookies, codes, secrets. Not the keys |
 | **The domain or its DNS** | Get a certificate and be the proxy. A passkey used there can be passed on to the real server |
 | **Another name under `rp_id`** | No sign-in: only the server's own pages are accepted. It can get a browser to drop passkeys |
-| **A copy of the database** | Read names, emails, groups, attributes, who was signed in from which address, and what people call their devices. Nothing in it signs anyone in: cookies, codes, tokens and secrets are hashed, and session and request IDs work only with the browser's cookie |
+| **A copy of the database** | Read names, emails, groups, attributes, who was signed in from which address, what people call their devices, and [what everyone did](trail.md) for a year. Nothing in it signs anyone in: cookies, codes, tokens and secrets are hashed, and session and request IDs work only with the browser's cookie |
 | **A way to write the database** | The same as with that server's host, but for its signing keys |
 | **An app's key or secret** | Act as the app: use a code or refresh token stolen from it, and check machine tokens for it. It signs nobody in |
 | **A machine's key** | Be that machine until the key is removed from its account, from the addresses that the account lists. It's never sent, so no server and no proxy has it |
@@ -162,6 +163,7 @@ A server that starts asks the others first, for up to 10 seconds. Alert on a ser
   clock is 10 minutes ahead. If the clock is behind, the line ends that much earlier.
 - **128 MiB of memory,** which is enough also under a flood from another server. symbolon sets Go's soft limit to 64 MiB for that; `GOMEMLIMIT` replaces it.
 - **A local disk.** SQLite isn't safe on a network file system. One server uses one file, except during a swap.
+- **Room for the audit trail,** about 400 MB with its [default limit](trail.md#how-much-is-kept), and as much again for each copy of the database that an upgrade makes.
 - **Backups** of the database and the key files. Copy the database with a file system snapshot or SQLite's own backup, not
   file by file: the newest changes are in the `-wal` file beside it.
 
@@ -259,7 +261,7 @@ An older version can use the database as it is, so this takes no [snapshot](#the
    ```
 
    Go on if it says `can use the database afterwards`.
-2. Start the old one beside it, with its own configuration, since each refuses settings it doesn't know:
+2. Start the old one beside it, with its own configuration, since each refuses settings it doesn't know, such as `[trail]`:
 
    ```sh
    symbolon-old serve --config old.toml
@@ -363,7 +365,8 @@ Go through [the steps](#up), with the servers in any order. 0.6.1 itself has nei
 wait. **0.6.1 can do neither:** it waits for a new `baseline` after a newer version gave an account a field that it doesn't know, and doesn't start on a database with a newer line. So upgrade every
 server to 0.7 before any goes further. 0.7 holds back what's new until then: [Versions that work together](#versions-that-work-together).
 
-**From 0.7.0-rc.1,** the same steps apply, in both directions and at any time. It leaves [devices](#devices) and their names as they are, and neither shows nor makes any. Take `backchannel_logout_uri` and [`[beta]`](#one-device-at-several-servers-beta) out of the configuration to go back, since neither version knows them. Whoever is signed out while an older version runs alone is told to the apps once this
+**From 0.7.0-rc.1 or 0.7.0-rc.2,** the same steps apply, in both directions and at any time. To go back, take `[trail]` out of the configuration, since no version before this one knows it: `symbolon check` says so too. For 0.7.0-rc.1 or 0.6.1, take out `backchannel_logout_uri` and [`[beta]`](#one-device-at-several-servers-beta) too.
+Those two leave [devices](#devices) and their names as they are, and neither show nor make any. Whoever is signed out while one of them runs alone is told to the apps once this
 one runs again, within 3 days.
 
 Only an app that strays from the standards, or signs people in without a page (`prompt=none`), may notice something:
@@ -519,6 +522,7 @@ Scrape `/metrics` on the internal port. `/healthz` there says whether the databa
 | `symbolon_machine_secret_expires_timestamp_seconds{account}` | When the machine's last secret for this server ends. Not there if all its secrets are for others, or if it has keys |
 | `symbolon_machine_key_used_timestamp_seconds{account,key}` | The same as the next, for a machine's key. `key` is its short name, the first 12 characters of its `x` |
 | `symbolon_machine_secret_used_timestamp_seconds{account,secret}` | When the secret was last traded for a token at this server, or 0 if never. `secret` is its short name, the first 12 characters of its hash, as in the portal and the events |
+| `symbolon_trail_entries`, `symbolon_trail_entries_limit` | How many entries [the audit trail](trail.md#how-much-is-kept) has, and may have |
 | `symbolon_state_info{hash}` | Names what the server was told about accounts, passkeys and blocks. Equal on every server once they're in step |
 | `symbolon_peer_in_step{peer}` | 1 if that server had the same when it last answered, and both can read all of it |
 | `symbolon_peer_info{peer,version}` | The version that server says it runs. Empty for 0.6, or if it never answered |
@@ -550,6 +554,10 @@ Alert on any increase of these events:
 | `line_refused` | Someone tried a whole line that's expired, used, forged or out of order. Text that isn't a line counts as `line_malformed`, which needs no alert: anyone can send it |
 | `peer_refused` | Something that isn't one of the other servers talks to this one as if it were, or one of them sends what no honest one would |
 | `internal_error` | A fault of symbolon's or of its disk |
+| `trail_full` | The [audit trail](trail.md#how-much-is-kept) takes no more until enough has expired. Raise its limit |
+| `trail_failed` | It couldn't be written. The log says why, and it's tried again each second |
+
+Alert too when the audit trail grows faster than people can use it, since [someone may be filling it](trail.md#what-a-flood-can-hide): `delta(symbolon_trail_entries[1d]) - delta(symbolon_trail_entries[1d] offset 1w) > 1000`. In the first week, and if Prometheus keeps less than that, compare with what you expect.
 
 ### What is really used
 

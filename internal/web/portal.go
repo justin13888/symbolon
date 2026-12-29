@@ -71,10 +71,14 @@ func (s *Server) portalAPI(api huma.API) {
 		if err != nil {
 			return nil, err
 		}
+		if !in.Alone {
+			s.Events.Trace(ctx, telemetry.PortalUsed)
+		}
 		portal, err := s.portal(ctx, me)
 		return &SignedIn{portal}, err
 	})
 	handle(s, api, http.MethodGet, "/api/status", "status", s.status)
+	handle(s, api, http.MethodGet, "/api/history", "history", s.history)
 	action(s, api, "/api/confirm/ask", "askConfirmation", s.ask)
 	action(s, api, "/api/passkeys/begin", "beginPasskey", s.beginPasskey)
 	action(s, api, "/api/passkeys/add", "addPasskey", s.finishPasskey)
@@ -120,8 +124,9 @@ func (s *Server) peek(ctx context.Context) (*account, store.Session, error) {
 		return nil, none, errSignedOut
 	}
 	session := sessions[0] // there's only ever one
+	noteSession(ctx, session)
 	if session.Idle() {
-		s.Events.Record(ctx, telemetry.SessionEnded, "person", session.Person, "by", "idle")
+		s.Events.Record(ctx, telemetry.SessionEnded, "person", session.Person, "reason", "idle")
 		return nil, none, errors.Join(errSignedOut, s.Store.EndSession(ctx, session.Person, session.ID))
 	}
 	return &list[0], session, nil
@@ -138,15 +143,33 @@ func action[In, Out any](s *Server, api huma.API, path, id string, do func(conte
 	})
 }
 
-// confirm checks that this person just used a passkey for exactly this action, and returns its ID.
+// named returns what a confirmation's target is called in the trail.
+func named(action, target string) string {
+	switch action {
+	case renamePasskey, removePasskey:
+		return store.PasskeyHash(keyID(target))
+	case endAnySession, endAnyDevice:
+		_, target, _ = strings.Cut(target, " ")
+	case joinDevice: // the server alone, since a value that works once may follow
+		target, _, _ = strings.Cut(target, " ")
+	}
+	return target
+}
+
+// confirm checks that this person just used a passkey for exactly this action, and returns its ID. Only then does the trail name the target:
+// before that it can be made up, again and again, until a real one is only counted.
 func (s *Server) confirm(ctx context.Context, me *account, action, target string, in Answered) ([]byte, error) {
+	telemetry.Note(ctx, "purpose", action)
 	person, key, err := s.Passkeys.Check(ctx, browser(ctx), action+" "+target, in.ID, in.Answer)
 	if err != nil {
+		telemetry.Note(ctx, "person", me.ID) // who tried, whoever's passkey it says it is
 		return nil, err
 	}
 	if person.ID != me.ID {
+		s.Events.Record(ctx, telemetry.SignInFailed, "person", me.ID, "error", "the passkey is another account's", "reason", "another_account")
 		return nil, problem{http.StatusForbidden, "That passkey belongs to another account."}
 	}
+	telemetry.Note(ctx, "target", named(action, target))
 	return key, nil
 }
 
@@ -239,7 +262,15 @@ func (s *Server) renamePasskey(ctx context.Context, me *account, in PasskeyName)
 	if _, err := s.confirm(ctx, me, renamePasskey, in.Passkey, in.Answered); err != nil {
 		return nil, err
 	}
-	return &Empty{}, s.Store.RenamePasskey(ctx, me.ID, keyID(in.Passkey), name)
+	names, err := s.Store.PasskeyNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Store.RenamePasskey(ctx, me.ID, keyID(in.Passkey), name); err != nil {
+		return nil, err
+	}
+	s.Events.Trace(ctx, telemetry.PasskeyRenamed, "was", names[me.ID][store.PasskeyHash(keyID(in.Passkey))], "is", name)
+	return &Empty{}, nil
 }
 
 // PasskeyRemoval names a passkey to remove, with proof.
@@ -256,7 +287,7 @@ func (s *Server) removePasskey(ctx context.Context, me *account, in PasskeyRemov
 	if err := s.Store.RemovePasskey(ctx, me.ID, keyID(in.Passkey)); err != nil {
 		return nil, err
 	}
-	s.Events.Record(ctx, telemetry.PasskeyRemoved, "person", me.ID)
+	s.Events.Record(ctx, telemetry.PasskeyRemoved, "person", me.ID, "target", store.PasskeyHash(keyID(in.Passkey)))
 	s.Peers.Changed()
 	return &Empty{}, nil
 }
@@ -308,7 +339,7 @@ func (s *Server) end(ctx context.Context, me *account, action, where, target str
 		if err := allowed(person); err != nil {
 			return nil, err
 		}
-		s.Events.Record(ctx, telemetry.SessionEnded, "person", person, "by", me.ID)
+		s.Events.Record(ctx, telemetry.SessionEnded, "person", person, "by", me.ID, "target", target)
 		return &Empty{}, do(ctx, person, target)
 	}
 	for _, p := range s.Config.Peers {
@@ -331,7 +362,7 @@ func (s *Server) end(ctx context.Context, me *account, action, where, target str
 		if err := allowed(person); err != nil {
 			return nil, err
 		}
-		s.Events.Record(ctx, telemetry.SessionEnded, "person", person, "by", me.ID)
+		s.Events.Record(ctx, telemetry.SessionEnded, "person", person, "by", me.ID, "target", target, "peer", where)
 		defer s.Peers.Changed()
 		return &Empty{}, s.Store.EndElsewhere(ctx, p.Name(), ids...)
 	}
@@ -355,7 +386,11 @@ func (s *Server) renameDevice(ctx context.Context, me *account, in DeviceName) (
 	if _, err := s.confirm(ctx, me, renameDevice, in.Device, in.Answered); err != nil {
 		return nil, err
 	}
-	return &Empty{}, s.Store.RenameDevice(ctx, me.ID, in.Device, name)
+	if err := s.Store.RenameDevice(ctx, me.ID, in.Device, name); err != nil {
+		return nil, err
+	}
+	s.Events.Trace(ctx, telemetry.DeviceRenamed) // the names are theirs alone
+	return &Empty{}, nil
 }
 
 // PersonBlock names a person to block, with proof.

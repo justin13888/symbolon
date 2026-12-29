@@ -60,11 +60,39 @@ func (s *Server) suggest(ctx context.Context, me *account, in Suggestion) (*Empt
 	if err := s.ready(ctx, &l); err != nil {
 		return nil, err
 	}
+	if err := s.note(ctx, &l); err != nil {
+		return nil, err
+	}
 	if err := s.Store.Suggest(ctx, l, me.ID); err != nil {
 		return nil, err
 	}
-	s.Events.Record(ctx, telemetry.ChangeAsked, "person", l.About(), "purpose", l.Purpose, "by", me.ID)
+	s.Events.Record(ctx, telemetry.ChangeAsked, "person", l.About(), "unknown", s.unknown(ctx, l.About()), "purpose", l.Purpose, "by", me.ID)
 	return &Empty{}, nil
+}
+
+// unknown reports whether an ID that someone sent is no account's, so that the trail doesn't take it for one.
+func (s *Server) unknown(ctx context.Context, id string) bool {
+	_, err := s.Store.Account(ctx, id)
+	return errors.Is(err, store.ErrNotFound)
+}
+
+// note notes for the trail what a line would change, before it does. The change has one name, whether it was asked for or signed.
+func (s *Server) note(ctx context.Context, l *facts.Line) error {
+	target, was, is := "", "", "" // all are noted, since one request may bring many lines
+	if l.Passkey != nil {
+		target = store.PasskeyHash(l.Passkey.ID)
+	}
+	if l.Replaces() {
+		known, held, _, err := s.Store.Facts(ctx)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(known.Lines, func(k facts.Line) bool { return k.ID == l.ID }) { // or it changes nothing, and anyone can bring it again
+			was, is = approve.Differ(held.Find(l.About()), l.Account)
+		}
+	}
+	telemetry.Note(ctx, "change", store.PasskeyHash([]byte(l.Content())), "target", target, "was", was, "is", is)
+	return nil
 }
 
 // ready fails if some server can't read the change yet: it would ignore a part, and nobody would notice. It also fails for an account that
@@ -141,7 +169,19 @@ func (s *Server) cancelChange(ctx context.Context, me *account, in OfChange) (*E
 	if me.Admin {
 		who = ""
 	}
-	return &Empty{}, s.Store.Withdraw(ctx, in.Change, who)
+	pending, err := s.Store.Pending(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Store.Withdraw(ctx, in.Change, who); err != nil {
+		return nil, err
+	}
+	for _, p := range pending {
+		if p.ID == in.Change {
+			s.Events.Trace(ctx, telemetry.ChangeCanceled, "person", p.Account, "unknown", s.unknown(ctx, p.Account), "purpose", p.Line.Purpose, "change", store.PasskeyHash([]byte(p.Line.Content())), "by", me.ID)
+		}
+	}
+	return &Empty{}, nil
 }
 
 // Written is a pending change as text.
@@ -370,6 +410,9 @@ func (s *Server) useLine(ctx context.Context, in *body[SignedLine]) (*LineResult
 
 // enter stores a line that a person brought, and tells the other servers.
 func (s *Server) enter(ctx context.Context, l *facts.Line) (waits bool, err error) {
+	if err := s.note(ctx, l); err != nil {
+		return false, err
+	}
 	waits, err = s.Store.Enter(ctx, *l)
 	if err != nil {
 		return waits, err
@@ -395,6 +438,9 @@ func (s *Server) inviteByLine(ctx context.Context, l *facts.Line) (*LineResult, 
 		return nil, err
 	}
 	if who, err = s.person(ctx, who.ID); err != nil {
+		return nil, err
+	}
+	if err := s.note(ctx, l); err != nil {
 		return nil, err
 	}
 	if err := s.Store.NewInvite(ctx, who.ID, l.Replace, l.ID, time.UnixMilli(l.Expires)); errors.Is(err, store.ErrUsed) {

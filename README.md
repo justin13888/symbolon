@@ -86,6 +86,7 @@ account's ID, the session, the [device](docs/deployment.md#devices), and the pas
 
 ```sh
 grep '"sid":"SID"' symbolon.log
+symbolon audit --config config.toml --session SID
 ```
 
 **Except where a version before 0.7.0-rc.2 opened the app,** also one that ran beside this one during a swap. Once such a sign-in is renewed, its ID tokens have a `sid` that no line has. Go by their `sub`, the account's ID, and the time instead,
@@ -93,7 +94,7 @@ until the person opens the app again.
 
 **When someone is blocked or signs out,** symbolon tells each app that has a [`backchannel_logout_uri`](docs/deployment.md#apps-with-sessions-of-their-own), by the same `sid`.
 
-Keep symbolon's log for as long as the app's. Once a sign-in has ended, only the log knows it.
+**symbolon keeps this for a year,** also after the sign-in has ended, in [an audit trail](docs/trail.md) of all that happened. The second command above reads it, and shows if anyone changed it. If the app's log is kept for longer, keep symbolon's too.
 
 ## Machines
 

@@ -104,7 +104,7 @@ func TestCheckSaysYesOrNo(t *testing.T) {
 	if err := db.Trust(t.Context(), c.LineKey, c.RPID); err != nil {
 		t.Fatal(err)
 	}
-	said("is from 0.7, and stays as it is", "going back: 0.6 can use", "server auth2.example.com: not heard from yet")
+	said("is from 0.7, and stays as it is", "going back: 0.6 can use", "before going back: take [trail] ", "server auth2.example.com: not heard from yet")
 	hears := func(version string) {
 		t.Helper()
 		if err := db.Heard(t.Context(), store.Peer{Name: "auth2.example.com", Holds: "x", Says: facts.Says{Version: version}}, nil); err != nil {
@@ -156,15 +156,15 @@ func TestCheckSaysYesOrNo(t *testing.T) {
 	machine.From = nil // as only a command could sign it now
 	learn(facts.Line{Purpose: facts.SetAccount, Account: &machine})
 	said(goOn)
-	run("INSERT INTO meta VALUES ('oldest', '11')")
+	run("INSERT INTO meta VALUES ('oldest', '15')")
 	said("is from 0.7, and stays as it is", "going back: NOT POSSIBLE. No older version")
 	if got := symbolon(t, "check", "--config", file); strings.Contains(got, goOn) {
 		t.Errorf("the guide goes back on %q in %s", goOn, got)
 	}
 	run("DELETE FROM meta WHERE key = 'oldest'")
 	// What 0.6 leaves has none of what came after it.
-	run("ALTER TABLE peers DROP COLUMN version; ALTER TABLE peers DROP COLUMN reads; DROP TABLE later; DROP TABLE secret_uses; DROP TABLE logouts; DROP TABLE visits; DROP TRIGGER grants_visit; DROP TRIGGER sessions_end; DROP TRIGGER refusals_end; DROP TABLE joins; DROP TABLE devices; DROP TABLE cookies; DROP INDEX sessions_device; ALTER TABLE sessions DROP COLUMN device; ALTER TABLE sessions DROP COLUMN address; ALTER TABLE machine_tokens DROP COLUMN key; PRAGMA user_version = 7")
-	said("is from 0.6, and gets cookies.browser, cookies.shared, devices.created, devices.expires, devices.id, devices.name, devices.person, devices.shared, joins.device, joins.mark, joins.portal, joins.server, joins.signed_in, later.text, logouts.app, logouts.expires, logouts.next, logouts.person, logouts.session, logouts.tries, machine_tokens.key, peers.reads, peers.version, secret_uses.account, secret_uses.secret, secret_uses.used, sessions.address, sessions.device, visits.app, visits.person, visits.session\n", "snapshot: "+store.Snapshot(c.Database)+" is made first\n", "going back: 0.6 can use", goOn)
+	run("DROP TABLE trail; DROP TRIGGER sessions_note_end; DROP TRIGGER meta_note_older; DROP TABLE noted; ALTER TABLE peers DROP COLUMN version; ALTER TABLE peers DROP COLUMN reads; DROP TABLE later; DROP TABLE secret_uses; DROP TABLE logouts; DROP TABLE visits; DROP TRIGGER grants_visit; DROP TRIGGER sessions_end; DROP TRIGGER refusals_end; DROP TABLE joins; DROP TABLE devices; DROP TABLE cookies; DROP INDEX sessions_device; ALTER TABLE sessions DROP COLUMN device; ALTER TABLE sessions DROP COLUMN address; ALTER TABLE machine_tokens DROP COLUMN key; PRAGMA user_version = 7")
+	said("is from 0.6, and gets cookies.browser, cookies.shared, devices.created, devices.expires, devices.id, devices.name, devices.person, devices.shared, joins.device, joins.mark, joins.portal, joins.server, joins.signed_in, later.text, logouts.app, logouts.expires, logouts.next, logouts.person, logouts.session, logouts.tries, machine_tokens.key, noted.more, noted.number, noted.text, peers.reads, peers.version, secret_uses.account, secret_uses.secret, secret_uses.used, sessions.address, sessions.device, trail.number, trail.text, trail.time, visits.app, visits.person, visits.session\n", "snapshot: "+store.Snapshot(c.Database)+" is made first\n", "going back: 0.6 can use", goOn)
 	run("PRAGMA user_version = 6")
 	refused("go through 0.6.1 first")
 	run("PRAGMA user_version = 7")

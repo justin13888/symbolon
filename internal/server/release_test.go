@@ -36,6 +36,9 @@ func versions(t *testing.T) (released, this string) {
 	return released, build(t, "v0.7.0")
 }
 
+// alike reports whether the release that versions returns has devices, joins and machines' keys, as this version does. They came with 0.7.0-rc.2.
+func alike() bool { return strings.HasPrefix(os.Getenv("RELEASE"), "v0.7.0-rc.2") }
+
 // build returns a binary of this version, but for what's changed in some files: old and new text by path.
 func build(t *testing.T, version string, changed ...[3]string) string {
 	t.Helper()
@@ -458,7 +461,7 @@ func together(t *testing.T, oldName, old, newName, new string) {
 				return strings.Contains(body, session)
 			})
 			target := "auth2.example.com " + session
-			if names[i%2] == "the release" { // it can't be told which server
+			if names[i%2] == "the release" && !alike() { // it can't be told which server
 				target = session
 			}
 			in := here.prove(testkit.Portal, "end-session", target, keys["ada"])
@@ -526,7 +529,7 @@ func together(t *testing.T, oldName, old, newName, new string) {
 				}
 				suggest("a machine", before)
 				machine.From, machine.Secrets[0].Servers = []string{accounts.Anywhere}, []string{"auth.example.com"}
-				machine.LegacyWithoutDPoP = oldName != "the release" // which can't read that somebody chose secrets, so nobody has to say it yet
+				machine.LegacyWithoutDPoP = oldName != "the release" || alike() // which can't read that somebody chose secrets, so nobody has to say it yet
 				suggest("a machine that says where it calls from", after)
 			}
 		})
@@ -649,8 +652,8 @@ func TestBackFromTheNextVersionByTheRealThing(t *testing.T) {
 	everyone(t, "up again", keys, "ada ben", servers[0], servers[1])
 }
 
-// TestMachineKeysBesideTheRealThing has the last release share a database with this version while a machine has a key, and then go on alone. It
-// can't read the key, so it gives that machine nothing, and says that its token is worth nothing, not that it works for whoever holds it.
+// TestMachineKeysBesideTheRealThing has the last release share a database with this version while a machine has a key, and then go on alone. One
+// that can't read the key gives that machine nothing, and says that its token is worth nothing, not that it works for whoever holds it.
 func TestMachineKeysBesideTheRealThing(t *testing.T) {
 	released, this := versions(t)
 	if strings.HasPrefix(os.Getenv("RELEASE"), "v0.6.") {
@@ -687,15 +690,15 @@ func TestMachineKeysBesideTheRealThing(t *testing.T) {
 	holds := func(when string, old [2]*process) {
 		t.Helper()
 		atEase(t, old)
-		if active(old[0], bound["access_token"]) {
-			t.Errorf("%s, it takes a bound token for one that works for whoever holds it", when)
+		if active(old[0], bound["access_token"]) != alike() {
+			t.Errorf("%s, it says something else about a bound token", when)
 		}
 		if !active(old[0], bearer) {
 			t.Errorf("%s, a token for a secret doesn't work", when)
 		}
 		for name, pairs := range map[string][]string{"its key": asserting(t, machineKey), "a secret": {"client_id", "backup", "client_secret", testkit.Secret}} {
-			if status, got := asks(t, old[0], proof(), pairs...); got["access_token"] != nil {
-				t.Errorf("%s, the machine gets in with %s: %d", when, name, status)
+			if status, got := asks(t, old[0], proof(), pairs...); (got["access_token"] != nil) != (alike() && name == "its key") {
+				t.Errorf("%s, the machine with %s gets %d", when, name, status)
 			}
 		}
 	}

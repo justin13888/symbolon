@@ -34,10 +34,11 @@ func (p *Provider) machineToken(w http.ResponseWriter, r *http.Request) {
 	// A token works at one app only, so that no app can use it at another.
 	app := r.PostFormValue("audience")
 	if p.config.App(app) == nil || !by.CanUse(app) {
-		p.events.Record(ctx, telemetry.AppRefused, "person", by.ID, "app", app, by.kind, by.name)
+		p.events.Record(ctx, telemetry.AppRefused, "person", by.ID, "app", app, "unknown", p.config.App(app) == nil, by.kind, by.name)
 		refuse(refusal(accessDenied, "audience must be the ID of an app this account may use"))
 		return
 	}
+	telemetry.Note(ctx, "app", app)
 	out := tokens{Type: "Bearer", Lasts: int64(tokenLifetime / time.Second)}
 	access := store.MachineAccess{Account: by.ID, Credential: by.credential, App: app}
 	if by.assertion != nil {
@@ -118,6 +119,7 @@ func (p *Provider) machine(r *http.Request) (*caller, error) {
 		return by, nil
 	}
 	by.name, by.credential = secret.Name(), secret.Hash
+	telemetry.Note(r.Context(), "person", by.ID, by.kind, by.name)
 	switch {
 	case secret.Ended():
 		by.why = secretEnded
@@ -167,6 +169,7 @@ func (p *Provider) machineByAssertion(r *http.Request) (*caller, error) {
 		return by, nil
 	}
 	by.name, by.credential = by.Keys[signer].Name(), string(by.Keys[signer])
+	telemetry.Note(r.Context(), "person", by.ID, by.kind, by.name)
 	by.assertion = &store.Proof{ID: "machine assertion " + by.ID + " " + claims.ID, Expires: claims.Expires.Time(), Used: badAssertion(assertionReplayed, "already used")}
 	if !by.CallsFrom(telemetry.Client(r.Context())) {
 		by.why = fromElsewhere
@@ -245,11 +248,13 @@ func (p *Provider) introspect(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
+		p.events.Trace(ctx, telemetry.AppRequestRefused, "app", app, "reason", string(tokenEnded))
 		answer(w, r, Introspection{})
 	case err != nil:
 		tell(w, r, failure(err))
 	default:
 		machine := found.Machine
+		p.events.Trace(ctx, telemetry.TokenUsed, "person", machine.ID, "app", app, "by", app)
 		about := Introspection{
 			Active: true, App: app, Issuer: p.config.Issuer, Expires: found.Expires / 1000, Machine: true,
 			Told: Told{Subject: machine.ID, Username: machine.Username, Name: machine.Name, Groups: machine.Apps[app], Attributes: machine.Attributes},

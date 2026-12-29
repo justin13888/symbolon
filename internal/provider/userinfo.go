@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/telemetry"
 )
 
 // userinfo tells an app about the person whose access token it holds. A token that's bound to a key works only with a proof of
@@ -18,7 +19,7 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil || once(r.PostForm) != nil {
-		p.count("", because(repeated, nil))
+		p.count(ctx, "", because(repeated, nil))
 		http.Error(w, "can't read the form, or a parameter is there more than once", http.StatusBadRequest)
 		return
 	}
@@ -34,20 +35,21 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 	access, err := p.store.ByToken(ctx, token)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			p.count("", because(tokenEnded, nil))
+			p.count(ctx, "", because(tokenEnded, nil))
 			unauthorized(w, "invalid_token", "the access token has ended")
 			return
 		}
 		p.refuse(w, r, p.fault(ctx, err))
 		return
 	}
+	noteGrant(ctx, access.Grant)
 	app := p.config.App(access.App)
 	if app == nil {
 		unauthorized(w, "invalid_token", "the app is gone")
 		return
 	}
 	if access.Key == "" && !strings.EqualFold(scheme, "Bearer") || access.Key != "" && !strings.EqualFold(scheme, "DPoP") {
-		p.count(access.App, because(tokenType, nil))
+		p.count(ctx, access.App, because(tokenType, nil))
 		unauthorized(w, "invalid_token", "the access token is of the other type")
 		return
 	}
@@ -57,7 +59,7 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 			err = badProof(proofMissing, "a proof is required")
 		}
 		if err == nil && sent.Key != access.Key {
-			p.count(access.App, because(proofWrongKey, nil))
+			p.count(ctx, access.App, because(proofWrongKey, nil))
 			unauthorized(w, "invalid_token", "the access token belongs to another key")
 			return
 		}
@@ -65,7 +67,7 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 			err = p.proving.take(access.Person, func() error { return p.use(ctx, app, sent) })
 		}
 		if errors.Is(err, store.ErrBusy) {
-			p.count(access.App, err)
+			p.count(ctx, access.App, err)
 			tooMany(w)
 			return
 		}
@@ -75,7 +77,7 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 				p.refuse(w, r, err)
 				return
 			}
-			p.count(access.App, err)
+			p.count(ctx, access.App, err)
 			unauthorized(w, known.Code, known.Description)
 			return
 		}
@@ -86,10 +88,11 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		p.count(access.App, because(tokenEnded, nil))
+		p.count(ctx, access.App, because(tokenEnded, nil))
 		unauthorized(w, "invalid_token", "the person has no access to this app any more")
 		return
 	}
+	p.events.Trace(ctx, telemetry.TokenUsed)
 	answer(w, r, claims(person, app, access.Scopes))
 }
 

@@ -976,6 +976,49 @@ try {
   await page.unroute(known);
   await page.reload();
 
+  // What happened is there within a second or so, a page at a time.
+  const history = page.locator("dialog.history");
+  await page.click("text=Show yours");
+  await history.locator("li:has-text('App opened') >> text=app notes").first().waitFor();
+  if (shots) await page.screenshot({ path: join(shots, "history.png") });
+  await page.setViewportSize({ width: 390, height: 780 });
+  await fits("the history");
+  if (shots) await page.screenshot({ path: join(shots, "history-phone.png") });
+  await page.setViewportSize({ width: 760, height: 720 });
+  await history.locator("text='Close'").click();
+  await history.waitFor({ state: "detached" });
+  // What a stranger's browser calls itself stays one value, whatever it looks like.
+  const agent = "x · client 192.0.2.1 client 192.0.2.1 · person 1 · reason approved \u202e1.2.0.291";
+  await page.route("**/api/history*", (route) => route.fulfill({ json: { entries: [
+    { number: 1, before: "", id: "a", time: "2026-10-01T00:00:00Z", server: "auth.demo.localhost", event: "sign_in_failed", client: "203.0.113.9", agent, reason: "wrong_answer" }] } }), { times: 1 });
+  await page.click("text=Show yours");
+  await history.locator("li:has-text('Sign in failed')").waitFor();
+  assert.deepEqual(await history.locator("li bdi").allTextContents(), ["203.0.113.9", agent, "wrong_answer"]);
+  if (shots) await page.screenshot({ path: join(shots, "history-stranger.png") });
+  await history.locator("text='Close'").click();
+  await history.waitFor({ state: "detached" });
+  // An app may have the ID of an account. Then it keeps that, and doesn't get the person's name.
+  await page.route("**/api/history*", (route) => route.fulfill({ json: { entries: [
+    { number: 1, before: "", id: "a", time: "2026-10-01T00:00:00Z", server: "auth.demo.localhost", event: "token_used", person: "1", by: "1", app: "1" },
+    { number: 2, before: "", id: "b", time: "2026-10-01T00:00:00Z", server: "auth.demo.localhost", event: "person_blocked", person: "1", by: "1" }] } }), { times: 1 });
+  await page.click("text=Show everyone's");
+  await history.locator("li:has-text('Token used')").waitFor();
+  assert.deepEqual(await history.locator("li bdi").allTextContents(), ["Ada Lovelace", "1", "1", "Ada Lovelace", "Ada Lovelace"]);
+  await history.locator("text='Close'").click();
+  await history.waitFor({ state: "detached" });
+  await page.click("text=Show everyone's");
+  await history.locator("li").first().waitFor();
+  const older = history.locator("text=Show older");
+  while (await older.isVisible()) {
+    const before = await history.locator("li").count();
+    await older.click();
+    await history.locator("li").nth(before).waitFor();
+  }
+  assert.equal(await history.locator("li:has-text('Server started')").count(), 1);
+  assert.match(await history.locator("li:has-text('Account saved'):has-text('person Ada Lovelace')").last().textContent() ?? "", /Is: name: "Ada/);
+  await history.locator("text='Close'").click();
+  await history.waitFor({ state: "detached" });
+
   // Leaving: the app's device from the portal, then the portal, then the sign-in page's own list.
   await page.click("li:has-text('Notes') >> text=End");
   await page.waitForSelector("li:has-text('Notes')", { state: "detached" });

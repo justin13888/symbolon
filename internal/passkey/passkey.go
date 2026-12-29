@@ -2,11 +2,13 @@
 package passkey
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
@@ -77,10 +79,15 @@ func (s *Service) Ask(ctx context.Context, browser, person, purpose string) (*Qu
 		return nil, err
 	}
 	id, err := s.remember(ctx, browser, store.Ceremony{Purpose: purpose, Person: person}, session)
+	if err == nil {
+		kind, _, _ := strings.Cut(purpose, " ")
+		s.events.Trace(ctx, telemetry.PasskeyAsked, "purpose", kind)
+	}
 	return &Question{id, options.Response}, err
 }
 
-// Check verifies the answer to a prompt for purpose, and returns who gave it and with which passkey.
+// Check verifies the answer to a prompt for purpose, and returns who gave it and with which passkey. Either way, it notes what's known for the
+// trail.
 func (s *Service) Check(ctx context.Context, browser, purpose, id string, answer []byte) (*accounts.Account, []byte, error) {
 	_, session, err := s.take(ctx, browser, purpose, id)
 	if err != nil {
@@ -88,14 +95,23 @@ func (s *Service) Check(ctx context.Context, browser, purpose, id string, answer
 	}
 	parsed, err := protocol.ParseCredentialRequestResponseBytes(answer)
 	if err != nil {
-		return nil, nil, refused(err)
+		return nil, nil, refused(ctx, unreadable, err)
 	}
-	found, credential, err := s.webauthn.ValidatePasskeyLogin(func(_, handle []byte) (webauthn.User, error) {
-		return s.user(ctx, string(handle))
+	telemetry.Note(ctx, "passkey", store.PasskeyHash(parsed.RawID))
+	why := unknownPasskey
+	found, credential, err := s.webauthn.ValidatePasskeyLogin(func(id, handle []byte) (webauthn.User, error) {
+		u, err := s.user(ctx, string(handle))
+		if err == nil && slices.ContainsFunc(u.credentials, func(c webauthn.Credential) bool { return bytes.Equal(c.ID, id) }) {
+			why = wrongAnswer
+			telemetry.Note(ctx, "person", u.ID)
+		}
+		return u, err
 	}, *session, parsed)
 	if err != nil {
-		return nil, nil, refused(err)
+		return nil, nil, refused(ctx, why, err)
 	}
+	flags := parsed.Response.AuthenticatorData.Flags
+	telemetry.Note(ctx, "synced", flags.HasBackupEligible(), "verified", flags.HasUserVerified())
 	s.events.Use(uses(algorithm(credential.PublicKey)))
 	return found.(*user).Account, credential.ID, nil
 }
@@ -126,9 +142,12 @@ func (s *Service) Add(ctx context.Context, browser string, by store.Permit, id, 
 	if err != nil {
 		return "", err
 	}
+	if by.Invite != "" {
+		telemetry.Note(ctx, "person", ceremony.Person, "purpose", facts.Invite)
+	}
 	parsed, err := withoutAttestation(answer)
 	if err != nil {
-		return "", refused(err)
+		return "", refused(ctx, unreadable, err)
 	}
 	u, err := s.user(ctx, ceremony.Person)
 	if err != nil {
@@ -136,11 +155,12 @@ func (s *Service) Add(ctx context.Context, browser string, by store.Permit, id, 
 	}
 	credential, err := s.webauthn.CreateCredential(u, *session, parsed)
 	if err != nil {
-		return "", refused(err)
+		return "", refused(ctx, wrongAnswer, err)
 	}
 	if len(credential.PublicKey) > maxKey {
-		return "", refused(errors.New("public key is too long"))
+		return "", refused(ctx, wrongAnswer, errors.New("public key is too long"))
 	}
+	telemetry.Note(ctx, "target", store.PasskeyHash(credential.ID))
 	// Keep only what later checks use.
 	raw, err := json.Marshal(webauthn.Credential{
 		ID:            credential.ID,
@@ -206,17 +226,27 @@ func (s *Service) take(ctx context.Context, browser, purpose, id string) (store.
 		return c, nil, err
 	}
 	if err != nil {
-		return c, nil, refused(err)
+		return c, nil, refused(ctx, promptGone, err)
 	}
 	if c.Purpose != purpose {
-		return c, nil, refused(errors.New("prompt was for another purpose"))
+		return c, nil, refused(ctx, otherPrompt, errors.New("prompt was for another purpose"))
 	}
 	var session webauthn.SessionData
 	return c, &session, json.Unmarshal([]byte(c.Data), &session)
 }
 
-// refused wraps an error as ErrRefused, with the library's details for the log.
-func refused(err error) error {
+// Why an answer is refused, for the trail.
+const (
+	promptGone     = "prompt_gone" // answered before, expired, or another browser's
+	otherPrompt    = "other_prompt"
+	unreadable     = "unreadable"
+	unknownPasskey = "unknown_passkey"
+	wrongAnswer    = "wrong_answer"
+)
+
+// refused wraps an error as ErrRefused, with the library's details for the log, and notes why.
+func refused(ctx context.Context, why string, err error) error {
+	telemetry.Note(ctx, "reason", why)
 	var detail *protocol.Error
 	if errors.As(err, &detail) && detail.DevInfo != "" {
 		return fmt.Errorf("%w: %w (%s)", ErrRefused, err, detail.DevInfo)

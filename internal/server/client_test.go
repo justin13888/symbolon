@@ -44,7 +44,10 @@ func run(t *testing.T, c *config.Config) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.store.Close() })
+	t.Cleanup(func() {
+		s.causes(t)
+		_ = s.store.Close()
+	})
 	return s
 }
 

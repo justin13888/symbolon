@@ -50,7 +50,7 @@ const (
 
 // migrations are applied in order. The first makes a new database, with as many steps as oldest. Only ever append, and only ever add to the
 // schema. TestStepsAreUnchanged pins each. One that an older version can't live with also sets metaOldest.
-var migrations = []string{schema, laterSchema, saysSchema, machinesSchema, logoutsSchema, devicesSchema, machineKeysSchema, joinsSchema}
+var migrations = []string{schema, laterSchema, saysSchema, machinesSchema, logoutsSchema, devicesSchema, machineKeysSchema, joinsSchema, auditSchema}
 
 // latest is how many steps a database has had after all of them.
 var latest = oldest + len(migrations) - 1
@@ -94,6 +94,11 @@ var machineKeysSchema string
 //
 //go:embed joins.sql
 var joinsSchema string
+
+// auditSchema is the fifteenth.
+//
+//go:embed audit.sql
+var auditSchema string
 
 // Store is the database. Its methods are safe for concurrent use, also by another process.
 type Store struct {

@@ -979,8 +979,8 @@ func TestJoinWhileTheOtherIsAway(t *testing.T) {
 	}
 }
 
-// TestJoinsBesideTheRealThing joins devices while the last release shares both databases, which goes on as if there were none. The join is there
-// once this version runs alone again.
+// TestJoinsBesideTheRealThing joins devices while the last release shares both databases. One that knows no joins goes on as if there were none. The
+// join is there once this version runs alone again.
 func TestJoinsBesideTheRealThing(t *testing.T) {
 	released, this := versions(t)
 	t.Parallel()
@@ -989,7 +989,9 @@ func TestJoinsBesideTheRealThing(t *testing.T) {
 	a.Beta, b.Beta = on, on
 	now := launch(t, [2]string{this, this}, a, b)
 	key := join(t, this, now, "1", "ada")
-	a.Beta, b.Beta = config.Beta{}, config.Beta{} // which the last release would refuse
+	if !alike() {
+		a.Beta, b.Beta = config.Beta{}, config.Beta{} // which the last release would refuse
+	}
 	old := launch(t, [2]string{released, released}, a, b)
 	at := func(servers [2]*process) trip {
 		return func(r *http.Request) (*http.Response, error) {
@@ -1046,6 +1048,10 @@ func TestJoinsBesideTheRealThing(t *testing.T) {
 	ada.client.Transport = at(launch(t, [2]string{this, this}, a, b))
 	wait(t, func() bool {
 		ada.get(testkit.Portal + "/api/status")
-		return slices.Contains(browsers(ada.portal().Sessions), "auth.example.com auth2.example.com?")
+		want := one
+		if !alike() { // it signed in to the portal without a device
+			want = "auth.example.com auth2.example.com?"
+		}
+		return slices.Contains(browsers(ada.portal().Sessions), want)
 	})
 }

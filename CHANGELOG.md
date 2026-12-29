@@ -5,12 +5,20 @@ What each release changes for whoever runs symbolon. `release.yml` publishes a v
 
 ## v0.7.0
 
-**Runs beside:** 0.6.1 and 0.7.0-rc.1, on one database during a swap and as another server. Older versions go through 0.6.1 first: 0.7 refuses a database from before 0.6, and leaves it as it is.
+**Runs beside:** 0.6.1, 0.7.0-rc.1 and 0.7.0-rc.2, on one database during a swap and as another server. Older versions go through 0.6.1 first: 0.7 refuses a database from before 0.6, and leaves it as it is.
 
 **Going back:** possible, to 0.6.1 and with the same database, until a machine's account first says where it calls from or which servers its secrets are for. 0.6.1 can't read such an account. `symbolon check` says whether there is one.
-Going back to 0.7.0-rc.1 is always possible, but it lets in no machine that has keys. Neither knows the new settings `backchannel_logout_uri` and `[beta]`, so take those out of the configuration first. Devices and their names don't stand in the way: older versions leave them as they are.
+Going back to 0.7.0-rc.2 or 0.7.0-rc.1 is always possible, but rc.1 lets in no machine that has keys. Neither knows the new setting `[trail]`, and rc.1 knows neither `backchannel_logout_uri` nor `[beta]`, so take those out of the configuration first. Devices and their names don't stand in the way: rc.1 and 0.6.1 leave them as they are.
+The audit trail doesn't either: it goes on once this version is back, and says that an older one ran.
 
 [The guide](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#swapping-versions) has the steps for both, in any order of servers. Nobody signs in again, no setting changes, and no new `baseline` is needed.
+
+### New since 0.7.0-rc.2
+
+- **An audit trail shows what someone did with a stolen passkey or device.** Each server keeps [what happened at it](https://github.com/justin13888/symbolon/blob/master/docs/trail.md) for a year, with the account, session, device, passkey, app and
+  address, and nothing that lets anyone in. People see their own history in the portal, and admins everyone's. `symbolon audit` prints it, and says if an entry was changed or removed, also in a copy. It takes up to about 400 MB, which is a year of about 20 people, so make sure there's
+  room, and alert on `trail_full`, `trail_failed` and [fast growth](https://github.com/justin13888/symbolon/blob/master/docs/trail.md#what-a-flood-can-hide). **It holds addresses and what people did,** so whoever tells them what's kept should say so.
+- **The log line `session_ended` of a portal session that was idle has `reason=idle`,** in place of `by=idle`. Change what looks for that in your logs.
 
 ### Flaws fixed
 

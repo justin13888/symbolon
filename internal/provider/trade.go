@@ -14,6 +14,7 @@ import (
 
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/store"
+	"github.com/justin13888/symbolon/internal/telemetry"
 )
 
 // trade gives an app tokens for a code or a refresh token. The app proves itself first, so nobody else can use up either.
@@ -90,6 +91,7 @@ func (p *Provider) tradeCode(r *http.Request, app *config.App, sent *proof) (*to
 		return nil, p.fault(ctx, err)
 	}
 	p.signedIn(app, request, sent)
+	p.events.Trace(ctx, telemetry.TokenIssued, "request", request.ID)
 	return p.respond(app, request.grant, sent, id, access, next, expires), nil
 }
 
@@ -139,6 +141,7 @@ func (p *Provider) renew(r *http.Request, app *config.App, sent *proof) (*tokens
 	if err != nil {
 		return nil, p.fault(ctx, err)
 	}
+	p.events.Trace(ctx, telemetry.TokenRenewed)
 	return p.respond(app, g, sent, id, access, next, expires), nil
 }
 

@@ -108,7 +108,7 @@ func about(l *store.Logout) []any {
 	if l.Session != "" {
 		all = append(all, "sid", store.SID(l.Session, l.App))
 	}
-	return all
+	return append(all, "by", l.App)
 }
 
 // logoutToken says that one session ended, or all of the person's. It has no nonce, which would let it pass for an ID token.

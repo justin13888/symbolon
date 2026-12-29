@@ -648,8 +648,12 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 func (p *Peers) answer(ctx context.Context, from *peer, said message) (message, error) {
 	if from.Portal != "" {
 		for some := range slices.Chunk(said.End, 1000) { // all at once would take several times the message
-			if err := p.store.EndSessions(ctx, some); err != nil {
+			ended, err := p.store.EndSessions(ctx, some)
+			if err != nil {
 				return message{}, err
+			}
+			for _, one := range ended {
+				p.events.Trace(ctx, telemetry.SessionEnded, "peer", from.Name(), "person", one.Person, "target", one.ID)
 			}
 		}
 	}
