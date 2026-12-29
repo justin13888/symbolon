@@ -508,9 +508,12 @@ func TestSilenceIsNoted(t *testing.T) {
 	}
 	home.says(t, away.config.Name()) // without anything new
 	hears("it's back", 0)
+	_, err = db.ExecContext(t.Context(), fmt.Sprintf("UPDATE followed SET heard = %d", time.Now().Add(-time.Hour).UnixMilli()))
+	check(t, err)
 	again := New(away.config, away.store, away.events) // which was down for as long
-	again.listen(t.Context(), again.links[0])
+	of = again.links[0]
 	hears("this one starts again", 0)
+	hears("and a minute after that", 0)
 }
 
 // TestOlderPeerIsToldNothing has a server that keeps no trail of others, as 0.7.0-rc.2. That's no failure.
