@@ -573,22 +573,29 @@ func TestSilentWhenTheDatabaseFails(t *testing.T) {
 
 // A sign-in may get too old after it was chosen and before it answers. That's no fault, but it mustn't answer.
 func TestSilentWhenTheSignInGetsTooOld(t *testing.T) {
-	// SQLite calls this when Silent asks what the app opened, between its two looks at the age. A name works once per process.
+	// SQLite calls this whenever one of two tables is read. Silent looks at the age, reads visits, reads accounts, and looks again. If time
+	// passes any earlier, the first look turns the sign-in down, and accounts isn't read. A name works once per process.
 	var s *site
-	passed, later := false, "later_"+rand.Text()
-	sqlite.MustRegisterScalarFunction(later, 0, func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error) {
-		s.config.App("notes").Session, passed = 1, true // as if time had passed
+	passed, chosen, reads := false, false, "reads_"+rand.Text()
+	sqlite.MustRegisterScalarFunction(reads, 1, func(_ *sqlite.FunctionContext, table []driver.Value) (driver.Value, error) {
+		if table[0] == "visits" {
+			s.config.App("notes").Session, passed = 1, true // as if time had passed
+		} else {
+			chosen = passed
+		}
 		return int64(1), nil
 	})
 	s = start(t)
 	ada, key := s.member(t, "ada@example.com")
 	_, session := ada.signIn(testkit.Issuer, key)
 	ada.open(ada.begin(), session)
-	s.write(t, "ALTER TABLE visits RENAME TO away; CREATE VIEW visits AS SELECT * FROM away WHERE "+later+"()")
+	for _, table := range []string{"visits", "accounts"} {
+		s.write(t, fmt.Sprintf("ALTER TABLE %[1]s RENAME TO real_%[1]s; CREATE VIEW %[1]s AS SELECT * FROM real_%[1]s WHERE %[2]s('%[1]s')", table, reads))
+	}
 	out := logged(t)
 	_, next, _ := ada.get(testkit.Issuer + "/login?request=" + ada.begin("prompt", "none"))
-	if !passed {
-		t.Error("no time passed, so this tested nothing")
+	if !chosen {
+		t.Error("no time passed between the two looks, so this tested nothing")
 	}
 	if next.Query().Get("error") != "login_required" {
 		t.Errorf("it answered: %v", next)
