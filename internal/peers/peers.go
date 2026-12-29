@@ -56,7 +56,7 @@ const (
 	rest, maxRest = 4, 2 * time.Second
 	// A peer may be hostile, so what's kept of its answer is bounded, and checked.
 	maxSessions = 500
-	// maxRefusals is more than fit in a message, since each has three fields that are always written, and so must a later version's.
+	// maxRefusals is more than this version can send, since it writes three fields of each. A message with more is refused, so none is lost unseen.
 	maxRefusals = maxCommas/3 + 1
 	// maxID bounds the ID of a session.
 	maxID = 200
@@ -105,11 +105,15 @@ func encode(m message) ([]byte, error) {
 	return raw, err
 }
 
-// named reports whether raw is JSON with names of at most maxNames. It keeps none of them, so it takes little memory itself.
-func named(raw []byte) bool {
+// fits reports whether raw is JSON with names of at most maxNames, and at most maxRefusals refusals. It keeps none of them, so it takes little
+// memory itself.
+func fits(raw []byte) bool {
 	reader := jsontext.NewDecoder(bytes.NewBuffer(raw), jsontext.AllowDuplicateNames(true)) // decode refuses those
 	for size := 0; size <= maxNames; {
 		in, count := reader.StackIndex(reader.StackDepth())
+		if count == maxRefusals+1 && reader.StackPointer() == jsontext.Pointer(fmt.Sprint("/refusals/", maxRefusals)) {
+			return false // that was one too many
+		}
 		if in == jsontext.KindBeginObject && count%2 == 0 && reader.PeekKind() == jsontext.KindString {
 			name, err := reader.ReadValue()
 			if err != nil {
@@ -123,18 +127,17 @@ func named(raw []byte) bool {
 	return false
 }
 
-// decode reads a message. It counts before it makes anything of what's there, and makes nothing of more than maxSessions sessions and maxRefusals
-// refusals: "{}," in a message takes 240 bytes as a session, and several times that while a list of them grows. It refuses a name that's in an
-// object twice, which could have it make the same thing thousands of times, and text that isn't valid UTF-8, which grows. encode never writes
-// either.
+// decode reads a message. It counts before it makes anything of what's there, and makes nothing of more than maxSessions sessions: "{}," in a
+// message takes 240 bytes as one, and several times that while a list of them grows. It refuses a name that's in an object twice, which could
+// have it make the same thing thousands of times, and text that isn't valid UTF-8, which grows. encode never writes either.
 func decode(raw []byte) (message, error) {
 	var read struct {
 		message
 		Sessions [maxSessions]store.Session `json:"sessions"`
 		Refusals [maxRefusals]facts.Refusal `json:"refusals"`
 	}
-	passOver := json.UnmarshalArrayFromAnyLength(true) // what doesn't fit in the arrays
-	if bytes.Count(raw, []byte(",")) > maxCommas || !named(raw) || jsonv2.Unmarshal(raw, &read, passOver) != nil || len(read.Hash) > maxHash {
+	passOver := json.UnmarshalArrayFromAnyLength(true) // fewer than an array has places for, and more sessions
+	if bytes.Count(raw, []byte(",")) > maxCommas || !fits(raw) || jsonv2.Unmarshal(raw, &read, passOver) != nil || len(read.Hash) > maxHash {
 		return message{}, errMessage
 	}
 	// The places left over go.

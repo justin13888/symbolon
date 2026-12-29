@@ -554,8 +554,8 @@ func TestMessageTakesLittleMemory(t *testing.T) {
 		"sessions":                  list("sessions", `{}`),
 		"sessions with apps":        list("sessions", `{"apps":[""]}`),
 		"apps":                      `"sessions":[{` + list("apps", `""`) + `}]`,
-		"refusals":                  list("refusals", `{}`),
-		"refusals with text":        list("refusals", `{"kind":"0123456789abcdef"}`),
+		"refusals":                  `"refusals":[` + upTo(`{}`, maxRefusals-1, maxSize) + `]`,
+		"refusals with text":        `"refusals":[` + upTo(`{"kind":"0123456789abcdef"}`, maxRefusals-1, maxSize) + `]`,
 		"lines":                     list("lines", `""`),
 		"later lines":               list("later", `""`),
 		"sessions to end":           list("end", `""`),
@@ -583,7 +583,7 @@ func TestMessageTakesLittleMemory(t *testing.T) {
 		"names over it everywhere":  names(maxNames, 1<<13, "", nested) + `,"sessions":[{}]`,
 		"names that fill it":        names(maxSize-1000, 100, "", alone),
 		"names of signs do":         names(maxSize-1000, 100, signs, alone),
-		"names and things that do":  names(maxSize-200_000, 33, `\n`, alone) + `,"refusals":[` + upTo(`{}`, maxCommas-50, maxSize) + `]`,
+		"names and things that do":  names(maxSize-200_000, 33, `\n`, alone) + `,"refusals":[` + upTo(`{}`, maxRefusals-1, maxSize) + `]`,
 		"things inside of too many": strings.Repeat(`"0":{`, 11_000) + strings.Repeat("}", 11_000),
 	}
 	for _, name := range []string{"sessions", "refusals", "lines", "later", "end", "reads"} {
@@ -619,7 +619,11 @@ func TestMessageTakesLittleMemory(t *testing.T) {
 				if set>>i&1 == 1 {
 					name += ", " + one
 					at := strings.LastIndex(one, "[") + 1
-					parts = append(parts, one[:at]+upTo(one[at:at+2], (maxCommas-20-strings.Count(unknown, ","))/bits.OnesCount(uint(set)), maxSize)+one[at+2:])
+					most := (maxCommas - 20 - strings.Count(unknown, ",")) / bits.OnesCount(uint(set))
+					if strings.Contains(one, "refusals") {
+						most = min(most, maxRefusals-1)
+					}
+					parts = append(parts, one[:at]+upTo(one[at:at+2], most, maxSize)+one[at+2:])
 				}
 			}
 			parts = append(parts, unknown)
@@ -663,6 +667,32 @@ func TestLargestMessageIsRead(t *testing.T) {
 				t.Errorf("%s: %d of %d refusals and %d of %d sessions: %v", name, len(got.Refusals), len(said.Refusals), len(got.Sessions), sessions, err)
 			}
 		}
+	}
+}
+
+// TestNoRefusalIsLost has a server send more refusals than are taken, each with fewer fields than this version writes. The message is refused,
+// whatever the ones too many are, since a block among them would be lost.
+func TestNoRefusalIsLost(t *testing.T) {
+	block := `{"kind":"block"}`
+	full := strings.Repeat(block+",", maxRefusals-1) + block
+	if got, err := decode([]byte(`{"refusals":[` + full + `]}`)); err != nil || len(got.Refusals) != maxRefusals {
+		t.Errorf("of as many as are taken it has %d: %v", len(got.Refusals), err)
+	}
+	for _, said := range []string{
+		`"refusals":[` + full + `,` + block + `]`,
+		`"refusals":[` + full + `,{}]`,
+		`"refusals":[` + full + `,null]`,
+		`"refusals":[` + full + `,5]`,
+		`"refusals":[` + strings.Repeat(`{},`, maxRefusals) + block + `]`,
+		`"refusals":[` + strings.Repeat(`null,`, maxRefusals) + block + `]`,
+		`"refus\u0061ls":[` + full + `,` + block + `],"told":true`,
+	} {
+		if got, err := decode([]byte("{" + said + "}")); err == nil {
+			t.Errorf("%.20s...%s is taken, with %d refusals", said, said[len(said)-40:], len(got.Refusals))
+		}
+	}
+	if _, err := decode([]byte(`{"a_later_field":[` + full + `,` + block + `]}`)); err != nil {
+		t.Errorf("another list may not be as long: %v", err)
 	}
 }
 
@@ -723,7 +753,7 @@ func TestPeerRestsAfterEachMessage(t *testing.T) {
 	check(t, err)
 	defer link.conn.Close() //nolint:errcheck // a test
 	proof := callerProof(t, second.Issuer, second.Link.Key, link.bound)
-	body := []byte(`{"told":true,"refusals":[` + strings.Repeat(`{},`, maxCommas-10) + `{}]}`)
+	body := []byte(`{"told":true,"refusals":[` + strings.Repeat(`{},`, maxRefusals-1) + `{}]}`)
 	_, err = link.exchange(t.Context(), http.MethodPost, proof, body)
 	check(t, err)
 	if len(home.links[0].serving) != 1 {

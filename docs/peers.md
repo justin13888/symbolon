@@ -124,8 +124,11 @@ A server that starts asks the others first, for at most 10 seconds, so that one 
 stays, too. Once it's too much, the servers no longer hear of anything from each other, blocks included, though each still works alone. The log says that the facts no longer fit, `symbolon_peer_result` is `failed` or `refused`, and the portal shows it. **Sign a
 new `baseline`** then, which drops every earlier line but an `unblock`.
 
-**The names in a message's objects have at most 512 KiB together,** as sent and with their quotes, known or not. A message with more is refused, as one with over 40,000 commas is. The most that this version sends is about half of that. A later
-version may add fields, but must stay within all three limits, since a server that can't read a message hears of no block in it.
+**The names in a message's objects have at most 512 KiB together,** as sent and with their quotes, known or not. A message with more is refused, as one with over 40,000 commas is. The most that this version sends is about half of that.
+
+**It has at most 13,334 refusals,** which are blocks and removed passkeys. This version writes three fields of each, so the limit on commas leaves room for fewer. A message with more is refused, since one that's passed over in silence could be a block.
+
+A later version may add fields, but must stay within all four limits, since a server that can't read a message hears of no block in it.
 
 **The portal lists every server by name, in lexical order,** its own among them: whether it answered, whether it has the same facts, and which one needs an upgrade.
 
