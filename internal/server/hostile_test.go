@@ -251,6 +251,10 @@ func messages(size, commas int) map[string][]byte {
 	}
 	third := commas/3 - 1
 	later := strings.ReplaceAll(strings.Join(lines, ","), "line-v2", "line-v3")
+	var names []string
+	for i := range 100 {
+		names = append(names, fmt.Sprintf(`"%0*d":0`, size/100-6, i))
+	}
 	return map[string][]byte{
 		"empty things":    []byte(`{"told":true,"lines":[` + many(`""`, third) + `],"refusals":[` + many(`{}`, third) + `],"sessions":[` + many(`{}`, third) + `]}`),
 		"empty sessions":  []byte(`{"sessions":[` + many(`{}`, commas) + `]}`),
@@ -260,6 +264,7 @@ func messages(size, commas int) map[string][]byte {
 		"lines":           []byte(`{"told":true,"lines":[` + strings.Join(lines, ",") + `]}`),
 		"later lines":     []byte(`{"told":true,"later":[` + later + `]}`),
 		"blocks":          []byte(`{"told":true,"refusals":[` + many(`{"kind":"block","account":"2","id":"`+rand.Text()+`"}`, commas/3-1) + `]}`),
+		"long names":      []byte(`{` + strings.Join(names, ",") + `}`),
 		"facts, please":   []byte(`{}`),
 	}
 }
@@ -297,38 +302,49 @@ func TestHostilePeerTakesNoMemory(t *testing.T) {
 			all, names = append(all, some[name]), append(names, fmt.Sprint(name, " ", len(some[name])))
 		}
 	}
-	// What the few answers are, and the messages that arrive with them: many small things, many large ones, and what took most before.
-	costly := []string{"empty sessions", "empty things", "sessions to end"}
+	// What the few answers are, and the messages that arrive with them: many small things, many large ones, what costs the decoder most, and
+	// what did before.
+	costly := []string{"empty sessions", "empty things", "sessions to end", "long names"}
 	ctx, stop := context.WithCancel(t.Context())
 	t.Cleanup(stop) // before the peers close, which wait for their answers
-	// Whoever is about to send says so, and hears which message it is once the others are there too.
-	questions, answers := [2]chan chan int{make(chan chan int), make(chan chan int)}, make(chan chan int)
-	next := func(to chan chan int) int {
-		which := make(chan int, 1)
+	// Whoever is about to send says so, and hears which message it is once the others are there too, unless nobody waits for it by then.
+	type sender struct {
+		awaited context.Context
+		which   chan int
+	}
+	var questions, answers [2]chan sender // of each peer
+	for i := range configs[1:] {
+		questions[i], answers[i] = make(chan sender), make(chan sender)
+	}
+	next := func(awaited context.Context, to chan sender) int {
+		one := sender{awaited, make(chan int, 1)}
 		select {
-		case to <- which:
+		case to <- one:
 			select {
-			case one := <-which:
-				return one
+			case which := <-one.which:
+				return which
+			case <-awaited.Done():
 			case <-ctx.Done():
 			}
+		case <-awaited.Done():
 		case <-ctx.Done():
 		}
 		return 0
 	}
 	flood := make(chan struct{}) // closed once it begins
 	var peers []string
-	for _, c := range configs[1:] {
+	for i, c := range configs[1:] {
 		peer := run(t, c)
 		hostile := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodGet {
 				peer.Link.Handler.ServeHTTP(w, r)
 				return
 			}
+			_, _ = io.Copy(io.Discard, r.Body) // until then it isn't noticed that the server gave up
 			which := 0
 			select {
 			case <-flood:
-				which = next(answers)
+				which = next(r.Context(), answers[i])
 			default:
 			}
 			_, _ = w.Write(all[which]) //nolint:gosec // a test
@@ -349,27 +365,27 @@ func TestHostilePeerTakesNoMemory(t *testing.T) {
 	defer func() { stop(); flooding.Wait() }()
 	met := 0 // how often all four did
 	flooding.Go(func() {
-		var asked []chan int // an answer waits for the other server's, while messages go on
+		var asked [2]sender // each peer's newest answer, which waits for the other's while messages go on
 		for turn := 0; ; turn++ {
-			var there []chan int
+			var there []sender
 			for len(there) < len(questions) {
 				select {
 				case one := <-questions[len(there)]:
 					there = append(there, one)
-				case one := <-answers:
-					asked = append(asked, one)
+				case asked[0] = <-answers[0]:
+				case asked[1] = <-answers[1]:
 				case <-ctx.Done():
 					return
 				}
 			}
 			which := turn % len(all)
-			if len(asked) == 2 {
+			if !slices.ContainsFunc(asked[:], func(one sender) bool { return one.which == nil || one.awaited.Err() != nil }) {
 				which = slices.IndexFunc(names, func(name string) bool { return strings.HasPrefix(name, costly[met%len(costly)]) })
-				there, asked = append(there, asked...), nil
+				there, asked = append(there, asked[:]...), [2]sender{}
 				met++
 			}
 			for _, one := range there {
-				one <- which
+				one.which <- which
 			}
 		}
 	})
@@ -380,7 +396,7 @@ func TestHostilePeerTakesNoMemory(t *testing.T) {
 		flooding.Go(func() {
 			for ctx.Err() == nil {
 				name := "nothing"
-				status := stay(ctx, link, c.Issuer, c.Link.Key, func() []byte { which := next(to); name = names[which]; return all[which] }, nil)
+				status := stay(ctx, link, c.Issuer, c.Link.Key, func() []byte { which := next(ctx, to); name = names[which]; return all[which] }, nil)
 				mu.Lock()
 				got[fmt.Sprint(name, " ", status)]++
 				mu.Unlock()
