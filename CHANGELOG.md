@@ -18,6 +18,7 @@ The audit trail doesn't either: it goes on once this version is back, and says t
 - **An audit trail shows what someone did with a stolen passkey or device.** Each server keeps [what happened at it](https://github.com/justin13888/symbolon/blob/master/docs/trail.md) for a year, with the account, session, device, passkey, app and
   address, and nothing that lets anyone in. People see their own history in the portal, and admins everyone's. `symbolon audit` prints it, and says if an entry was changed or removed, also in a copy. It takes up to about 400 MB, which is a year of about 20 people, so make sure there's
   room, and alert on `trail_full`, `trail_failed` and [fast growth](https://github.com/justin13888/symbolon/blob/master/docs/trail.md#what-a-flood-can-hide). **It holds addresses and what people did,** so whoever tells them what's kept should say so.
+- **The log line `session_ended` of a portal session that was idle has `reason=idle`,** in place of `by=idle`. Change what looks for that in your logs.
 
 ### Flaws fixed
 
