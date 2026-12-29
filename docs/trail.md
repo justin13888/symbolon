@@ -45,14 +45,14 @@ checked if it was printed without a filter: its last line says where it must end
 | `app`, `sid`, `request`, `redirect` | The app, what it calls the session, its sign-in request, and where that leads |
 | `secret`, `key` | The short name of a machine's, as in the logs |
 | `client`, `agent` | The address it came from, or with `times` maybe only its IPv6 network, and what the program there calls itself. For a token, that's the app's own server |
-| `peer` | Another server |
+| `peer` | Another server, or the one at the other end of a join |
 | `purpose`, `reason` | What a passkey or line was for, and why something was refused, as in [`symbolon_app_refusals_total`](deployment.md#what-is-really-used) |
-| `target` | The session, device, passkey or person that it was done to. One that was only asked for isn't there, since it can be made up |
+| `target` | The session, device, passkey or person that it was done to, or the server of a join. One that was only asked for isn't there, since it can be made up |
 | `change`, `was`, `is` | Names the change of an account, and what differs before and after |
 | `times`, `first`, `last` | It stands for so many more that weren't listed, alike in all that it has. `cause` is an entry like them |
 | `version` | Which version started or stopped |
 
-**No token, code, cookie, link or key is ever in it,** nor a hash of one. It does have names, emails and attributes from changed accounts, and addresses.
+**No token, code, cookie, link or key is ever in it,** nor a hash of one. It does have names, emails and attributes from changed accounts, the names that people give their passkeys, and addresses.
 
 ## Events
 
@@ -62,7 +62,7 @@ Those with a CAEP or RISC name mean the same as [that event](https://openid.net/
 | --- | --- | --- |
 | `passkey_asked` | A prompt was shown | |
 | `signed_in` | A passkey began a session | `session-established` |
-| `sign_in_failed` | An answer was refused: `prompt_gone`, `other_prompt`, `unreadable`, `unknown_passkey`, `wrong_answer` or `blocked`. Only for the last is it proven who it was. Also for a passkey that should confirm something in the portal | |
+| `sign_in_failed` | An answer was refused: `prompt_gone`, `other_prompt`, `unreadable`, `unknown_passkey`, `wrong_answer`, `blocked` or `another_account`. Only for `blocked` is it proven whose account it was. Also for a passkey that should confirm something: `person` is then who is signed in, and `another_account` means that the passkey is right, but not theirs | |
 | `sign_in_canceled` | Someone went back to the app instead | |
 | `app_opened` | A session signed in to an app, or a machine got a token for it | `session-presented` |
 | `app_refused` | Someone signed in, but may not use the app | |
@@ -72,7 +72,7 @@ Those with a CAEP or RISC name mean the same as [that event](https://openid.net/
 | `code_replayed`, `refresh_reused`, `proof_replayed` | Something that works once came again | |
 | `machine_refused`, `machine_unknown` | Someone named a machine and didn't prove to be it, or named none | |
 | `session_ended` | Someone asked for the end of a session, or of a device's or browser's | |
-| `device_joined` | Someone's passkey said that two devices are the [same browser](deployment.md#one-device-at-several-servers-beta). There's one at each end | |
+| `device_joined` | Someone's passkey said that two devices are the [same browser](deployment.md#one-device-at-several-servers-beta). There's one at each end, and `peer` is the other | |
 | `session_closed` | A session is gone before its time, whatever ended it | `session-revoked` |
 | `everything_ended` | `symbolon end-sessions` ran | |
 | `logout_taken`, `logout_missed` | An app was told that a session ended, or never took it | |

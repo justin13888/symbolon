@@ -674,6 +674,7 @@ func TestTrailOfReplays(t *testing.T) {
 // Everything that lets someone in is used once, and none of it is in the trail, nor a hash that the database finds it by.
 func TestTrailHoldsNoSecret(t *testing.T) {
 	s := start(t)
+	s.config.Beta.DeviceJoin = true
 	b, key := s.admin(t)
 	secrets := map[string]string{"app's and machine's secret": testkit.Secret, "machine's secret's hash": testkit.Accounts()[2].Secrets[0].Hash}
 	keep := func(name, secret string) {
@@ -744,6 +745,17 @@ func TestTrailHoldsNoSecret(t *testing.T) {
 	keep("signed line", line)
 	b.block(testkit.Portal, "2", key)
 
+	left, there := b.leaves(testkit.Portal, auth, key)
+	said, back := b.says(there, key)
+	if came := b.returns(back); left != http.StatusOK || said != http.StatusOK || came != http.StatusOK {
+		t.Fatalf("joining: %d, %d, %d", left, said, came)
+	}
+	_, begun := question(t, there)
+	keep("join's value", begun["value"].(string))
+	_, answer, _ := strings.Cut(back, "/#")
+	ended, _ := url.ParseQuery(answer)
+	keep("join's answer", ended.Get("device"))
+
 	s.Server.write(t.Context(), true)
 	seen, text := 0, ""
 	if _, err := s.store.Trail(t.Context(), func(one string) error {
@@ -753,7 +765,7 @@ func TestTrailHoldsNoSecret(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if seen < 25 || !strings.Contains(text, session) || len(secrets) != 19 {
+	if seen < 25 || !strings.Contains(text, session) || len(secrets) != 21 {
 		t.Fatalf("%d entries, and %d secrets", seen, len(secrets))
 	}
 	for name, secret := range secrets {
@@ -761,6 +773,38 @@ func TestTrailHoldsNoSecret(t *testing.T) {
 			if strings.Contains(strings.ToLower(text), strings.ToLower(form)) {
 				t.Errorf("it has %sthe %s", what, name)
 			}
+		}
+	}
+}
+
+// Each end of a join says which session, on which device, and the other server. A passkey that isn't theirs is refused there and at the portal, and
+// it's in the trail of whoever is signed in.
+func TestTrailOfWhatWasConfirmed(t *testing.T) {
+	s := start(t)
+	s.config.Beta.DeviceJoin = true
+	b, key := s.admin(t)
+	_, session := b.signIn(testkit.Issuer, key)
+	b.signIn(testkit.Portal, key)
+	_, ben := s.member(t, "ben@example.com")
+	from := s.next(t)
+	b.passkeyMadeUp(t, ben)
+	_, there := b.leaves(testkit.Portal, auth, key)
+	if said, _ := b.says(there, ben); said != http.StatusForbidden {
+		t.Errorf("ben joins ada's devices: %d", said)
+	}
+	b.joins(auth, key)
+	all := s.trail(t, from)
+	for _, purpose := range []string{"add-passkey", "join-device"} {
+		e := find(t, all, "sign_in_failed", func(e trail.Entry) bool { return e.Purpose == purpose })
+		if e.Reason != "another_account" || e.Person != "1" || e.Session == "" || e.Device == "" || e.Passkey != store.PasskeyHash(ben.ID()) || e.Target != "" {
+			t.Errorf("got %+v", e)
+		}
+	}
+	here := func(e trail.Entry) bool { return e.Session == session }
+	find(t, all, "passkey_asked", func(e trail.Entry) bool { return here(e) && e.Times == 0 })
+	for name, fits := range map[string]func(trail.Entry) bool{"the sign-in page": here, "the portal": func(e trail.Entry) bool { return e.Session != session }} {
+		if e := find(t, all, "device_joined", fits); e.Person != "1" || e.Device == "" || e.Session == "" || e.Peer != auth || e.Server != auth {
+			t.Errorf("at %s: %+v", name, e)
 		}
 	}
 }

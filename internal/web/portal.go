@@ -150,6 +150,8 @@ func named(action, target string) string {
 		return store.PasskeyHash(keyID(target))
 	case endAnySession, endAnyDevice:
 		_, target, _ = strings.Cut(target, " ")
+	case joinDevice: // the server alone, since a value that works once may follow
+		target, _, _ = strings.Cut(target, " ")
 	}
 	return target
 }
@@ -164,6 +166,7 @@ func (s *Server) confirm(ctx context.Context, me *account, action, target string
 		return nil, err
 	}
 	if person.ID != me.ID {
+		s.Events.Record(ctx, telemetry.SignInFailed, "person", me.ID, "error", "the passkey is another account's", "reason", "another_account")
 		return nil, problem{http.StatusForbidden, "That passkey belongs to another account."}
 	}
 	telemetry.Note(ctx, "target", named(action, target))

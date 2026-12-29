@@ -92,7 +92,7 @@ func (s *Server) deviceJoined(ctx context.Context, me *account, in JoinAnswer) (
 	if err != nil {
 		return nil, err
 	}
-	s.Events.Record(ctx, telemetry.DeviceJoined, "person", me.ID, "session", me.Session, "server", server)
+	s.Events.Record(ctx, telemetry.DeviceJoined, "person", me.ID, "session", me.Session, "peer", server)
 	s.Peers.Changed()
 	return &Empty{}, nil
 }
@@ -131,6 +131,7 @@ func (s *Server) asked(ctx context.Context, q DeviceQuestion) (portal string, se
 	if sessions[i].Device == "" {
 		return "", session, errNoDevice
 	}
+	noteSession(ctx, sessions[i])
 	return portal, sessions[i], nil
 }
 
@@ -178,7 +179,7 @@ func (s *Server) answerDevice(ctx context.Context, in *body[DeviceAnswer]) (*Nex
 	if err != nil {
 		return nil, err
 	}
-	s.Events.Record(ctx, telemetry.DeviceJoined, "person", session.Person, "device", session.Device, "server", in.Body.From)
+	s.Events.Record(ctx, telemetry.DeviceJoined, "person", session.Person, "device", session.Device, "peer", in.Body.From)
 	return &Next{portal + "/#" + url.Values{"device": {answer}, "value": {in.Body.Value}}.Encode()}, nil
 }
 
