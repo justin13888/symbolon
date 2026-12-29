@@ -210,10 +210,12 @@ try {
   const never = () => {};
   /** Has the device's passkeys work, or fail as if they were cancelled. */
   const passkeysWork = (isUserVerified: boolean) => devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified });
-  const later = () => page.evaluate(() => {
+  /** Has the page's clock go on by minutes, but not its timers. */
+  const later = (minutes = 5) => page.evaluate((minutes) => {
     const { now } = Date;
-    Date.now = () => now() + 5 * 60_000;
-  });
+    Date.now = () => now() + minutes * 60_000;
+  }, minutes);
+  const lastUse = (at = page) => at.evaluate(() => localStorage["used"] as string | undefined);
   /**
    * Puts a page through all that a prompt may do, on a phone. label is its button for a passkey, which here is always
    * cancelled. Nothing else may wait for a prompt, such as other, unless needed says that the page can't be drawn without one.
@@ -305,12 +307,12 @@ try {
         await open();
         await ready.waitFor();
         await later();
-        const used = await page.evaluate(() => localStorage["used"] as string);
+        const used = await lastUse();
         const answered = page.waitForResponse(prompts);
         await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
         await (await answered).finished();
         await cancelled();
-        if (url === account) assert.equal(await page.evaluate(() => localStorage["used"] as string), used, "asking for a prompt is use");
+        if (url === account) assert.equal(await lastUse(), used, "asking for a prompt is use");
       },
     };
     // Only between pages, since a new size ends the motion from one to the next, which is reported as an error.
@@ -547,12 +549,15 @@ try {
   await theirs.send("WebAuthn.addVirtualAuthenticator", { options: internal });
   await guest.goto(invitation ?? "");
   await guest.waitForSelector("text=Hello, Grace Hopper");
+  assert.equal(await lastUse(guest), undefined, "opening a link is use");
   await guest.click("text=Create your passkey");
   await guest.fill("dialog input", "Desk");
   await guest.press("dialog input", "Enter");
   await guest.waitForSelector("text=Tell your admin now");
+  const made = await lastUse(guest);
   assert.deepEqual(approve(), [`New passkey for "Grace Hopper", account "2"`]);
-  await guest.waitForSelector("text=Go to your account");
+  await guest.waitForSelector("text=Go to your account"); // once the page has asked again
+  assert.equal(await lastUse(guest), made, "waiting for approval is use");
 
   // They use an app of each server. They see its name, and the admin sees its ID first.
   for (const [issuer, id, name] of [[auth, "wiki", "Team handbook"], [auth2, "lab", "Test bench"]] as const) {
@@ -802,21 +807,25 @@ try {
     signOuts++;
     return route.fulfill({ json: {} });
   });
-  const lastUse = () => page.evaluate(() => localStorage["used"] as string);
-  /** Has an answer that was held come now, and fails if it changes anything on the sign-in page. */
-  const comesLate = async (what: string, path: string, go: () => void) => {
-    const before = await lastUse();
+  /** Has an answer that was held come now, and leaves the page time for it. */
+  const arrives = async (path: string, go: () => void) => {
     const answer = page.waitForResponse(path);
     go();
     await (await answer).finished();
     await page.waitForTimeout(500);
+  };
+  /** Does that, and fails if it changes anything on the sign-in page. */
+  const comesLate = async (what: string, path: string, go: () => void) => {
+    const before = await lastUse();
+    await arrives(path, go);
     assert(await page.isVisible("text=Use a signed line"), `${what} brings the portal back`);
     assert.equal(await page.locator("dialog").count(), 0, `${what} opens a dialog`);
+    assert.equal(await page.textContent(".status"), "", `${what} says something`);
     assert.equal(await lastUse(), before, `${what} is use`);
   };
   /** Has the portal find that something changed, and reload itself. Returns what lets the answer go. */
-  const reloads = async () => {
-    const { go, route } = hold();
+  const reloads = async (answer?: (route: Route) => Promise<void>) => {
+    const { go, route } = hold(answer);
     await page.route("**/api/portal?alone=true", route, { times: 1 });
     await page.route("**/api/status", async (route) => {
       const response = await route.fetch();
@@ -836,34 +845,65 @@ try {
   await page.click("button:text-is('End') >> nth=0");
   await page.waitForSelector("#newer", { state: "detached" });
   await mark();
-  const older = page.waitForResponse("**/api/portal?alone=true");
-  outrun();
-  await (await older).finished();
-  await page.waitForTimeout(500);
+  await arrives("**/api/portal?alone=true", outrun);
   assert.equal(await page.locator("#newer").count(), 1, "an older answer takes the place of a newer one");
   const reloaded = await reloads();
   await page.click("text=Sign out");
   await page.waitForSelector("text=Use a signed line");
   await comesLate("the portal's own reload", "**/api/portal?alone=true", reloaded);
-  for (const [label, path, answer] of [["End", "**/api/devices/end", (route: Route) => route.fulfill({ json: {} })], ["Rename", "**/api/confirm/ask", undefined]] as const) {
-    const { go, route } = hold(answer);
-    await page.route(path, route, { times: 1 });
-    await page.reload();
-    const asked = page.waitForRequest(path);
-    await page.click(`button:text-is('${label}') >> nth=0`);
-    await asked;
-    await page.clock.fastForward("15:10");
-    await page.waitForSelector("text=nothing happened here");
-    assert(!await page.evaluate(() => document.body.classList.contains("waiting")), "the sign-in page waits for the portal");
-    await comesLate(`"${label}"`, path, go);
+  // If that says that nobody is signed in, a dialog that was opened meanwhile goes too.
+  const nobody = await reloads((route) => route.fulfill({ json: {} }));
+  await page.click("button:text-is('Rename') >> nth=0");
+  await page.waitForSelector("dialog");
+  await comesLate("the end of the session", "**/api/portal?alone=true", nobody);
+  // The idle time ends what someone began before it, whether the timer has noticed or not, also if another tab was used since.
+  const done = (route: Route) => route.fulfill({ json: {} });
+  const fails = (route: Route) => route.fulfill({ status: 500, json: { detail: "Not now." } });
+  for (const [label, path, answer] of [["End", "**/api/devices/end", done], ["End", "**/api/devices/end", fails], ["Rename", "**/api/confirm/ask", undefined]] as const) {
+    for (const noticed of [true, false]) {
+      const { go, route } = hold(answer);
+      await page.route(path, route, { times: 1 });
+      await page.reload();
+      const asked = page.waitForRequest(path);
+      await page.click(`button:text-is('${label}') >> nth=0`);
+      await asked;
+      await page.evaluate(() => void (localStorage["used"] = String(Date.now())));
+      if (noticed) {
+        await page.clock.fastForward("15:10");
+        await page.waitForSelector("text=nothing happened here");
+        assert(!await page.evaluate(() => document.body.classList.contains("waiting")), "the sign-in page waits for the portal");
+      } else await later(16);
+      await comesLate(`"${label}"${answer === fails ? ", which failed," : ""}${noticed ? "" : " before the timer"}`, path, go);
+      if (answer === fails) assert(problems.pop()?.includes("500"));
+    }
   }
-  // Nor does one that comes after that time, but before the timer has noticed.
+  // Nor does a sign-out take the place of the next sign-in.
+  const { go: signedOut, route: slowly } = hold(done);
+  await page.route(stays, slowly, { times: 1 });
+  await page.reload();
+  await page.click("text=Sign out");
+  await page.evaluate(() => {
+    localStorage["used"] = "0"; // and not by the clock, which would end the wait for the answer too
+    document.dispatchEvent(new Event("visibilitychange"));
+    localStorage["used"] = String(Date.now() + 3_600_000); // as by a clock that was wrong
+  });
+  await page.click("text=Use your passkey");
+  await page.waitForSelector("text=Sign out");
+  assert(await page.evaluate(() => Number(localStorage["used"]) <= Date.now()), "a time to come is use");
+  await arrives(stays, signedOut);
+  assert(await page.isVisible("text=Sign out"), "an earlier sign-out takes the place of the portal");
+  // Nor does what the page asks by itself show anything after that time, before the timer has noticed.
+  const { go: polled, route: poll } = hold();
+  await page.route("**/api/status", poll, { times: 1 });
+  const polls = page.waitForRequest("**/api/status");
+  await page.reload();
+  await polls;
+  await page.waitForSelector("text=Sign out");
+  await later(16);
+  await comesLate("the servers' state", "**/api/status", polled);
   const unnoticed = await reloads();
   signOuts = 0;
-  await page.evaluate(() => {
-    const { now } = Date;
-    Date.now = () => now() + 16 * 60_000;
-  });
+  await later(16);
   await comesLate("a reload after the idle time", "**/api/portal?alone=true", unnoticed);
   await page.waitForSelector("text=nothing happened here");
   await page.clock.fastForward("00:11");

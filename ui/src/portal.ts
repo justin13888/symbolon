@@ -9,17 +9,26 @@ type Session = Schemas["Session"];
 /** How often this page has left the portal for its sign-in page. */
 let left = 0;
 
-/** Waits for what the portal began. Once the portal has been left, that never ends, so nothing goes on from it. */
+/** Leaves the portal if it's open and idle, which nothing else may have noticed yet. */
+let notice = () => {};
+
+/** Waits for what the portal began. Once the portal has been left, or is idle, that never ends, so nothing goes on from it. */
 function here<T>(begun: Promise<T>) {
   const before = left;
-  return begun.finally(() => before === left || new Promise(() => {}));
+  return begun.finally(() => {
+    notice();
+    return before === left || new Promise(() => {});
+  });
 }
 
-/** Returns a call's answer while the portal is there, or throws what went wrong. It's use, unless the page called by itself. Every tab is one session, so they share when that was. */
-async function ok<T>(call: Parameters<typeof result<T>>[0], use = true) {
-  const answer = await here(result(call));
-  if (use) localStorage["used"] = String(Date.now());
-  return answer;
+/** Returns a call's answer while the portal is there, or throws what went wrong. An answered call is use from when it began, unless the page called by itself. Every tab is one session, so they share when that was. */
+function ok<T>(call: Parameters<typeof result<T>>[0], use = true) {
+  const [before, began] = [left, Date.now()];
+  return here(result(call).then((answer) => {
+    const last = Number(localStorage["used"]); // another tab's may be later, but not later than now
+    if (use && before === left) localStorage["used"] = String(last > began && last <= Date.now() ? last : began);
+    return answer;
+  }));
 }
 
 /** Fetches the prompt for a passkey that confirms exactly this action and target. */
@@ -81,6 +90,7 @@ function servers() {
 function signInPage(lead = "Passkeys, sessions and profile") {
   watching?.abort();
   left++;
+  for (const dialog of document.querySelectorAll("dialog")) dialog.close();
   document.body.classList.remove("waiting"); // for what never ends now
   const use = passkeyButton("Use your passkey", "primary", () => result(api.POST("/api/sign-in/ask", limited())), async (answered) => {
     await signIn(answered);
@@ -101,13 +111,16 @@ function watch({ me, version }: Schemas["Portal"], update: (data?: Schemas["Stat
   const { signal } = (watching = new AbortController());
   /** Takes the portal off the page before asking the server anything, which may not answer. */
   const leaveIdle = async (signedIn: boolean) => {
-    document.querySelector("dialog")?.close();
     await signInPage("You were signed out, since nothing happened here for a while.");
     if (signedIn) await signOut(me).catch(() => {}); // the server does the same by itself
   };
+  notice = () => {
+    if (!signal.aborted && !(Date.now() - Number(localStorage["used"]) < idle)) void leaveIdle(true); // also if that's gone
+  };
   const check = async () => {
-    if (!(Date.now() - Number(localStorage["used"]) < idle)) return leaveIdle(true); // also if that's gone
-    const { data, response } = await api.GET("/api/status", { signal });
+    notice();
+    if (signal.aborted) return;
+    const { data, response } = await here(api.GET("/api/status", { signal }));
     if (signal.aborted) return;
     if (response.status === 401) return leaveIdle(false);
     update(data);
@@ -508,11 +521,11 @@ export async function linePage() {
 /** The page that a link opens, where someone makes a passkey and waits for its approval. */
 export async function joinPage() {
   const invite = location.hash.slice(1);
-  const look = () => ok(api.POST("/api/invites/look", { body: { invite } }));
+  const look = () => ok(api.POST("/api/invites/look", { body: { invite } }), false);
   /** Shows how far it has got, and asks again while it waits. */
   const show = async ({ name, state, left, request }: Schemas["InviteState"]): Promise<void> => {
     if (state === "open") {
-      const creation = await ok(api.POST("/api/invites/begin", { body: { invite } }));
+      const creation = await ok(api.POST("/api/invites/begin", { body: { invite } }), false);
       const make = button("Create your passkey", "primary", async () => {
         const made = await ask({ title: "Create your passkey", text: "Name it after where you keep it. A password manager or key that has one of your passkeys may replace it.", accept: "Create", name: "" },
           async (label) => ({ ...(await createPasskey(creation)), name: label }));
