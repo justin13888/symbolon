@@ -438,6 +438,9 @@ func (s *Server) inviteByLine(ctx context.Context, l *facts.Line) (*LineResult, 
 	if who, err = s.person(ctx, who.ID); err != nil {
 		return nil, err
 	}
+	if err := s.note(ctx, l); err != nil {
+		return nil, err
+	}
 	if err := s.Store.NewInvite(ctx, who.ID, l.Replace, l.ID, time.UnixMilli(l.Expires)); errors.Is(err, store.ErrUsed) {
 		return nil, s.badLine(ctx, err)
 	} else if err != nil {

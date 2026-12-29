@@ -142,6 +142,9 @@ func (s *Service) Add(ctx context.Context, browser string, by store.Permit, id, 
 	if err != nil {
 		return "", err
 	}
+	if by.Invite != "" {
+		telemetry.Note(ctx, "person", ceremony.Person, "purpose", facts.Invite)
+	}
 	parsed, err := withoutAttestation(answer)
 	if err != nil {
 		return "", refused(ctx, unreadable, err)

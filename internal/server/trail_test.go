@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -49,6 +51,58 @@ func (s *site) trail(t *testing.T, from int64) (all []trail.Entry) {
 		t.Fatalf("the trail: %v, %q", err, bad)
 	}
 	return all
+}
+
+// cause returns who caused an entry, in the words of trail.md. It goes by what a request proves alone, and not by how the trail counts it.
+func cause(e trail.Entry) string {
+	switch {
+	case e.By+e.Secret+e.Key != "" && (slices.Contains([]string{"code_replayed", "refresh_reused", "proof_replayed"}, e.Event) || e.Reason == "assertion_replayed"):
+		return "copy"
+	case e.By != "" && e.App != "":
+		return "app"
+	case e.By != "" && e.By != e.Person && e.By != "idle":
+		return "admin"
+	case e.Secret+e.Key != "":
+		return "machine"
+	case e.Event == "sign_in_failed" && e.Reason == "blocked" && e.Session == "":
+		return "passkey"
+	case e.Session != "":
+		return "session"
+	case e.Peer != "":
+		return "server"
+	case e.Event == "line_used" || e.Change != "":
+		return "line"
+	case e.Person != "" && (e.Event == "change_asked" || e.Purpose == "invite"):
+		return "link"
+	case e.Client == "": // which most of these tests leave out too
+		return "(itself|stranger)"
+	}
+	return "stranger"
+}
+
+// causes fails if anyone caused an event here that trail.md doesn't say can. Every test of a server ends with it, so the document, and the tests of
+// the limits that go by it, are held against all that the tests do.
+func (s *Server) causes(t *testing.T) {
+	t.Helper()
+	text, err := os.ReadFile("../../docs/trail.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.write(context.Background(), true)
+	_, _ = s.store.Trail(context.Background(), func(one string) error { // some tests break the database
+		var e trail.Entry
+		if err := json.Unmarshal([]byte(one), &e); err != nil || e.Times > 0 { // which has only what they have in common
+			return err
+		}
+		who := cause(e)
+		if who == "session" { // which a passkey began, and nothing in an entry says if it was used again
+			who = "(session|passkey)"
+		}
+		if !regexp.MustCompile("(?m)^\\| [^|]*`" + e.Event + "`[^|]*\\|.*\\| ([a-z]+, )*" + who + "(, [a-z]+)* \\|$").Match(text) {
+			t.Errorf("trail.md doesn't say that this is by %s: %s", who, one)
+		}
+		return nil
+	})
 }
 
 // next returns the number that the trail's next entry gets.
@@ -465,6 +519,108 @@ func TestTrailOfAMachine(t *testing.T) {
 		t.Errorf("got %+v", e)
 	}
 	if e := find(t, all, "machine_refused", func(e trail.Entry) bool { return e.Secret != "" }); e.Person != "3" || e.Secret != name || e.Client != thief || e.Reason != "from_another_address" {
+		t.Errorf("got %+v", e)
+	}
+}
+
+// An app that proved itself is no stranger, also when its request is about nobody. Neither what strangers try, nor a copy of what it used, leaves
+// such a refusal without its name and place. The same goes for whoever has a link.
+func TestProvenIsNoStranger(t *testing.T) {
+	s, b, _ := signedIn(t)
+	from := func(address, agent string) http.RoundTripper {
+		return trip(func(r *http.Request) (*http.Response, error) {
+			r.RemoteAddr = address + ":1"
+			r.Header.Set("User-Agent", agent)
+			return s.RoundTrip(r)
+		})
+	}
+	invite := b.invite("ben@example.com", false)
+	used := asLedger(t)
+	since := s.next(t)
+	postForm(t, from(owner, "Ledger/1.0"), "/oauth/introspect", nil, append(used, "token", "x")...) // so that the next is only from elsewhere
+	for i := range 40 {
+		at := from(fmt.Sprintf("[2001:db8:%x::1]", i), rand.Text())
+		postForm(t, at, "/oauth/introspect", nil, "client_id", "ledger", "client_secret", rand.Text(), "token", "x")
+		postForm(t, at, "/oauth/introspect", nil, append(used, "token", "x")...)
+		newBrowser(t, s.Server).post(testkit.Issuer+"/api/sign-in", fields{"id": rand.Text(), "answer": fields{}}, nil)
+	}
+	postForm(t, from(thief, "Ledger/2.0"), "/oauth/introspect", nil, append(asLedger(t), "token", "x")...)
+	postForm(t, from(thief, "Notes/2.0"), "/oauth/par", nil, "client_id", "notes", "client_secret", testkit.Secret, "redirect_uri", "https://other.example.com/")
+	other := s.elsewhere(t, thief, stolen)
+	var p prompt
+	other.visit(testkit.Portal + "/join")
+	other.post(testkit.Portal+"/api/invites/begin", fields{"invite": invite}, &p)
+	if status := other.post(testkit.Portal+"/api/invites/add", fields{"invite": invite, "name": "x", "id": p.ID, "answer": fields{}}, nil); status != http.StatusForbidden {
+		t.Errorf("a passkey that isn't one: %d", status)
+	}
+	all := s.trail(t, since)
+	for app, reason := range map[string]string{"ledger": "token_ended", "notes": "invalid_request"} {
+		if e := find(t, all, "app_request_refused", func(e trail.Entry) bool { return e.By == app && e.Client == thief }); e.App != app || e.Reason != reason || e.Person != "" {
+			t.Errorf("got %+v", e)
+		}
+	}
+	if e := find(t, all, "sign_in_failed", func(e trail.Entry) bool { return e.Client == thief }); e.Person != "2" || e.Purpose != "invite" || e.Reason != "unreadable" {
+		t.Errorf("got %+v", e)
+	}
+	replayed := 0
+	for _, e := range all {
+		if e.Event == "proof_replayed" && e.By == "ledger" {
+			replayed += max(e.Times, 1)
+		}
+	}
+	if replayed != 40 {
+		t.Errorf("%d of 40 copies are counted", replayed)
+	}
+}
+
+// Whoever has a signed line can bring it again and again while it's valid. What's approved for that account next is there all the same, whole.
+func TestTrailOfALineBroughtAgain(t *testing.T) {
+	s := start(t)
+	ben := testkit.Accounts()[1]
+	ben.Name = "Benjamin"
+	line := testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &ben}).Text
+	b := newBrowser(t, s.Server)
+	from := s.next(t) // before, since reading the trail forgets what was listed
+	b.invite("ben@example.com", false)
+	for i := range 40 {
+		again := s.elsewhere(t, fmt.Sprintf("[2001:db8:%x::1]", i), rand.Text())
+		if status := again.paste(line); status != http.StatusOK {
+			t.Fatalf("the line: %d", status)
+		}
+	}
+	b.invite("ben@example.com", true)
+	ben.Name = "Benedict"
+	s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &ben})
+	all := s.trail(t, from)
+	for _, event := range []string{"line_used", "account_saved"} {
+		e := find(t, all, event, func(e trail.Entry) bool { return strings.Contains(e.Is, "Benedict") })
+		if e.Person != "2" || e.Was != `name: "Benjamin"` || e.Is != `name: "Benedict"` || e.Change == "" || e.Times != 0 {
+			t.Errorf("got %+v", e)
+		}
+	}
+	if links := slices.DeleteFunc(all, func(e trail.Entry) bool { return e.Purpose != "invite" || e.Person != "2" || e.Times != 0 }); len(links) != 2 || links[0].Change == links[1].Change {
+		t.Errorf("not both links: %s", listing(links))
+	}
+}
+
+// What a machine is refused once it has proved itself has its name, also if what it signed was used before.
+func TestTrailOfARefusedMachine(t *testing.T) {
+	s := signs(t)
+	from := s.next(t)
+	signed := asserting(t, machineKey)
+	for range 2 {
+		s.call(t, "/oauth/revoke", nil, append(signed, "token", "x")...)
+	}
+	if e := find(t, s.trail(t, from), "proof_replayed", always); e.Person != "3" || e.Key == "" {
+		t.Errorf("got %+v", e)
+	}
+	s = start(t)
+	if err := s.store.Block(t.Context(), "3"); err != nil {
+		t.Fatal(err)
+	}
+	from = s.next(t)
+	s.machine(t, "backup", testkit.Secret, "notes")
+	if e := find(t, s.trail(t, from), "app_request_refused", always); e.Person != "3" || e.Secret == "" || e.App != "notes" {
 		t.Errorf("got %+v", e)
 	}
 }
@@ -1061,7 +1217,7 @@ func TestHistoryInThePortal(t *testing.T) {
 		t.Errorf("got %+v", e)
 	}
 
-	if _, err := s.store.Record(t.Context(), slices.Repeat([]trail.Entry{{ID: "x", Event: "signed_in", Person: "2"}}, 250), 1000); err != nil {
+	if _, err := s.store.Record(t.Context(), slices.Repeat([]trail.Entry{{ID: "x", Event: "signed_in", Person: "2", Session: "s"}}, 250), 1000); err != nil {
 		t.Fatal(err)
 	}
 	seen, before := map[int64]bool{}, int64(0)

@@ -203,7 +203,7 @@ func TestRepeatsNameTheFirst(t *testing.T) {
 func TestFloodHidesNothingNew(t *testing.T) {
 	next := func(event string) Entry {
 		e := at(event, "2", "s1", rand.Text())
-		e.Device, e.App, e.SID, e.Target, e.Request, e.Redirect, e.Change, e.Was, e.Is = "d1", "notes", "x1", "t1", rand.Text(), rand.Text(), rand.Text(), rand.Text(), rand.Text()
+		e.Device, e.App, e.SID, e.Target, e.Request, e.Redirect, e.Was, e.Is = "d1", "notes", "x1", "t1", rand.Text(), rand.Text(), rand.Text(), rand.Text()
 		e.ID = e.Request
 		return e
 	}
@@ -214,7 +214,7 @@ func TestFloodHidesNothingNew(t *testing.T) {
 		"address":     func(e *Entry) { e.Client = "192.0.2.2" },
 		"network":     func(e *Entry) { e.Client = "2001:db8:2::1" },
 		"target":      func(e *Entry) { e.Target = "t2" },
-		"person":      func(e *Entry) { e.Person, e.By = "3", "2" },
+		"person":      func(e *Entry) { e.Person, e.By, e.App = "3", "2", "" },
 		"passkey":     func(e *Entry) { e.Passkey = "p2" },
 		"other event": func(e *Entry) { e.Event = "session_ended" },
 	} {
@@ -255,7 +255,7 @@ func TestFloodHidesNothingNew(t *testing.T) {
 			case "sign_in_failed":
 				e.Passkey = rand.Text()
 			case "change_asked":
-				e.App, e.Person, e.By = "", rand.Text(), "2"
+				e.App, e.Person, e.By, e.Change = "", rand.Text(), "2", rand.Text()
 			case "app_refused":
 				e.App = rand.Text()
 			}
@@ -263,11 +263,13 @@ func TestFloodHidesNothingNew(t *testing.T) {
 		}
 		l.Add(at("sign_in_failed", rand.Text(), "", rand.Text())) // and a stranger
 	}
-	if e := next("app_opened"); l.Add(e) != e.ID {
-		t.Error("what's made up hides what an app was opened with")
+	for range 2 { // the second is only new in its details
+		if e := next("app_opened"); l.Add(e) != e.ID {
+			t.Error("what's made up hides what an app was opened with")
+		}
 	}
 	known := next("change_asked")
-	if known.App, known.Person, known.By = "", "3", "2"; l.Add(known) != known.ID {
+	if known.App, known.Person, known.By, known.Change = "", "3", "2", "c"; l.Add(known) != known.ID {
 		t.Error("people who are made up hide one who isn't")
 	}
 
@@ -377,24 +379,29 @@ func day(person string, day, slot int) (all []Entry) {
 	return all
 }
 
-// causes is who can cause each event: whoever has a session or also the passkey, an admin with someone else's account, an app, a machine, another
-// server, who has a signed line or a link, a stranger, or this server by itself. Whoever adds an event has to say so here.
-var causes = map[string]string{
-	"passkey_asked": "session stranger", "signed_in": "passkey", "sign_in_failed": "session stranger", "sign_in_canceled": "stranger",
-	"app_opened": "session app machine", "app_refused": "session app machine", "portal_used": "session", "device_joined": "passkey",
-	"session_ended": "session admin app server", "session_closed": "passkey", "logout_taken": "app", "logout_missed": "app",
-	"token_issued": "app", "token_renewed": "app", "token_used": "app", "token_revoked": "app machine", "code_replayed": "app", "refresh_reused": "app",
-	"app_request_refused": "app machine stranger", "proof_replayed": "app machine stranger", "machine_refused": "machine stranger", "machine_unknown": "stranger",
-	"change_asked": "session admin link", "change_canceled": "session admin", "person_blocked": "admin", "person_unblocked": "line",
-	"account_saved": "line", "account_removed": "line", "passkey_added": "line", "passkey_removed": "passkey", "passkey_renamed": "passkey",
-	"device_renamed": "passkey", "line_used": "line", "line_refused": "stranger", "line_malformed": "stranger", "approver_refused": "stranger",
-	"peer_refused": "server stranger", "peer_failed": "server", "peer_outdated": "server", "internal_error": "session app stranger",
-	"server_started": "itself", "server_stopped": "itself", "trail_failed": "itself", OlderVersion: "itself", Shortened: "itself", Full: "itself", Missed: "itself",
-}
+// causes is who can cause each event, as trail.md says. The server's tests hold what they see against it.
+var causes = func() map[string]string {
+	text, err := os.ReadFile("../../docs/trail.md")
+	if err != nil {
+		panic(err)
+	}
+	all := map[string]string{}
+	_, events, _ := strings.Cut(string(text), "\n## Events\n")
+	for _, row := range regexp.MustCompile("(?m)^\\| (`[a-z_`, ]+) \\|.*\\| ([a-z, ]+) \\|$").FindAllStringSubmatch(events, -1) {
+		for _, event := range strings.Split(strings.ReplaceAll(row[1], "`", ""), ", ") {
+			all[event] = strings.ReplaceAll(row[2], ",", "")
+		}
+	}
+	return all
+}()
 
-// by returns the events that someone can cause, such as "session", or an app or server with a name of its own: "app 1".
+// by returns the events that someone can cause, such as "session", or an app or server with a name of its own: "app 1". "app 1 alone" is what that
+// one does about nobody.
 func by(who string) (events []string) {
 	for event, all := range causes {
+		if strings.HasSuffix(who, "alone") && event != "app_request_refused" && event != "proof_replayed" {
+			continue
+		}
 		if slices.Contains(strings.Fields(all), strings.Fields(who)[0]) {
 			events = append(events, event)
 		}
@@ -414,6 +421,11 @@ func caused(who, event, person string) Entry {
 		e.By = "admin"
 	case "app":
 		e.App, e.By, e.SID = who, who, "sid"
+	case "copy": // of what such an app has, or a machine's
+		e.App = strings.Replace(who, "copy", "app", 1)
+		if e.By, e.Reason = e.App, "proof_wrong_key"; event == "machine_refused" {
+			e.Person, e.Session, e.App, e.By, e.Secret, e.Reason = "3", "", "", "", "secret", "assertion_replayed"
+		}
 	case "machine":
 		e.Person, e.Session, e.App, e.Secret = "3", "", "0", "secret"
 	case "server":
@@ -423,9 +435,12 @@ func caused(who, event, person string) Entry {
 	case "line":
 		e.Session, e.Change = "", "change"
 	case "link":
-		e.Session = ""
+		e.Session, e.Purpose = "", "invite"
 	case "stranger":
 		e.Person, e.Session = map[string]string{"machine_refused": "3"}[event], "" // whose name they give
+	}
+	if strings.HasSuffix(who, "alone") && e.By != "" { // about nobody, such as a token that has ended
+		e.Person, e.Session, e.SID = "", "", ""
 	}
 	return e
 }
@@ -457,7 +472,7 @@ func TestEveryoneUsesUpOnlyTheirOwn(t *testing.T) {
 		}
 	}
 	// Whoever has the passkey is the person of the session too, so those two share.
-	everyone := []string{"session", "passkey", "admin", "app 1", "app 2", "machine", "server 1", "server 2", "line", "link", "stranger"}
+	everyone := []string{"session", "passkey", "admin", "app 1", "app 2", "app 3 alone", "copy 1", "copy 3 alone", "machine", "server 1", "server 2", "line", "link", "stranger"}
 	for _, flooder := range everyone {
 		var flooded Log
 		most := sessions
@@ -506,33 +521,104 @@ func TestEveryoneUsesUpOnlyTheirOwn(t *testing.T) {
 	}
 }
 
-// What was approved for one account shows whole, for as many changes a day as a person has room for.
+// What was approved for one account shows whole, however often a line is brought again.
 func TestApprovedShows(t *testing.T) {
 	var l Log
-	for i := range made {
-		for _, event := range []string{"line_used", "account_saved"} {
-			e := caused("line", event, "1")
-			if e.Change = fmt.Sprint(i); l.Add(e) != e.ID {
-				t.Fatalf("%s of change %d is only counted", event, i)
+	for change := range 2 * made {
+		for again := range 40 {
+			for _, event := range []string{"line_used", "account_saved"} {
+				e := caused("line", event, "1")
+				if e.Change = fmt.Sprint(change); again == 0 {
+					e.Was, e.Is = "name: \"A\"", "name: \"B\""
+				}
+				e.Client, e.Agent = fmt.Sprintf("2001:db8:%x::1", again), rand.Text()
+				if l.Add(e) != e.ID && again == 0 {
+					t.Fatalf("%s of change %d is only counted", event, change)
+				}
 			}
 		}
 	}
+	if listed := len(l.Take(false)); listed > 2*2*2*made+3*few+fewSessions {
+		t.Errorf("%d entries", listed)
+	}
 }
 
-// Whoever has a session or the passkey can also have each app that they open do all that it can. That's five apps here.
+// Whoever has a session or the passkey can also have each app that they open do all that it can, and what a copy of its tokens can. That's five
+// apps here.
 var (
-	bySession = []string{"session", "app 0", "app 1", "app 2", "app 3", "app 4"}
+	apps      = []string{"0", "1", "2", "3", "4"}
+	bySession = []string{"session", "app 0", "app 1", "app 2", "app 3", "app 4", "copy 0", "copy 1", "copy 2", "copy 3", "copy 4"}
 	byPasskey = append([]string{"passkey"}, bySession...)
 )
 
-// flood does all that some can to be listed, and each thing twice so that it's repeated too. It's new in one way at a time, since it's listed once
-// for all of them. An admin's session does all that it can to so many accounts.
+// listed returns what a constant of that type, or of any, may be in a file.
+func listed(file, kind string) (all []string) {
+	text, err := os.ReadFile("../" + file)
+	if err != nil {
+		panic(err)
+	}
+	for _, one := range regexp.MustCompile(`(?m)^\t\w+ +`+kind+` *= "([a-z_-]+)"`).FindAllStringSubmatch(string(text), -1) {
+		all = append(all, one[1])
+	}
+	if len(all) < 5 {
+		panic(file + " has only " + fmt.Sprint(all))
+	}
+	return all
+}
+
+// Every reason and purpose that there is, by who can cause it.
+var (
+	confirmed      = listed("web/portal.go", "")
+	passkeyReasons = append(listed("passkey/passkey.go", ""), "another_account")
+	machineReasons = append(listed("provider/machine.go", ""), "assertion_replayed")
+	// provenReasons are what an app that proved itself is refused for, or whoever has a token of its.
+	provenReasons = slices.DeleteFunc(listed("provider/usage.go", "reason"), func(reason string) bool {
+		return slices.Contains([]string{
+			"wrong_credentials", "two_methods", "assertion_malformed", "assertion_wrong_key", "assertion_claims", "assertion_time", "assertion_replayed",
+			"repeated_parameter", "not_pushed", "pushed_request_ended", // which are strangers'
+			"proof_replayed", // which has an event of its own
+			"no_pkce",        // which is about nobody
+		}, reason)
+	})
+)
+
+// kinds is what an event can be about, or be refused for, if that exists, by who causes it. Anything else can be made up.
+var kinds = map[string]struct{ apps, purposes, reasons []string }{
+	"session passkey_asked":       {purposes: confirmed},
+	"session sign_in_failed":      {purposes: confirmed, reasons: passkeyReasons},
+	"session app_opened":          {apps: apps},
+	"session app_refused":         {apps: apps},
+	"passkey signed_in":           {apps: append(apps, "")},
+	"passkey sign_in_failed":      {apps: append(apps, ""), reasons: []string{"blocked"}},
+	"admin change_asked":          {purposes: []string{"set-account", "remove-account", "unblock", "invite"}},
+	"admin change_canceled":       {purposes: []string{"set-account", "remove-account", "unblock"}},
+	"admin person_blocked":        {purposes: []string{"block"}},
+	"admin session_ended":         {purposes: []string{"end-session", "end-device"}},
+	"app token_used":              {apps: apps},
+	"app app_request_refused":     {reasons: provenReasons},
+	"copy app_request_refused":    {reasons: provenReasons},
+	"machine app_opened":          {apps: apps},
+	"machine app_refused":         {apps: apps},
+	"machine app_request_refused": {apps: apps, reasons: provenReasons},
+	"machine machine_refused":     {reasons: machineReasons},
+}
+
+// flood does all that some can to be listed, and each thing twice so that it's repeated too. First it's new in one way at a time, since it's listed
+// once for all of them, and then it's each thing that exists. An admin does all that they can to so many accounts.
 func flood(l *Log, person string, accounts int, all ...string) {
+	passkey := slices.Contains(all, "passkey")
 	for _, who := range all {
+		kind, _, _ := strings.Cut(who, " ")
 		for _, event := range by(who) {
+			if kind == "copy" && event == "machine_refused" || kind == "admin" && !passkey && slices.Contains([]string{"person_blocked", "session_ended"}, event) {
+				continue
+			}
 			add := func(count int, change func(e *Entry, i int)) {
 				for i := range count {
 					e := caused(who, event, person)
+					if kind == "admin" {
+						e.Person, e.By = "a0", person
+					}
 					e.Redirect = strings.Repeat("x", 170)
 					change(&e, i)
 					l.Add(e)
@@ -543,32 +629,47 @@ func flood(l *Log, person string, accounts int, all ...string) {
 			for _, way := range ways[:3] {
 				add(made, way.change)
 			}
+			about := kinds[kind+" "+event]
+			for _, app := range append(about.apps, "") {
+				for _, purpose := range append(about.purposes, "") {
+					for _, reason := range append(about.reasons, "") {
+						if app == "" && about.apps != nil && event != "signed_in" || purpose == "" && about.purposes != nil || reason == "" && about.reasons != nil ||
+							kind == "admin" && purpose == "invite" && !passkey {
+							continue
+						}
+						exists := func(e *Entry, i int) {
+							if e.Purpose, e.Reason = purpose, reason; about.apps != nil || kind == "session" {
+								e.App = app
+							}
+							if kind == "admin" {
+								e.Person = fmt.Sprint("a", i)
+							}
+							if reason == "blocked" {
+								e.Session = ""
+							}
+						}
+						add(map[bool]int{true: accounts, false: 1}[kind == "admin"], exists)
+						if event == "signed_in" {
+							add(1, func(e *Entry, i int) { exists(e, i); e.New, e.Portal = true, app == "" })
+						}
+						if all[0] == who && kind == "app" { // who can't make sessions, but each person has two devices
+							add(1, func(e *Entry, i int) { exists(e, i); e.Session = "s2" })
+						}
+					}
+				}
+			}
 			switch {
-			case who == "session":
-				add(5, func(e *Entry, i int) { e.App = fmt.Sprint(i) })
+			case event == "portal_used":
+				add(accounts, func(e *Entry, i int) { e.App, e.Purpose, e.Target = "", "history", fmt.Sprint("a", i) })
 			case event == "signed_in": // with real sessions, each of which they end
 				add(sessions, ways[3].change)
 				add(sessions, func(e *Entry, _ int) { e.Event, e.Target = "session_ended", rand.Text() })
-			case event == "token_issued" && all[0] == "passkey": // in each of those
+			case event == "token_issued" && passkey: // in each of those
 				add(fewSessions, ways[3].change)
-			}
-			for _, purpose := range map[string][]string{"portal_used": {"history"}, "change_asked": purposes, "change_canceled": purposes}[event] {
-				if who == "session" {
-					add(accounts, func(e *Entry, i int) {
-						if e.App, e.Purpose = "", purpose; purpose == "history" {
-							e.Target = fmt.Sprint("a", i)
-						} else {
-							e.Person, e.By = fmt.Sprint("a", i), person
-						}
-					})
-				}
 			}
 		}
 	}
 }
-
-// purposes is what an admin's session can ask for without the passkey.
-var purposes = []string{"set-account", "remove-account", "unblock"}
 
 // says fails unless a document has the words.
 func says(t *testing.T, document, format string, values ...any) {
@@ -603,21 +704,37 @@ func TestNobodyFillsItQuickly(t *testing.T) {
 		return listed / (days - warm)
 	}
 	const room = 500_000
-	hundreds := func(count int) string { return fmt.Sprintf("%d,%d00", (count+99)/1000, (count+99)/100%10) }
-	session, passkey, stranger, app := aDay(0, bySession...), aDay(0, byPasskey...), aDay(0, "stranger"), aDay(0, "app 0")
-	account := (aDay(100, bySession...) - session) / 100
-	t.Logf("a day: %d with a session, %d with a passkey, %d of strangers, %d by an app for each person, %d by an admin for each account", session, passkey, stranger, app, account)
+	hundreds := func(count int) string {
+		return strings.TrimPrefix(fmt.Sprintf("%d,%d00", (count+99)/1000, (count+99)/100%10), "0,")
+	}
+	session, passkey, stranger, machine := aDay(0, bySession...), aDay(0, byPasskey...), aDay(0, "stranger"), aDay(0, "machine")
+	app, alone := aDay(0, "app 0", "copy 0"), aDay(0, "app 0 alone", "copy 0 alone")
+	// admins returns that for an admin's, by how many accounts there are.
+	admins := func(all ...string) func(accounts int) int {
+		none, hundred := aDay(0, all...), aDay(100, all...)
+		return func(accounts int) int { return none + (hundred-none)*accounts/100 }
+	}
+	admin, adminPasskey := admins(append([]string{"admin"}, bySession...)...), admins(append([]string{"admin"}, byPasskey...)...)
+	account := admin(1) - admin(0)
+	t.Logf("a day: %d with a session, %d with a passkey, %d with a machine's key, %d of strangers, %d by an app for each person and %d for none", session, passkey, machine, stranger, app, alone)
+	t.Logf("an admin's with 100 accounts: %d with a session, %d with a passkey", admin(100), adminPasskey(100))
 	says(t, "trail.md", "| A stolen session | %d days, with %s a day |", room/session, hundreds(session))
 	says(t, "trail.md", "| A passkey | %d days, with %s a day |", room/passkey, hundreds(passkey))
+	says(t, "trail.md", "| A machine's secret or key | %d days, with %s a day |", room/machine, hundreds(machine))
 	says(t, "trail.md", "| Strangers | %d days for the first half", room/2/stranger)
-	says(t, "trail.md", "| %d days with 100 accounts, %d with 300 |", room/(session+100*account), room/(session+300*account))
-	says(t, "trail.md", "| %d days with 100 people, %d with 300 |", room/(100*app), room/(300*app))
+	says(t, "trail.md", "can't use the passkey | %d days with 100 accounts, %d with 300 |", room/admin(100), room/admin(300))
+	says(t, "trail.md", "| An admin's passkey | %d days with 100 accounts, %d with 300 |", room/adminPasskey(100), room/adminPasskey(300))
+	says(t, "trail.md", "| %d days with 100 people, %d with 300 |", room/(100*app+alone), room/(300*app+alone))
 	says(t, "trail.md", "about %d entries a day for each account", account)
 	says(t, "trail.md", "about %d for each person", app)
-	says(t, "goals.md", "in %d days with a passkey", room/passkey)
-	says(t, "goals.md", "in %d with an app that 100 people use", room/(100*app))
+	says(t, "goals.md", "in %d days with a passkey, in %d with an admin's if there are 100 accounts, and in %d with an app that 100 people use", room/passkey, room/adminPasskey(100), room/(100*app+alone))
+	for _, who := range []string{"line", "link", "server 1"} {
+		if one := aDay(0, who); one > app {
+			t.Errorf("%s adds %d a day for each person, and an app only %d", who, one, app)
+		}
+	}
 	says(t, "trail.md", "| %d a day. ", sessions)
-	says(t, "trail.md", "an admin's, about %d accounts", (sessions-len(by("session"))+1)/(1+2*len(purposes)))
+	says(t, "trail.md", "an admin's, about %d accounts", sessions/(1+2*3))
 	says(t, "trail.md", "%d a day for each event", made)
 	says(t, "trail.md", "| %d times that day |", few)
 	says(t, "trail.md", "| %d sessions that day |", fewSessions)

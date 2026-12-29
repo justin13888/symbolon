@@ -75,10 +75,8 @@ func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 		by, bad := p.machine(r)
 		if bad == nil && by.why == "" && by.assertion != nil {
 			var why reason
-			if used := p.useOnce(ctx, by.assertion.ID, by.assertion.Expires, by.assertion.Used); errors.As(used, &why) {
-				by.why = string(why)
-			} else {
-				bad = used
+			if bad = p.useOnce(ctx, by.assertion.ID, by.assertion.Expires, by.assertion.Used); errors.As(bad, &why) {
+				by.why, bad = string(why), nil
 			}
 		}
 		switch {

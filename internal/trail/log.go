@@ -75,22 +75,24 @@ func (e *Entry) signed() bool { return e.Event == "line_used" || e.Change != "" 
 // stranger reports whether whoever caused it had proved nothing, so that anyone can do it again and again. A machine's secret or key has a name
 // here only if it was the right one.
 func (e *Entry) stranger() bool {
-	proved := e.Client == "" || e.Session != "" || e.Peer != "" || e.Secret != "" || e.Key != "" || e.signed()
-	named := e.Event == "machine_refused" || e.Event == "sign_in_failed" && e.Reason != "blocked"
-	return !proved && (e.Person == "" || named)
+	named := e.Event == "machine_refused" || e.Event == "sign_in_failed" && e.Reason != "blocked" && e.Purpose != "invite" // as with a link
+	return e.Client != "" && e.Session+e.By+e.Peer+e.Secret+e.Key == "" && !e.signed() && (e.Person == "" || named)
 }
 
-// other returns whose limits an entry uses in a person's room, if it's neither theirs nor a stranger's: whoever causes something uses up only
+// other returns whose limits an entry uses in a room, if it's not those of the person or of strangers: whoever causes something uses up only
 // their own.
 func (e *Entry) other() string {
 	switch {
 	case e.signed():
 		return "a line"
+	case slices.Contains([]string{"code_replayed", "refresh_reused", "proof_replayed"}, e.Event),
+		e.Reason == "assertion_replayed", e.Reason == "token_type", strings.HasPrefix(e.Reason, "proof_"):
+		return "a copy from " + e.By // of something that was used before, or that lacks its key
 	case e.By != "" && e.App != "":
 		return "app " + e.By
 	case e.Peer != "" && e.By == "" && e.Session == "":
 		return "server " + e.Peer
-	case e.Event == "change_asked" && e.Session == "":
+	case e.Session+e.By == "" && (e.Event == "change_asked" || e.Event == "sign_in_failed" && e.Purpose == "invite"):
 		return "a link"
 	}
 	return ""
@@ -159,6 +161,9 @@ func (l *Log) parts(e Entry) ([]part, time.Duration) {
 			known.Person = ""
 		}
 	}
+	if e.signed() { // only the approver makes those, however often one is brought
+		known.Change, known.Was, known.Is = e.Change, e.Was, e.Is
+	}
 	session := known
 	session.Session, session.Device, session.SID = e.Session, e.Device, e.SID
 	if !e.Unknown && e.Event != "change_asked" { // which is for a passkey that isn't there yet
@@ -171,7 +176,7 @@ func (l *Log) parts(e Entry) ([]part, time.Duration) {
 	}
 	other := e.other()
 	details, ends, limit := made, sessions, other+" "+e.Event
-	if other != "" && !e.signed() { // all that was approved must show
+	if other != "" {
 		details, ends, limit = few, fewSessions, other
 	}
 	return []part{

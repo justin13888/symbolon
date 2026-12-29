@@ -38,7 +38,7 @@ func (p *Provider) machineToken(w http.ResponseWriter, r *http.Request) {
 		refuse(refusal(accessDenied, "audience must be the ID of an app this account may use"))
 		return
 	}
-	telemetry.Note(ctx, "person", by.ID, "app", app, by.kind, by.name)
+	telemetry.Note(ctx, "app", app)
 	out := tokens{Type: "Bearer", Lasts: int64(tokenLifetime / time.Second)}
 	access := store.MachineAccess{Account: by.ID, Credential: by.credential, App: app}
 	if by.assertion != nil {
@@ -119,6 +119,7 @@ func (p *Provider) machine(r *http.Request) (*caller, error) {
 		return by, nil
 	}
 	by.name, by.credential = secret.Name(), secret.Hash
+	telemetry.Note(r.Context(), "person", by.ID, by.kind, by.name)
 	switch {
 	case secret.Ended():
 		by.why = secretEnded
@@ -168,6 +169,7 @@ func (p *Provider) machineByAssertion(r *http.Request) (*caller, error) {
 		return by, nil
 	}
 	by.name, by.credential = by.Keys[signer].Name(), string(by.Keys[signer])
+	telemetry.Note(r.Context(), "person", by.ID, by.kind, by.name)
 	by.assertion = &store.Proof{ID: "machine assertion " + by.ID + " " + claims.ID, Expires: claims.Expires.Time(), Used: badAssertion(assertionReplayed, "already used")}
 	if !by.CallsFrom(telemetry.Client(r.Context())) {
 		by.why = fromElsewhere

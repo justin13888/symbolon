@@ -153,7 +153,7 @@ func TestLongSignaturesFit(t *testing.T) {
 		t.Errorf("userinfo: %d, %v", status, got)
 	}
 	// The one long thing that goes through the browser's address.
-	hint := sign(t, jose.EdDSA, s.config.SigningKey(jose.EdDSA).Signer, nil, fields{"iss": testkit.Issuer, "sub": "1", "aud": "notes", "exp": 1, "x": long})
+	hint := sign(t, jose.EdDSA, s.config.SigningKey(jose.EdDSA).Signer, nil, fields{"iss": testkit.Issuer, "sub": "1", "aud": "notes", "azp": "notes", "exp": 1, "x": long})
 	b.open(b.enter(s.push(t, nil, "id_token_hint", hint)), session)
 	if _, next, body := b.get(testkit.Issuer + "/end_session?id_token_hint=" + hint); next == nil {
 		t.Errorf("signing out: %s", body)

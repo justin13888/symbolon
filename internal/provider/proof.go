@@ -16,7 +16,6 @@ import (
 
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/store"
-	"github.com/justin13888/symbolon/internal/telemetry"
 )
 
 // proofAge is how old a proof may be. Someone who takes one before it gets here can use it for that long, and ahead on top if
@@ -96,7 +95,6 @@ func (p *Provider) use(ctx context.Context, app *config.App, sent *proof) error 
 	if sent == nil {
 		return nil
 	}
-	telemetry.Note(ctx, "app", app.ID)
 	if err := p.useOnce(ctx, sent.id, sent.expires, badProof(proofReplayed, "already used")); err != nil {
 		return err
 	}

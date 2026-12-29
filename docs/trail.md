@@ -46,7 +46,7 @@ checked if it was printed without a filter: its last line says where it must end
 | `secret`, `key` | The short name of a machine's, as in the logs |
 | `client`, `agent` | The address it came from, or with `times` maybe only its IPv6 network, and what the program there calls itself. For a token, that's the app's own server |
 | `peer` | Another server, or the one at the other end of a join |
-| `purpose`, `reason` | What a passkey or line was for, and why something was refused, as in [`symbolon_app_refusals_total`](deployment.md#what-is-really-used) |
+| `purpose`, `reason` | What a passkey, line or link was for, and why something was refused, as in [`symbolon_app_refusals_total`](deployment.md#what-is-really-used) |
 | `target` | The session, device, passkey or person that it was done to, or the server of a join. One that was only asked for isn't there, since it can be made up |
 | `change`, `was`, `is` | Names the change of an account, and what differs before and after |
 | `times`, `first`, `last` | It stands for so many more that weren't listed, alike in all that it has. `cause` is an entry like them |
@@ -58,36 +58,47 @@ checked if it was printed without a filter: its last line says where it must end
 
 Those with a CAEP or RISC name mean the same as [that event](https://openid.net/specs/openid-caep-1_0-final.html) of the OpenID Foundation's.
 
-| Event | Means | CAEP or RISC |
-| --- | --- | --- |
-| `passkey_asked` | A prompt was shown | |
-| `signed_in` | A passkey began a session | `session-established` |
-| `sign_in_failed` | An answer was refused: `prompt_gone`, `other_prompt`, `unreadable`, `unknown_passkey`, `wrong_answer`, `blocked` or `another_account`. Only for `blocked` is it proven whose account it was. Also for a passkey that should confirm something: `person` is then who is signed in, and `another_account` means that the passkey is right, but not theirs | |
-| `sign_in_canceled` | Someone went back to the app instead | |
-| `app_opened` | A session signed in to an app, or a machine got a token for it. With `by`, the app asked for that without a page | `session-presented` |
-| `app_refused` | Someone signed in, but may not use the app | |
-| `portal_used` | Someone opened the portal, or with `purpose` `history`, an admin read a history | `session-presented` |
-| `token_issued`, `token_renewed`, `token_used`, `token_revoked` | An app traded a code or refresh token, asked symbolon about a token, or gave its access up, or a machine did. Without asking, an app can use a token until it ends, and only the app knows | |
-| `app_request_refused` | An app's request, token or proof was refused | |
-| `code_replayed`, `refresh_reused`, `proof_replayed` | Something that works once came again | |
-| `machine_refused`, `machine_unknown` | Someone named a machine and didn't prove to be it, or named none. With `secret` or `key`, what they sent was right, but not for now, here or their address | |
-| `session_ended` | Someone asked for the end of a session, or of a device's or browser's | |
-| `device_joined` | Someone's passkey said that two devices are the [same browser](deployment.md#one-device-at-several-servers-beta). There's one at each end, and `peer` is the other | |
-| `session_closed` | A session is gone before its time, whatever ended it | `session-revoked` |
-| `everything_ended` | `symbolon end-sessions` ran | |
-| `logout_taken`, `logout_missed` | An app was told that a session ended, or never took it | |
-| `change_asked`, `change_canceled` | A change of an account, a passkey or a link was asked for, or withdrawn | |
-| `line_used`, `line_refused`, `line_malformed`, `approver_refused` | A signed line was entered or refused, or someone who isn't the approver asked as if | |
-| `account_saved` | An account was approved | `token-claims-change` |
-| `account_removed` | | `account-purged` |
-| `person_blocked`, `person_unblocked` | | `account-disabled`, `account-enabled` |
-| `passkey_added`, `passkey_removed`, `passkey_renamed` | | `credential-change` |
-| `device_renamed` | The names of devices are for their owner alone, so they aren't here | |
-| `peer_refused`, `peer_failed`, `peer_outdated` | As in [Monitoring](deployment.md#monitoring) | |
-| `internal_error` | A fault of this server's. The log says which | |
-| `server_started`, `server_stopped` | A start without a stop before it was a crash, which loses what waited to be written and what was only counted since | |
-| `older_version` | [A version without a trail](#beside-an-older-version) had the database, started, or changed an account | |
-| `trail_shortened`, `trail_full`, `trail_missed`, `trail_failed` | [What happened to the trail itself](#how-much-is-kept) | |
+**By** says who can cause it, and so whose [limits](#how-much-is-kept) it uses: whoever has the `session`, or also the `passkey`, an `admin` with someone else's account, an `app` that proved itself or whoever has a token of its, a `machine`, a `server`
+that proved itself, whoever brings a signed `line` or a `link` that works, a `stranger`, or this server `itself`. A `copy` is something that was used before or comes without its key, so whoever has it may not be the one it was made by.
+
+| Event | Means | CAEP or RISC | By |
+| --- | --- | --- | --- |
+| `passkey_asked` | A prompt was shown | | session, stranger |
+| `signed_in` | A passkey began a session | `session-established` | passkey |
+| `sign_in_failed` | An answer was refused: `prompt_gone`, `other_prompt`, `unreadable`, `unknown_passkey`, `wrong_answer`, `blocked` or `another_account`. Only for `blocked` is it proven whose account it was. Also for a passkey that should confirm something: `person` is then who is signed in, and `another_account` means that the passkey is right, but not theirs | | session, passkey, link, stranger |
+| `sign_in_canceled` | Someone went back to the app instead | | stranger |
+| `app_opened` | A session signed in to an app, or a machine got a token for it. With `by`, the app asked for that without a page | `session-presented` | session, app, machine |
+| `app_refused` | Someone signed in, but may not use the app | | session, app, machine |
+| `portal_used` | Someone opened the portal, or with `purpose` `history`, an admin read a history | `session-presented` | session |
+| `token_issued`, `token_renewed`, `token_used` | An app traded a code or refresh token, or asked symbolon about a token. Without asking, an app can use a token until it ends, and only the app knows | | app |
+| `token_revoked` | An app gave its access up, or a machine did | | app, machine |
+| `app_request_refused` | An app's request, token or proof was refused | | app, copy, machine, stranger |
+| `code_replayed`, `refresh_reused`, `proof_replayed` | Something that works once came again | | copy |
+| `machine_refused` | Someone named a machine and didn't prove to be it. With `secret` or `key`, what they sent was right, but not for now, here or their address | | machine, copy, stranger |
+| `machine_unknown` | They named none that there is | | stranger |
+| `session_ended` | Someone asked for the end of a session, or of a device's or browser's | | session, admin, app, server |
+| `device_joined` | Someone's passkey said that two devices are the [same browser](deployment.md#one-device-at-several-servers-beta). There's one at each end, and `peer` is the other | | passkey |
+| `session_closed` | A session is gone before its time, whatever ended it | `session-revoked` | passkey |
+| `everything_ended` | `symbolon end-sessions` ran | | itself |
+| `logout_taken`, `logout_missed` | An app was told that a session ended, or never took it | | app |
+| `change_asked` | A change of an account, a passkey or a link was asked for | | session, admin, link |
+| `change_canceled` | It was withdrawn | | session, admin |
+| `line_used` | A signed line was entered | | line |
+| `line_refused` | One wasn't, since it was used before, or isn't for now or here | | line, stranger |
+| `line_malformed`, `approver_refused` | What came is no signed line, or someone who isn't the approver asked as if | | stranger |
+| `account_saved` | An account was approved | `token-claims-change` | line |
+| `account_removed` | | `account-purged` | line |
+| `person_blocked` | | `account-disabled` | admin |
+| `person_unblocked` | | `account-enabled` | line |
+| `passkey_added` | | `credential-change` | line |
+| `passkey_removed`, `passkey_renamed` | | `credential-change` | passkey |
+| `device_renamed` | The names of devices are for their owner alone, so they aren't here | | passkey |
+| `peer_refused` | As in [Monitoring](deployment.md#monitoring) | | server, stranger |
+| `peer_failed`, `peer_outdated` | The same | | server |
+| `internal_error` | A fault of this server's. The log says which | | session, app, machine, line, stranger |
+| `server_started`, `server_stopped` | A start without a stop before it was a crash, which loses what waited to be written and what was only counted since | | itself |
+| `older_version` | [A version without a trail](#beside-an-older-version) had the database, started, or changed an account | | itself |
+| `trail_shortened`, `trail_full`, `trail_missed`, `trail_failed` | [What happened to the trail itself](#how-much-is-kept) | | itself |
 
 ## How much is kept
 
@@ -107,13 +118,20 @@ the room of another:
 | New is | Listed |
 | --- | --- |
 | The first time a day that someone does it at all, with this app and passkey, to this account or passkey | Always. There's only so much that exists |
-| The first time that a session does it, or that it's done to a session or device | 500 a day. One session has as many only with dozens of apps, or if it's an admin's, about 70 accounts |
+| The first time that a session does it, or that it's done to a session or device | 500 a day. One session has as many only with dozens of apps, or if it's an admin's, about 71 accounts |
 | The first time that it comes from a network | 30 a day for each event. For IPv6, a network is the first 48 bits of an address |
 | The first time that it comes with a browser | 30 a day for each event |
 | Any other difference, such as the request, the change, the hour if it isn't `token_used` or `token_renewed`, or an account, app or passkey that doesn't exist | 30 a day for each event |
 
-**A limit belongs to whoever causes the event.** What an app does with someone's token, or whoever has that token, uses up limits of that app with that person: 10 in place of 30, and 50 in place of 500, for all of its events together. So does
-what another server does, and whoever has a link. A signed line has limits of its own too, as large as a person's, so that what was approved shows. An app that signs in someone without a page counts as the app too.
+**A limit belongs to whoever causes the event.** What an app does with someone's token, or whoever has that token, uses up limits of that app with that person: 10 in place of 30, and 50 in place of 500, for all of its events together. An app that
+signs in someone without a page counts as the app too, also if it needn't push its requests and something else sent the browser. And what an app that proved itself does about nobody, such as asking about a token that has ended, uses up limits of that app alone. These have limits of their own too, just as small:
+
+- another server
+- whoever has a link that works
+- whoever brings a signed line, since anyone can. Each change that the approver signed is always listed all the same, and only the very same one again, on the same day, is counted
+- whoever has a copy of something that was used before, or that lacks its key: a code, a token, a proof, or what an app or machine proves itself with
+
+A copy that still works counts as the one it was made by, since nothing tells them apart.
 
 **Strangers** can cause 30 entries of each event an hour, all together. From half full on, only the first is listed.
 
@@ -129,20 +147,24 @@ A flood hides only what the same person or the same app with that person does, o
 | | From where, or with which browser, it did the same thing again | 30 networks that day, or 30 browsers. Any IPv6 range of /43 or larger has more than that, and many providers hand out larger ones |
 | | That a second stolen session of that person's did, from the same network and with the same browser, what it had already done that day | 30 times that day |
 | Whoever has a passkey | Which session and device did what that person had already done that day. Another app, account, passkey, network or browser still shows | About 125 sign-ins that day, each with an app and signing out. 500 of their entries are there |
-| An app, or whoever has a token of its | When, from where, with which program and by which request that app did the same thing again for the same person. Not what another app did, nor what the person did themselves | 10 times that day |
+| An app, or whoever has a token of its | When, from where, with which program and by which request that app did the same thing again for the same person, or for nobody. Not what another app did, nor what the person did themselves | 10 times that day |
 | | Which of the person's sessions that app did it for | 50 sessions that day |
+| Whoever has a signed line, or a copy of something that was used or lacks its key | When, from where and with which program such a one was brought again. Not what was approved, nor what the app, the machine or the person did | 10 times that day |
 
 **Nobody can fill it quickly.** If someone does all that they can every day, room for 500,000 lasts for:
 
 | Who | If there are 5 apps |
 | --- | --- |
-| A stolen session | 340 days, with 1,500 a day |
-| A stolen session of an admin's, who can ask for changes of every account and read its history | 174 days with 100 accounts, 88 with 300 |
-| A passkey | 138 days, with 3,700 a day |
-| One app that has tokens of everyone | 76 days with 100 people, 25 with 300 |
-| Strangers | 14 days for the first half, and they get little of the rest |
+| A stolen session | 250 days, with 2,000 a day |
+| A stolen session of an admin's, who can ask for changes of every account and read its history, but can't use the passkey | 147 days with 100 accounts, 80 with 300 |
+| A passkey | 122 days, with 4,100 a day |
+| An admin's passkey | 92 days with 100 accounts, 64 with 300 |
+| A machine's secret or key | 580 days, with 900 a day |
+| One app that has tokens of everyone, each on two devices | 24 days with 100 people, 8 with 300 |
+| Strangers | 15 days for the first half, and they get little of the rest |
 
-An admin's session adds about 14 entries a day for each account, and an app about 65 for each person. Several at once take less. So alert when `symbolon_trail_entries` grows by 1,000 a day more than a week before, as [Monitoring](deployment.md#monitoring) says.
+An admin's session adds about 14 entries a day for each account, and an app about 199 for each person. A line, a link or another server adds less than an app. Several at once take less time. So alert when `symbolon_trail_entries`
+grows by 1,000 a day more than a week before, as [Monitoring](deployment.md#monitoring) says.
 There's time to end the sessions, take the app out of the configuration, or raise `entries`.
 
 ## Beside an older version

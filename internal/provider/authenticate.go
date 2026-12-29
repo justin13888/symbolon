@@ -135,6 +135,7 @@ func (p *Provider) authenticate(r *http.Request) (*config.App, error) {
 		p.events.Use(authentications(app, "none", ""))
 		return app, nil
 	case !app.Public && subtle.ConstantTimeCompare(sum[:], app.SecretHash[:]) == 1:
+		telemetry.Note(r.Context(), "app", app.ID, "by", app.ID)
 		p.weaker(app, withSecret)
 		p.events.Use(authentications(app, "secret", ""))
 		return app, nil
@@ -221,7 +222,7 @@ func (p *Provider) appByAssertion(r *http.Request) (*config.App, error) {
 	if _, err := p.checkAssertion(r, token, claims, app.Keys); err != nil {
 		return nil, err
 	}
-	telemetry.Note(r.Context(), "app", app.ID)
+	telemetry.Note(r.Context(), "app", app.ID, "by", app.ID)
 	if err := p.useOnce(r.Context(), "assertion "+app.ID+" "+claims.ID, claims.Expires.Time(), badAssertion(assertionReplayed, "already used")); err != nil {
 		return nil, err
 	}
