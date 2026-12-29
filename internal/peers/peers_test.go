@@ -587,6 +587,7 @@ func TestMessageTakesLittleMemory(t *testing.T) {
 		"repeated apps":             `"sessions":[{` + many(`"apps":null,"apps":[""]`) + `}]`,
 		"names over the limit":      names(maxNames, 1, "", alone) + `,"":0`,
 		"names over it everywhere":  names(maxNames, 1<<13, "", nested) + `,"sessions":[{}]`,
+		"names over it far inside":  strings.Repeat(`"x":{`, 100) + names(maxNames, 100, "", alone) + strings.Repeat("}", 100),
 		"names that fill it":        names(maxSize-1000, 100, "", alone),
 		"names of signs do":         names(maxSize-1000, 100, signs, alone),
 		"names and things that do":  names(maxSize-200_000, 33, `\n`, alone) + `,"refusals":[` + upTo(`{}`, maxRefusals-1, maxSize) + `]`,
