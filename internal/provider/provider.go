@@ -245,7 +245,7 @@ func (p *Provider) Silent(w http.ResponseWriter, req *http.Request, r *Request, 
 			http.Redirect(w, req, next, http.StatusSeeOther)
 			return
 		case errors.Is(err, store.ErrNotFound):
-			continue // it ended just now
+			continue // the session has ended, so an older one may do; or the request or its pushed one is gone, and then none will
 		case !errors.Is(err, ErrNoAccess) && !errors.Is(err, ErrTooOld):
 			slog.ErrorContext(ctx, "silent sign-in", "error", err)
 		}
