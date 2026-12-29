@@ -2,7 +2,9 @@ package server
 
 import (
 	"bytes"
+	"crypto/rand"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -19,6 +21,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
 
 	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/testkit"
@@ -564,6 +568,33 @@ func TestSilentWhenTheDatabaseFails(t *testing.T) {
 				t.Errorf("logged: %s", out)
 			}
 		})
+	}
+}
+
+// A sign-in may get too old after it was chosen and before it answers. That's no fault, but it mustn't answer.
+func TestSilentWhenTheSignInGetsTooOld(t *testing.T) {
+	// SQLite calls this when Silent asks what the app opened, between its two looks at the age. A name works once per process.
+	var s *site
+	passed, later := false, "later_"+rand.Text()
+	sqlite.MustRegisterScalarFunction(later, 0, func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error) {
+		s.config.App("notes").Session, passed = 1, true // as if time had passed
+		return int64(1), nil
+	})
+	s = start(t)
+	ada, key := s.member(t, "ada@example.com")
+	_, session := ada.signIn(testkit.Issuer, key)
+	ada.open(ada.begin(), session)
+	s.write(t, "ALTER TABLE visits RENAME TO away; CREATE VIEW visits AS SELECT * FROM away WHERE "+later+"()")
+	out := logged(t)
+	_, next, _ := ada.get(testkit.Issuer + "/login?request=" + ada.begin("prompt", "none"))
+	if !passed {
+		t.Error("no time passed, so this tested nothing")
+	}
+	if next.Query().Get("error") != "login_required" {
+		t.Errorf("it answered: %v", next)
+	}
+	if strings.Contains(out.String(), `"msg":"silent sign-in"`) {
+		t.Errorf("logged: %s", out)
 	}
 }
 
