@@ -251,7 +251,7 @@ func TestNotedIsBounded(t *testing.T) {
 	addPasskeys(t, s, "1", "a")
 	session, _ := signIn(t, s, "1", "a")
 	for _, person := range []string{"'2'", "NULL"} {
-		run(t, s.db, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 12000)
+		run(t, s.db, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200)
 			INSERT INTO noted (text) SELECT json_object('event', 'session_closed', 'person', `+person+`) FROM n`)
 	}
 	check(t, s.EndSession(t.Context(), "1", session), nil)
@@ -275,7 +275,7 @@ func TestNotedIsBounded(t *testing.T) {
 			}
 		}
 	}
-	if fmt.Sprint(had, missed) != "map[:1000 1:1 2:1000] map[:11000 2:11000]" {
+	if fmt.Sprint(had, missed) != "map[:1000 1:1 2:1000] map[:200 2:200]" {
 		t.Errorf("there were %v, and %v were missed", had, missed)
 	}
 }

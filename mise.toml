@@ -52,8 +52,8 @@ run = "go test ./..."
 [tasks.race]
 description = "Run the tests with the race detector, which needs a C compiler"
 depends = ["ui"]
-# It takes several times the memory and the time, so the tests that limit those by little can't pass.
-run = "go test -race -skip '^(TestHostilePeerTakesNoMemory|TestManyRefusalsAreQuick)$' ./..."
+# It takes several times the memory and the time, so the tests that limit those by little can't pass. CI gives it 15 minutes.
+run = "go test -race -timeout 14m -skip '^(TestHostilePeerTakesNoMemory|TestManyRefusalsAreQuick)$' ./..."
 env = { CGO_ENABLED = "1" }
 
 [tasks.last-release]

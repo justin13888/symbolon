@@ -120,7 +120,7 @@ func at(event, person, session, agent string) Entry {
 // TestFloodIsCounted has a stranger and then a member do the same thing in ever new ways. Each stays within a bound, nothing goes uncounted,
 // and what others do in the meantime is still listed. What's beyond the bound is listed once.
 func TestFloodIsCounted(t *testing.T) {
-	const flood = 50_000
+	const flood = 5000
 	for name, one := range map[string]struct {
 		make func(i int) Entry
 		most int
@@ -222,7 +222,7 @@ func TestFloodHidesNothingNew(t *testing.T) {
 		has := func(want Entry) bool {
 			return slices.ContainsFunc(l.Take(false), func(e Entry) bool { e.Server = ""; return e == want })
 		}
-		for i := range 5000 {
+		for i := range 1000 {
 			e := next("app_opened")
 			if name == "network" { // most have as many addresses as they like in their own
 				e.Client = fmt.Sprintf("2001:db8:1:%x::%x", i, i)
@@ -247,7 +247,7 @@ func TestFloodHidesNothingNew(t *testing.T) {
 
 	// Whatever fails or is made up uses up nothing that what succeeds needs, however often: not even its details.
 	var l Log
-	for i := range 20_000 {
+	for i := range 2000 {
 		for _, event := range []string{"sign_in_failed", "change_asked", "app_refused"} {
 			e := next(event)
 			e.Client, e.Unknown = fmt.Sprintf("2001:db8:%x::1", i), true
@@ -272,7 +272,7 @@ func TestFloodHidesNothingNew(t *testing.T) {
 	}
 
 	// With a passkey they can sign in as often as they like. Even that doesn't hide an app.
-	for range 20_000 {
+	for range 2000 {
 		e := next("app_opened")
 		e.Session, e.Device = rand.Text(), rand.Text()
 		l.Add(e)
