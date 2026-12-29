@@ -48,7 +48,7 @@ checked if it was printed without a filter: its last line says where it must end
 | `peer` | Another server, or the one at the other end of a join |
 | `purpose`, `reason` | What a passkey, line or link was for, and why something was refused, as in [`symbolon_app_refusals_total`](deployment.md#what-is-really-used), or ended: `idle` |
 | `target` | The session, device, passkey or person that it was done to, or the server of a join. One that was only asked for isn't there, since it can be made up |
-| `change`, `was`, `is` | Names the change of an account, and what differs before and after |
+| `change`, `was`, `is` | Names the change of an account, and what differs before and after. An `account_saved` or `account_removed` with neither `was` nor `is` changed nothing here: the server had the line already, maybe from another server, or the account was like that, or gone, already. `person_unblocked` and `passkey_added` never have them, and may also be of a line brought again, which changes nothing |
 | `times`, `first`, `last` | It stands for so many more that weren't listed, alike in all that it has. `cause` is an entry like them |
 | `version` | Which version started or stopped |
 
@@ -128,7 +128,7 @@ signs in someone without a page counts as the app too, also if it needn't push i
 
 - another server
 - whoever has a link that works
-- whoever brings a signed line, since anyone can. Each time that one changes an account is always listed all the same, also if the same change was made before. If a server has the line already, that changes nothing
+- whoever brings a signed line, since anyone can. Each time that one saves an account differently or removes it is always listed all the same, also if the same change was made before. An unblock like one before it that day may only be counted, also if it's newly signed. If a server has the line already, that changes nothing
 - whoever has a copy of something that was used before, or that lacks its key: a code, a token, a proof, or what an app or machine proves itself with
 
 A copy that still works counts as the one it was made by, since nothing tells them apart.
