@@ -348,6 +348,16 @@ func TestAccessAndAge(t *testing.T) {
 			}
 		}
 	})
+	t.Run("silent for what another app's page showed", func(t *testing.T) {
+		b := newBrowser(t, s.Server)
+		_, session := b.signIn(testkit.Issuer, key)
+		b.open(b.begin("scope", "openid"), session)
+		b.open(b.begin(phone...), session) // which shows the email
+		_, next, _ := b.get(testkit.Issuer + "/login?request=" + b.begin("prompt", "none", "scope", "openid email"))
+		if next.Query().Get("error") != "login_required" {
+			t.Errorf("the app got the email without a page that showed it: %v", next)
+		}
+	})
 	t.Run("silent for more, with someone else signed in", func(t *testing.T) {
 		account := testkit.Accounts()[1]
 		account.Apps = map[string][]string{"notes": nil}
