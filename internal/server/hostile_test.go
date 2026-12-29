@@ -251,9 +251,13 @@ func messages(size, commas int) map[string][]byte {
 	}
 	third := commas/3 - 1
 	later := strings.ReplaceAll(strings.Join(lines, ","), "line-v2", "line-v3")
-	var names []string
-	for i := range 100 {
-		names = append(names, fmt.Sprintf(`"%0*d":0`, size/100-6, i))
+	mix := func(named int) []byte { // many names that no version knows, and as many small things as fit beside them
+		var all []string
+		for i := range 100 {
+			all = append(all, fmt.Sprintf(`"\n%0*d":0`, named/100-8, i))
+		}
+		said := `{"told":true,` + strings.Join(all, ",") + `,"reads":[` + many(`""`, commas-110) + `],"wait":"\n`
+		return []byte(said + strings.Repeat("x", size-len(said)-2) + `"}`)
 	}
 	return map[string][]byte{
 		"empty things":    []byte(`{"told":true,"lines":[` + many(`""`, third) + `],"refusals":[` + many(`{}`, third) + `],"sessions":[` + many(`{}`, third) + `]}`),
@@ -264,7 +268,8 @@ func messages(size, commas int) map[string][]byte {
 		"lines":           []byte(`{"told":true,"lines":[` + strings.Join(lines, ",") + `]}`),
 		"later lines":     []byte(`{"told":true,"later":[` + later + `]}`),
 		"blocks":          []byte(`{"told":true,"refusals":[` + many(`{"kind":"block","account":"2","id":"`+rand.Text()+`"}`, commas/3-1) + `]}`),
-		"long names":      []byte(`{` + strings.Join(names, ",") + `}`),
+		"a mix":           mix(512 << 10), // the limit on names
+		"too many names":  mix(size - 3*commas - 1000),
 		"facts, please":   []byte(`{}`),
 	}
 }
@@ -304,7 +309,7 @@ func TestHostilePeerTakesNoMemory(t *testing.T) {
 	}
 	// What the few answers are, and the messages that arrive with them: many small things, many large ones, what costs the decoder most, and
 	// what did before.
-	costly := []string{"empty sessions", "empty things", "sessions to end", "long names"}
+	costly := []string{"empty sessions", "empty things", "sessions to end", "a mix"}
 	ctx, stop := context.WithCancel(t.Context())
 	t.Cleanup(stop) // before the peers close, which wait for their answers
 	// Whoever is about to send says so, and hears which message it is once the others are there too, unless nobody waits for it by then.
@@ -454,6 +459,11 @@ func TestHostilePeerTakesNoMemory(t *testing.T) {
 	t.Logf("%d sign-ins, the slowest in %v, with at most %d KiB of %d. All four met %d times\n%v", count, slowest, peak.Load(), memory, met, got)
 	if met < len(costly) && !testing.Short() {
 		t.Errorf("two messages and two answers met %d times, which isn't enough for %q", met, costly)
+	}
+	for _, name := range costly { // what's refused costs nothing, and would test nothing
+		if !testing.Short() && !slices.ContainsFunc(slices.Collect(maps.Keys(got)), func(one string) bool { return strings.HasPrefix(one, name) && strings.HasSuffix(one, " 200") }) {
+			t.Errorf("no message with %s was taken", name)
+		}
 	}
 	if slowest > 5*time.Second {
 		t.Errorf("a sign-in took %v", slowest)
