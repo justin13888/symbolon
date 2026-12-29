@@ -313,6 +313,8 @@ try {
         if (url === account) assert.equal(await page.evaluate(() => localStorage["used"] as string), used, "asking for a prompt is use");
       },
     };
+    // Only between pages, since a new size ends the motion from one to the next, which is reported as an error.
+    await page.goto("about:blank");
     await page.setViewportSize({ width: 360, height: 720 });
     await passkeysWork(false);
     for (const [name, attempt] of Object.entries(cases)) {
@@ -320,6 +322,7 @@ try {
       await page.unrouteAll();
     }
     await passkeysWork(true);
+    await page.goto("about:blank");
     await page.setViewportSize({ width: 760, height: 720 });
     problems.splice(0, problems.length, ...problems.filter((text) => !/ERR_FAILED|429/.test(text)));
   };
@@ -714,7 +717,6 @@ try {
   await page.waitForSelector(".chosen:has-text('Ada Lovelace')");
   const joining = page.url();
   await tryPrompts(joining, "Yes, join them", "a:text-is('No')", true);
-  await page.goto("about:blank");
   await page.goto(joining);
   // A passkey that's refused uses up its prompt, and the next try gets another.
   await page.route("**/api/device", async (route) => {
