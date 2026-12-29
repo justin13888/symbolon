@@ -1015,6 +1015,8 @@ func TestHistoryInThePortal(t *testing.T) {
 	b.signIn(testkit.Portal, ada)
 	_, session := other.signIn(testkit.Issuer, ben)
 	other.signIn(testkit.Portal, ben)
+	s.config.Beta.DeviceJoin = true
+	other.joins(auth, ben)
 	end := b.prove(testkit.Portal, "end-session", "auth.example.com "+session, ada)
 	end["session"], end["where"] = session, "auth.example.com"
 	if status := b.post(testkit.Portal+"/api/sessions/end", end, nil); status != http.StatusOK {
@@ -1031,6 +1033,9 @@ func TestHistoryInThePortal(t *testing.T) {
 	_, own := read(other, "")
 	if ended := find(t, own.Entries, "session_ended", always); ended.By != "an admin" || ended.Client != "" || ended.Agent != "" || ended.Session != "" || ended.Device != "" || ended.Passkey != "" || ended.Target != session {
 		t.Errorf("ben sees %+v", ended)
+	}
+	if joins := slices.DeleteFunc(slices.Clone(own.Entries), func(e trail.Entry) bool { return e.Event != "device_joined" || e.Client != owner }); len(joins) != 2 {
+		t.Errorf("ben doesn't see from where he joined his devices: %s", listing(own.Entries))
 	}
 	for _, e := range own.Entries {
 		if e.Person != "2" {

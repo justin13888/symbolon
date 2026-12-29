@@ -51,7 +51,7 @@ func (s *Server) history(ctx context.Context, in *struct {
 	}
 	for i := range found {
 		e := &found[i]
-		if !me.Admin && e.By == "" && e.Peer != "" {
+		if !me.Admin && e.By == "" && e.Peer != "" && e.Session == "" {
 			e.Client = "" // that's another server's
 		}
 		signed := e.By == "" && e.Change != ""
