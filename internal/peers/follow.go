@@ -96,10 +96,15 @@ func (p *Peers) follow(ctx context.Context, from *peer, body []byte) ([]byte, er
 	return []byte("{}"), nil
 }
 
-// listen notes a peer that said something of its trail once, and nothing for a while. This server has listened since began.
-func (p *Peers) listen(ctx context.Context, one *peer, began time.Time) {
+// listen notes a peer that said something of its trail once, and nothing for a while. That goes by how long this process has been waiting, not by
+// the time of day, which may jump, and which goes on while the machine sleeps.
+func (p *Peers) listen(ctx context.Context, one *peer) {
 	_, heard, err := p.store.Followed(ctx, one.Name())
-	if err == nil && heard > 0 && time.Since(time.UnixMilli(max(heard, began.UnixMilli()))) > silence {
+	switch {
+	case err != nil:
+	case heard != one.heard || one.since.IsZero(): // another process may have heard it
+		one.heard, one.since = heard, time.Now()
+	case heard > 0 && time.Since(one.since) > silence:
 		p.events.Record(ctx, telemetry.PeerSilent, "peer", one.Name())
 	}
 }

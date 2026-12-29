@@ -49,7 +49,7 @@ An alarm isn't proof of an attack: [restoring a backup](deployment.md#after-rest
 | | `broken` | Its own check, once an hour and at each start, found one that was changed or removed. That's said again each day until the check finds nothing, since more may be changed by then. Or what it sent doesn't fit together |
 | | `withheld` | It no longer sends its entries. Expected once if you took a server out of `send_to` |
 | | `expired` | No alarm, and only here: entries expired before this server saw them, since it was away for long |
-| `peer_silent` | | It said something of its trail before, and nothing for 10 minutes. It's down, cut off, runs 0.7.0-rc.2 or older, or was told to say nothing |
+| `peer_silent` | | It said something of its trail before, and nothing for 10 minutes, in which this server ran. It's down, cut off, runs 0.7.0-rc.2 or older, or was told to say nothing |
 | `peer_trail_full` | | Its copies take all the room that they get, so new ones are left out |
 
 `was` and `is` are the number and hash of the last entry that this server had followed, and of the one that it was told of now. After a change, a server with copies gets everything again and keeps both.

@@ -397,32 +397,45 @@ func TestFalseAlarmsHideNothing(t *testing.T) {
 }
 
 // TestSilenceIsNoted has a server say something of its trail once, and nothing more. One that never did, or that this one just started to listen
-// to, isn't silent.
+// to, isn't silent, and neither is any while only the clock jumps.
 func TestSilenceIsNoted(t *testing.T) {
 	all := tap(t, 2)
 	home, away := all[0], all[1]
 	of := away.links[0]
-	hears := func(when string, began time.Time, want int) {
+	hears := func(when string, want int) {
 		t.Helper()
-		away.listen(t.Context(), of, began)
+		away.listen(t.Context(), of)
 		if _, others := away.alarms(); others["peer_silent"] != want {
 			t.Errorf("%s: %d times", when, others["peer_silent"])
 		}
 	}
-	long := time.Now().Add(-time.Hour)
-	hears("it never said anything", long, 0)
+	waits := func() { of.since = of.since.Add(-silence - time.Second) }
+	hears("it just started", 0)
+	waits()
+	hears("it never said anything", 0)
 	home.happens(t, trail.Entry{Event: "signed_in"})
 	home.says(t, away.config.Name())
-	hears("just now", long, 0)
+	hears("just now", 0)
+	hears("and a minute later", 0)
+
+	// By the clock, everything was heard an hour ago, or is heard in an hour.
 	db, err := sql.Open("sqlite", away.config.Database+"?_pragma=busy_timeout(5000)")
 	check(t, err)
 	defer db.Close() //nolint:errcheck // a test
-	_, err = db.ExecContext(t.Context(), fmt.Sprintf("UPDATE followed SET heard = heard - %d", (silence+time.Second).Milliseconds()))
-	check(t, err)
-	hears("this one was down too", time.Now(), 0)
-	hears("for too long", long, 1)
+	for _, jump := range []time.Duration{time.Hour, -time.Hour} {
+		at := time.Now().Add(-jump).UnixMilli()
+		_, err = db.ExecContext(t.Context(), fmt.Sprintf("UPDATE followed SET heard = %d", at))
+		check(t, err)
+		of.heard, of.since = at, time.Now()
+		hears(fmt.Sprintf("the clock jumped by %v", jump), 0)
+		waits()
+		hears(fmt.Sprintf("for too long, after a jump by %v", jump), 1)
+	}
 	home.says(t, away.config.Name()) // without anything new
-	hears("it's back", long, 0)
+	hears("it's back", 0)
+	again := New(away.config, away.store, away.events) // which was down for as long
+	again.listen(t.Context(), again.links[0])
+	hears("this one starts again", 0)
 }
 
 // TestOlderPeerIsToldNothing has a server that keeps no trail of others, as 0.7.0-rc.2. That's no failure.

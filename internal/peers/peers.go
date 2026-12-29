@@ -224,6 +224,9 @@ type peer struct {
 	serving map[string]chan struct{} // by path, so that nothing about a trail holds up a block
 	// follows is the last number of this server's trail that it has, or nil if it's told no more before it says that again.
 	follows atomic.Pointer[int64]
+	// heard is when it last said something of its own, as stored, and since when this process saw that. Only listen uses them.
+	heard int64
+	since time.Time
 
 	mu     sync.Mutex
 	tried  int64
@@ -275,7 +278,7 @@ func (p *Peers) Run(ctx context.Context) {
 	var wait sync.WaitGroup
 	for _, one := range p.links {
 		wait.Go(func() {
-			ticker, began := time.NewTicker(interval), time.Now()
+			ticker := time.NewTicker(interval)
 			defer ticker.Stop()
 			for {
 				p.report(ctx, one, p.Talk(ctx, one.Name()))
@@ -284,7 +287,7 @@ func (p *Peers) Run(ctx context.Context) {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					p.listen(ctx, one, began)
+					p.listen(ctx, one)
 				case <-one.changed:
 				}
 			}
