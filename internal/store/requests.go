@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -133,13 +134,17 @@ func (s *Store) grant(ctx context.Context, where string, args ...any) (*Grant, e
 	return &g, notFound(err)
 }
 
-// Granted returns every scope that a session already signed in to the app with, some more than once, but for what the app has lost since, as
-// when it revokes its token. opened is whether the session ever did: the grants_visit trigger remembers that, also for older versions.
-func (s *Store) Granted(ctx context.Context, session, app string) (scopes []string, opened bool, err error) {
-	var all string
-	err = s.read.QueryRowContext(ctx, `SELECT coalesce(group_concat(scopes, ' '), ''), EXISTS (SELECT 1 FROM visits WHERE session = ?1 AND app = ?2)
-		FROM grants WHERE session = ?1 AND app = ?2 AND expires > ?3`, session, app, now()).Scan(&all, &opened)
-	return strings.Fields(all), opened, err
+// Granted returns whether a session's grants for the app cover all the scopes together, without those that have ended, as when the app revokes
+// its token. opened is whether it ever had one: the grants_visit trigger remembers that, also for older versions.
+func (s *Store) Granted(ctx context.Context, session, app string, scopes []string) (all, opened bool, err error) {
+	asked, err := json.Marshal(scopes)
+	if err != nil {
+		return false, false, err
+	}
+	err = s.read.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM json_each(?3) WHERE NOT EXISTS (SELECT 1 FROM grants
+			WHERE session = ?1 AND app = ?2 AND expires > ?4 AND instr(' ' || scopes || ' ', ' ' || value || ' '))),
+		EXISTS (SELECT 1 FROM visits WHERE session = ?1 AND app = ?2)`, session, app, string(asked), now()).Scan(&all, &opened)
+	return all, opened, err
 }
 
 // refreshes returns the two ways a refresh token may be stored: its hash, and what 0.6 writes for one that needs a key, which has a byte in

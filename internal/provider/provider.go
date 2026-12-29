@@ -218,6 +218,7 @@ func (p *Provider) Silent(w http.ResponseWriter, req *http.Request, r *Request, 
 	if app.Public {
 		sessions = nil
 	}
+	tells := slices.DeleteFunc(slices.Clone(telling), func(scope string) bool { return !slices.Contains(r.Scopes, scope) })
 	person, tried := "", 0
 	for _, s := range p.Usable(r, app, sessions) {
 		if tried == silentTries {
@@ -226,7 +227,7 @@ func (p *Provider) Silent(w http.ResponseWriter, req *http.Request, r *Request, 
 		if person != "" && s.Person != person {
 			continue
 		}
-		granted, opened, err := p.store.Granted(ctx, s.ID, app.ID)
+		shown, opened, err := p.store.Granted(ctx, s.ID, app.ID, tells)
 		if err != nil {
 			slog.ErrorContext(ctx, "silent sign-in", "error", err)
 			break // it may have been the one that says whose sign-ins count
@@ -236,7 +237,7 @@ func (p *Provider) Silent(w http.ResponseWriter, req *http.Request, r *Request, 
 		}
 		person = s.Person // also if the app has revoked its token since, or it would get the next person instead
 		tried++
-		if slices.ContainsFunc(r.Scopes, func(scope string) bool { return slices.Contains(telling, scope) && !slices.Contains(granted, scope) }) {
+		if !shown {
 			continue
 		}
 		next, err := p.Continue(ctx, r, app, s)
