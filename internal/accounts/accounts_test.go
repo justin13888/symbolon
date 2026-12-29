@@ -136,11 +136,13 @@ func TestCheckNew(t *testing.T) {
 	_, soon := NewSecret(time.Now().Add(MaxSecret))
 	_, late := NewSecret(time.Now().Add(MaxSecret + time.Hour))
 	machine := func(from []string, secrets ...Secret) *Account {
-		return &Account{Machine: true, From: from, Secrets: secrets}
+		return &Account{Machine: true, From: from, Secrets: secrets, LegacyWithoutDPoP: len(secrets) > 0}
 	}
 	named := func(s Secret) Secret { return at(s, "auth.example.com")[0] }
 	anywhere, later := []string{Anywhere}, late
 	later.Expires = late.Expires.Add(time.Second)
+	unchosen, signs, nowhere := machine(anywhere, named(soon)), machine(anywhere), machine(nil)
+	unchosen.LegacyWithoutDPoP, signs.Keys, nowhere.Keys = false, []Key{newKey()}, []Key{newKey()}
 	for name, tt := range map[string]struct {
 		a, old         *Account
 		before, onward bool
@@ -157,21 +159,15 @@ func TestCheckNew(t *testing.T) {
 		"too long, as before":            {machine(anywhere, named(late)), machine(nil, late), true, true},
 		"too long, and longer":           {machine(anywhere, named(later)), machine(nil, late), false, false},
 		"too long, but less than before": {machine(anywhere, named(late)), machine(nil, later), true, true},
+		"secrets by no choice":           {unchosen, unchosen, true, false},
+		"a key":                          {signs, nil, true, true},
+		"a key, and not where from":      {nowhere, nil, true, false},
 	} {
 		for readable, want := range map[bool]bool{false: tt.before, true: tt.onward} {
-			if err := tt.a.CheckNew(tt.old, readable, false); (err == nil) != want {
+			if err := tt.a.CheckNew(tt.old, readable); (err == nil) != want {
 				t.Errorf("%s, readable %v: %v", name, readable, err)
 			}
 		}
-	}
-	// Once there can be keys, secrets are someone's choice.
-	plain, chosen, signs := machine(anywhere, named(soon)), machine(anywhere, named(soon)), machine(anywhere)
-	chosen.LegacyWithoutDPoP, signs.Keys = true, []Key{newKey()}
-	if plain.CheckNew(plain, true, true) == nil || chosen.CheckNew(nil, true, true) != nil || signs.CheckNew(nil, true, true) != nil {
-		t.Error("only secrets need the word for them")
-	}
-	if signs.From = nil; signs.CheckNew(nil, true, true) == nil {
-		t.Error("a machine with a key doesn't say where it calls from")
 	}
 }
 

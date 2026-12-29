@@ -184,7 +184,7 @@ func TestLinkWorksOnce(t *testing.T) {
 	if got.State != "waiting" || !strings.HasPrefix(got.Request, "symbolon-request-v1.") {
 		t.Errorf("got %+v", got)
 	}
-	if held, err := approve.ReadRequest(got.Request); err != nil || held.Version != "" || len(held.Reads) > 0 || len(held.Lacking) > 0 || len(held.LackingKeys) > 0 {
+	if held, err := approve.ReadRequest(got.Request); err != nil || held.Version != "" || len(held.Reads) > 0 || len(held.Lacking) > 0 {
 		t.Errorf("whoever has a link is told of the servers' versions: %+v, %v", held, err)
 	}
 	if status, _ := ben.signIn(testkit.Issuer, benKey); status != http.StatusForbidden {

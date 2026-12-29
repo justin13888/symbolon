@@ -1213,14 +1213,7 @@
             "type": "array"
           },
           "lacking": {
-            "description": "The servers that can't read yet where a machine calls from and its secrets work, so that no account can say it. For admins only.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "lackingKeys": {
-            "description": "The servers that can't read yet that a machine has keys, so that no account can have any. For admins only.",
+            "description": "The servers that can't read yet that a machine has keys, or where it calls from and its secrets work, so that no account can say it. For admins only.",
             "items": {
               "type": "string"
             },

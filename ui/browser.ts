@@ -507,14 +507,13 @@ try {
   await page.route(known, async (route) => {
     const response = await route.fetch();
     const { portal, ...rest } = await response.json() as { portal?: object };
-    await route.fulfill({ response, json: { ...rest, portal: { ...portal, lacking: ["auth3.demo.localhost"], lackingKeys: ["auth3.demo.localhost"] } } });
+    await route.fulfill({ response, json: { ...rest, portal: { ...portal, lacking: ["auth3.demo.localhost"] } } });
   });
   await page.reload();
   await page.click("li:has-text('Backup') >> text=Edit");
-  await page.waitForSelector("dialog >> text=can be said once these servers are upgraded: auth3.demo.localhost.");
+  await page.waitForSelector("dialog >> text=can have keys, or say where it calls from and where its secrets work, once these servers are upgraded: auth3.demo.localhost.");
   assert.equal(await page.locator("dialog >> label:has-text('Calls from')").count(), 0);
   assert.equal(await page.locator("dialog .works").count(), 0);
-  await page.waitForSelector("dialog >> text=can have keys in place of secrets once these servers are upgraded: auth3.demo.localhost.");
   assert.equal(await page.locator("dialog >> text=It can't use a key").count(), 0);
   if (shots) await page.screenshot({ path: join(shots, "machine-lacking.png") });
   await page.fill("dialog >> label:has-text('Name') >> nth=0 >> input", "Nightly backup");

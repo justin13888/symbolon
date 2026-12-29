@@ -96,17 +96,16 @@ type Change struct {
 
 // Portal is everything the portal shows.
 type Portal struct {
-	Me          Account   `json:"me"`
-	Passkeys    []Passkey `json:"passkeys"`
-	Sessions    []Session `json:"sessions"`
-	Changes     []Change  `json:"changes" doc:"What waits for approval: for admins everything, and for others what's their own."`
-	People      []Person  `json:"people,omitempty" doc:"For admins only."`
-	Apps        []AppName `json:"apps,omitempty" doc:"For admins only."`
-	Servers     []string  `json:"servers,omitempty" doc:"The name of each server, where a secret can work. For admins only."`
-	Lacking     []string  `json:"lacking,omitempty" doc:"The servers that can't read yet where a machine calls from and its secrets work, so that no account can say it. For admins only."`
-	LackingKeys []string  `json:"lackingKeys,omitempty" doc:"The servers that can't read yet that a machine has keys, so that no account can have any. For admins only."`
-	Joinable    []string  `json:"joinable,omitempty" doc:"Beta. The servers with whose sign-in page this device can be joined, as they said last."`
-	Version     string    `json:"version" doc:"As in Status, from just before the rest was read."`
+	Me       Account   `json:"me"`
+	Passkeys []Passkey `json:"passkeys"`
+	Sessions []Session `json:"sessions"`
+	Changes  []Change  `json:"changes" doc:"What waits for approval: for admins everything, and for others what's their own."`
+	People   []Person  `json:"people,omitempty" doc:"For admins only."`
+	Apps     []AppName `json:"apps,omitempty" doc:"For admins only."`
+	Servers  []string  `json:"servers,omitempty" doc:"The name of each server, where a secret can work. For admins only."`
+	Lacking  []string  `json:"lacking,omitempty" doc:"The servers that can't read yet that a machine has keys, or where it calls from and its secrets work, so that no account can say it. For admins only."`
+	Joinable []string  `json:"joinable,omitempty" doc:"Beta. The servers with whose sign-in page this device can be joined, as they said last."`
+	Version  string    `json:"version" doc:"As in Status, from just before the rest was read."`
 }
 
 // SignedIn is the portal of whoever is signed in.
@@ -205,10 +204,7 @@ func (s *Server) portal(ctx context.Context, me *account) (*Portal, error) {
 	for _, p := range s.Config.Peers {
 		out.Servers = append(out.Servers, p.Name())
 	}
-	if out.Lacking, err = s.lacking(ctx, []string{facts.Restricted}); err != nil {
-		return nil, err
-	}
-	if out.LackingKeys, err = s.lacking(ctx, []string{facts.Keys}); err != nil {
+	if out.Lacking, err = s.lacking(ctx, facts.Machines); err != nil {
 		return nil, err
 	}
 	blocked, err := s.Store.Blocked(ctx)

@@ -144,7 +144,7 @@ a server says it when it asks, if it has a portal itself, and when it answers, i
 - **"In step" means the same facts, and that both can read all of them.** One that can't is `outdated`, which is neither `refused` nor `unproven`. Facts still go both ways.
 - **A new feature waits for every server in the list.** An admin can't ask for a change that needs one before each has said that it can read it, and a signed line with it is refused. 0.6.1 says nothing, so it can't. One that lies, or
   went back to an older version, holds back that feature and nothing else, until it's upgraded or taken out of the list.
-- **So a machine's account says where it may be used only once every server has 0.7.** Until then the form leaves that out and names the servers to upgrade, and so does `approve`. From then on each new or changed one has to say it. In the same way it can have keys in place of secrets, or the word that it uses none, only once every server has 0.7.0-rc.2. One that can't read a key would let that machine in nowhere.
+- **So a machine's account says where it may be used, and has keys or the word that it uses none, only once every server has 0.7.** Until then the form leaves that out and names the servers to upgrade, and so does `approve`. From then on each new or changed one has to say it. The rule and the form take a server that can read only a part of that for one that can read none of it.
 - **A server that has something it can't read says that it's the outdated one.** That can happen after going back. It passes the line on whole, works from what it knows, and refuses to change or remove that account, or
   to be the source of a `baseline`: either would erase the rest.
 

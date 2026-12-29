@@ -254,16 +254,17 @@ func TestMachineMustSayWhereItMayBe(t *testing.T) {
 	h.Lacking = []string{"b\n"}
 	tells(`"b\n"`, h)
 	h.Lacking = nil
+	for _, one := range facts.Machines { // which counts as none
+		h.Reads = []string{one}
+		tells("https://a.example.com", h)
+	}
+	h.Says = facts.Say("v0.7.0")
 	machine.From = []string{accounts.Anywhere}
 	machine.Secrets = []accounts.Secret{{Hash: strings.Repeat("a1", 32), Expires: time.Now().AddDate(2, 0, 0), Servers: []string{"auth.example.com"}}}
 	refuses(t, "a secret for too long", "must end within 400 days", h)
 	machine.Secrets[0].Expires = time.Now().Add(time.Hour)
 	refuses(t, "a secret that nobody chose", "must say legacy_without_dpop", h)
-	h.LackingKeys = []string{"c\n"}
-	if c := one(t, merge(t, h)); !strings.Contains(c.Text, `It can't have keys in place of secrets before an upgrade of "c\n".`) {
-		t.Errorf("got %s", c.Text)
-	}
-	h.LackingKeys, machine.LegacyWithoutDPoP = nil, true
+	machine.LegacyWithoutDPoP = true
 	if c := one(t, merge(t, h)); strings.Contains(c.Text, "upgrade") {
 		t.Errorf("got %s", c.Text)
 	}
@@ -301,10 +302,11 @@ func TestListHoldsMachinesToTheSame(t *testing.T) {
 		if _, err := list.Change(); tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
 			t.Errorf("%s: %v", name, err)
 		}
-		h.LackingKeys = []string{"auth2.example.com"} // where such a machine can't say more
-		if _, err := list.Change(); strings.HasSuffix(tt.want, "legacy_without_dpop") && err != nil {
+		h.Lacking = []string{"auth2.example.com"} // where such a machine can't say more
+		if _, err := list.Change(); (err != nil) != strings.HasSuffix(tt.want, "days") {
 			t.Errorf("%s, before the upgrade of another server: %v", name, err)
 		}
+		h.Lacking = nil
 		for _, d := range list.Differences { // the way out that it names
 			list.Leave(d)
 		}

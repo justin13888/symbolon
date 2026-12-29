@@ -169,9 +169,8 @@ func (a *Account) Check() error {
 }
 
 // CheckNew returns why the account can't take the place of old, which is nil if there's none. A secret keeps the end it was signed with.
-// Where a machine calls from and where its secrets work has to be said, once every server can read that. So does that it has secrets by choice,
-// once every server can read keys.
-func (a *Account) CheckNew(old *Account, readable, keys bool) error {
+// Where a machine calls from, where its secrets work and that it has them by choice has to be said, once every server can read all that.
+func (a *Account) CheckNew(old *Account, readable bool) error {
 	if !a.Machine {
 		return nil
 	}
@@ -187,7 +186,7 @@ func (a *Account) CheckNew(old *Account, readable, keys bool) error {
 	if readable && len(a.From) == 0 {
 		return fmt.Errorf("a machine must list the addresses or networks it calls from, or say %q", Anywhere)
 	}
-	if keys && len(a.Secrets) > 0 && !a.LegacyWithoutDPoP {
+	if readable && len(a.Secrets) > 0 && !a.LegacyWithoutDPoP {
 		return errors.New("a machine with secrets must say legacy_without_dpop = true, since its tokens work for whoever holds them. If it can sign, give it keys instead")
 	}
 	return nil

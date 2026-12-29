@@ -217,18 +217,15 @@ func (w *World) change(before facts.State, from *Held, p Pending) (*Change, erro
 		if w.with(l).Clashing(before) {
 			return nil, fmt.Errorf("account %s would have the username or email of another", ascii(l.About()))
 		}
-		lacking, keyless := w.lacking(facts.Restricted), w.lacking(facts.Keys)
-		if err := l.Account.CheckNew(old, len(lacking) == 0, len(keyless) == 0); err != nil {
+		lacking := w.lacking()
+		if err := l.Account.CheckNew(old, len(lacking) == 0); err != nil {
 			return nil, fmt.Errorf("account %s can't be approved: %w", ascii(l.About()), err)
 		}
 		if text, _ = compare(rows(old), rows(l.Account), "now", "after"); old == nil {
 			text = append([]string{"  now: " + now}, text...)
 		}
 		if l.Account.Machine && len(lacking) > 0 {
-			text = append(text, "", "  It can't say where it calls from, or where its secrets work, before an upgrade of "+strings.Join(lacking, ", ")+".")
-		}
-		if len(l.Account.Secrets) > 0 && len(keyless) > 0 {
-			text = append(text, "", "  It can't have keys in place of secrets before an upgrade of "+strings.Join(keyless, ", ")+".")
+			text = append(text, "", "  It can't have keys, or say where it calls from and where its secrets work, before an upgrade of "+strings.Join(lacking, ", ")+".")
 		}
 		switch c.Title = "Change " + who; {
 		case unknown:
@@ -305,17 +302,13 @@ func (w *World) change(before facts.State, from *Held, p Pending) (*Change, erro
 	return c, err
 }
 
-// lacking returns the servers that can't read facts.Restricted or facts.Keys, among those asked and those that they name.
-func (w *World) lacking(feature string) (names []string) {
+// lacking returns the servers that can't read all of facts.Machines, among those asked and those that they name.
+func (w *World) lacking() (names []string) {
 	for _, h := range w.Held {
-		if h.Lacks([]string{feature}) {
+		if h.Lacks(facts.Machines) {
 			names = append(names, h.label())
 		}
-		others := h.Lacking
-		if feature == facts.Keys {
-			others = slices.Concat(others, h.LackingKeys) // whoever can't read the older one can't read this
-		}
-		for _, name := range others {
+		for _, name := range h.Lacking {
 			names = append(names, ascii(name))
 		}
 	}

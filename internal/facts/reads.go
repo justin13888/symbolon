@@ -20,6 +20,9 @@ var Features = []Feature{
 	{Keys, (*Line).keyed},
 }
 
+// Machines are the features of a machine's account. Nobody has to use one before every server can read them all.
+var Machines = []string{Restricted, Keys}
+
 // What a server says beside its features while it's configured, since others ask before they use it. It's beta, and in no line.
 const (
 	// DeviceJoin means that it joins devices, and DeviceHeader that it compares client certificates.

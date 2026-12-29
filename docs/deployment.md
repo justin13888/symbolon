@@ -387,7 +387,7 @@ Only an app that strays from the standards, or signs people in without a page (`
 
 **Once every server has 0.7,** a new or changed account of a machine must say both, and the portal, `/line` and `approve` refuse one that doesn't, also [in a `baseline`](peers.md#waiting-for-a-baseline). Before that none can, and the form and `approve` name the servers to upgrade. A new secret ends within 400 days in either case.
 
-**Once every server and `approve` have 0.7.0-rc.2,** a machine can have keys in place of its secrets. A new or changed account that keeps secrets must then say `legacy_without_dpop = true`. The form does that if you tick that the machine can't use a key. Before that no account can say either.
+**From then on a machine can have keys** in place of its secrets, which takes 0.7 of `approve` too. A new or changed account that keeps secrets must say `legacy_without_dpop = true`. The form does that if you tick that the machine can't use a key.
 
 **The first such account ends the way back to 0.6.1,** which can't read it, and doesn't start on that database. `symbolon check` then says `going back: NOT POSSIBLE to 0.6`. 0.7.0-rc.1 can still use it, but lets in no machine that has keys, and says that their tokens are worth nothing. So change machines' accounts only once you won't go back. Then, for each one that's named:
 

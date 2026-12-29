@@ -352,7 +352,8 @@ func TestKeySaysWhenItWasUsed(t *testing.T) {
 	}
 }
 
-// Until every server can read keys, no machine can have one, and secrets need no word for them. Then a machine has either by choice.
+// Until every server can read all that's new about machines, none can have a key, and one with a secret has nothing new to say. A server that
+// claims only a part holds back no more than one that claims nothing. Then a machine has either by choice.
 func TestMachineKeysWaitForEveryServer(t *testing.T) {
 	first, _ := pair(t)
 	ada, _ := first.admin(t)
@@ -377,59 +378,58 @@ func TestMachineKeysWaitForEveryServer(t *testing.T) {
 			}
 		}
 	}
-	hears := func(reads ...string) {
-		t.Helper()
+	first.talk(t)
+	for claims, reads := range map[string][]string{"nothing": nil, "where a machine may be": {facts.Restricted}, "keys": {facts.Keys}} {
 		peer, err := first.store.Peer(t.Context(), "auth2.example.com")
 		if err != nil {
 			t.Fatal(err)
 		}
-		peer.Says = facts.Says{Version: "v0.7.0-rc.1", Reads: reads}
+		peer.Says = facts.Says{Reads: reads}
 		if err := first.store.Heard(t.Context(), peer, nil); err != nil {
 			t.Fatal(err)
 		}
-	}
-	first.talk(t)
-	hears("symbolon-line-v2", facts.Restricted) // as 0.7.0-rc.1 does
-	if got := ada.portal(); len(got.Lacking) > 0 || !slices.Equal(got.LackingKeys, []string{"auth2.example.com"}) {
-		t.Errorf("the page can't say why: %q, %q", got.Lacking, got.LackingKeys)
-	}
-	unsaid := backup(func(a *accounts.Account) { a.Name, a.LegacyWithoutDPoP = "Unsaid", false })
-	refused("a key", "Upgrade first: auth2.example.com.", signing(func(*accounts.Account) {}))
-	refused("the word for secrets", "Upgrade first: auth2.example.com.", backup(func(*accounts.Account) {}))
-	if why := ada.suggested(fields{"account": unsaid.Account}); why != "" {
-		t.Errorf("a machine with a secret: %q", why)
-	}
-	// The approver would ask for the word that this server refuses, if it weren't told which others can't read it.
-	world, change := ada.carried()
-	held, err := approve.Server{Portal: testkit.Portal, Via: public.URL}.Fetch(t.Context(), testkit.LineKey())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, asked := approved(t, held); !strings.Contains(asked.Text, `before an upgrade of "auth2.example.com"`) || !strings.Contains(change.Text, `before an upgrade of "auth2.example.com"`) {
-		t.Errorf("the approver doesn't say why: %s, and by a request: %s", asked.Text, change.Text)
-	}
-	if text, err := world.Sign(testkit.LineKey(), change); err != nil || newBrowser(t, first.Server).paste(text) != http.StatusOK {
-		t.Errorf("approved by hand: %v", err)
-	}
-	_, tables, _, err := first.store.Facts(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range tables.Accounts {
-		if tables.Accounts[i].Machine {
-			tables.Accounts[i].Name = "Listed"
+		if got := ada.portal(); !slices.Equal(got.Lacking, []string{"auth2.example.com"}) {
+			t.Errorf("claiming %s: the page can't say why: %q", claims, got.Lacking)
 		}
-	}
-	list := facts.Line{Purpose: facts.Baseline, Baseline: &facts.List{Accounts: tables.Accounts, Passkeys: tables.Passkeys}}
-	if status := newBrowser(t, first.Server).paste(testkit.Sign(t, list).Text); status != http.StatusOK {
-		t.Errorf("a list with such a machine: %d", status)
+		refused("a key, claiming "+claims, "Upgrade first: auth2.example.com.", signing(func(*accounts.Account) {}))
+		refused("all that's new about secrets, claiming "+claims, "Upgrade first: auth2.example.com.", backup(func(*accounts.Account) {}))
+		plain := testkit.Accounts()[2]
+		plain.Name = "Claiming " + claims
+		if why := ada.suggested(fields{"account": plain}); why != "" {
+			t.Errorf("claiming %s: a machine with a secret: %q", claims, why)
+		}
+		// The approver would ask for what this server refuses, if it weren't told which others can't read it.
+		world, change := ada.carried()
+		held, err := approve.Server{Portal: testkit.Portal, Via: public.URL}.Fetch(t.Context(), testkit.LineKey())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, asked := approved(t, held); !strings.Contains(asked.Text, `before an upgrade of "auth2.example.com"`) || !strings.Contains(change.Text, `before an upgrade of "auth2.example.com"`) {
+			t.Errorf("claiming %s: the approver doesn't say why: %s, and by a request: %s", claims, asked.Text, change.Text)
+		}
+		if text, err := world.Sign(testkit.LineKey(), change); err != nil || newBrowser(t, first.Server).paste(text) != http.StatusOK {
+			t.Errorf("claiming %s: approved by hand: %v", claims, err)
+		}
+		_, tables, _, err := first.store.Facts(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range tables.Accounts {
+			if tables.Accounts[i].Machine {
+				tables.Accounts[i].Name = "Listed"
+			}
+		}
+		list := facts.Line{Purpose: facts.Baseline, Baseline: &facts.List{Accounts: tables.Accounts, Passkeys: tables.Passkeys}}
+		if status := newBrowser(t, first.Server).paste(testkit.Sign(t, list).Text); status != http.StatusOK {
+			t.Errorf("claiming %s: a list with such a machine: %d", claims, status)
+		}
 	}
 
 	first.talk(t)
-	if got := ada.portal(); len(got.LackingKeys) > 0 {
-		t.Errorf("still waits for %q", got.LackingKeys)
+	if got := ada.portal(); len(got.Lacking) > 0 {
+		t.Errorf("still waits for %q", got.Lacking)
 	}
-	unsaid.Account.Name = "Unsaid again"
+	unsaid := backup(func(a *accounts.Account) { a.Name, a.LegacyWithoutDPoP = "Unsaid", false })
 	refused("secrets without the word", "must say legacy_without_dpop", unsaid)
 	both := *backup(func(*accounts.Account) {}).Account
 	both.LegacyWithoutDPoP, both.Keys = false, []accounts.Key{accounts.NewKey(machineKey.Public().(ed25519.PublicKey))}

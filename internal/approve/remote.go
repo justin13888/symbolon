@@ -124,10 +124,8 @@ type Held struct {
 	Wait string `json:"wait,omitempty"`
 	// PeerWaits has the same of each other server that it has heard from, by name.
 	PeerWaits map[string]string `json:"peerWaits,omitempty"`
-	// Lacking are the others that can't read a facts.Restricted line, as far as it has heard.
+	// Lacking are the others that can't read all of facts.Machines, as far as it has heard.
 	Lacking []string `json:"lacking,omitempty"`
-	// LackingKeys are the same for facts.Keys.
-	LackingKeys []string `json:"lackingKeys,omitempty"`
 
 	Lines    []string           `json:"lines,omitempty"`
 	Refusals []facts.Refusal    `json:"refusals,omitempty"`

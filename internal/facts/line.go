@@ -165,7 +165,7 @@ func (l *List) check() error {
 
 // CheckNew returns why the list can't be signed or taken after these accounts. One that's as it was stays, however weak. Each other machine
 // is held to what one is that's saved by itself, or a list would be the way around that.
-func (l *List) CheckNew(before []accounts.Account, readable, keys bool) error {
+func (l *List) CheckNew(before []accounts.Account, readable bool) error {
 	old := map[string]*accounts.Account{}
 	for i := range before {
 		if a := &before[i]; a.Machine && old[a.ID] == nil {
@@ -181,7 +181,7 @@ func (l *List) CheckNew(before []accounts.Account, readable, keys bool) error {
 		if is, _ := json.Marshal(a); bytes.Equal(was, is) {
 			continue
 		}
-		if err := a.CheckNew(old[a.ID], readable, keys); err != nil {
+		if err := a.CheckNew(old[a.ID], readable); err != nil {
 			return fmt.Errorf("account %q: %w", a.ID, err)
 		}
 	}

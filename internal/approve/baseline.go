@@ -231,7 +231,7 @@ func (b *Baseline) Change() (*Change, error) {
 		}
 	}
 	list := b.list
-	if err := list.CheckNew(b.before, len(b.world.lacking(facts.Restricted)) == 0, len(b.world.lacking(facts.Keys)) == 0); err != nil {
+	if err := list.CheckNew(b.before, len(b.world.lacking()) == 0); err != nil {
 		return nil, fmt.Errorf("the list can't be signed: %w. Say no where it asks about that account, and save it anew once the list is signed", err)
 	}
 	c.line = facts.Line{Audience: b.world.RPID, Purpose: facts.Baseline, Baseline: &list}
