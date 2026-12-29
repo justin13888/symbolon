@@ -366,15 +366,16 @@ server to 0.7 before any goes further. 0.7 holds back what's new until then: [Ve
 **From 0.7.0-rc.1,** the same steps apply, in both directions and at any time. It leaves [devices](#devices) and their names as they are, and neither shows nor makes any. Take `backchannel_logout_uri` and [`[beta]`](#one-device-at-several-servers-beta) out of the configuration to go back, since neither version knows them. Whoever is signed out while an older version runs alone is told to the apps once this
 one runs again, within 3 days.
 
-Only an app that strays from the standards, or asks without a page for more than with one or after revoking its token, may notice something:
+Only an app that strays from the standards, or signs people in without a page (`prompt=none`), may notice something:
 
 | Changed | From | To |
 | --- | --- | --- |
 | A PKCE verifier that isn't 43 to 128 letters, digits or any of `-._~` | Taken | `invalid_grant` |
 | An app with `public = true` that names another scheme, host or user on the device than in `redirect_uris` or `post_logout_redirect_uris`, such as `localhost` for `127.0.0.1` | Taken, if the path is the same | 400. Only the port may differ. Add the address it uses |
 | `DPOP_JKT`, or `dpop_jkt` in any other case | Ignored | Binds the code to that key |
-| `prompt=none` with a scope, such as `email`, when none of the person's newest five sign-ins that opened the app in that browser had opened it for all that it now asks for | Everything it asks for | `login_required`, and the app's usual sign-in shows the page. Sign-ins from before the upgrade count |
-| `prompt=none` without `id_token_hint`, after the app revoked its token for the newest sign-in that opened it in that browser | Someone else, if they're signed in there and had opened the app | The same person, if an older sign-in of theirs will do, or else `login_required` |
+| `prompt=none` with a scope, such as `email`, when none of the person's newest five sign-ins that opened the app in that browser had opened it for all that it now asks for | Everything it asks for | `login_required`, and the app's usual sign-in shows the page. Sign-ins from before the upgrade count too. None can answer once the app has lost all that it got from it, as in the next row |
+| `prompt=none` without `id_token_hint`, after the app lost all that it got from the newest sign-in that opened it in that browser: it revoked its token, or a code or a replaced refresh token was used again | Someone else, if they're signed in there and had opened the app | The same person, if an older sign-in of theirs will do, or else `login_required`. If the app lost it before the upgrade, it may still get someone else |
+| `prompt=none` without `id_token_hint`, when the person of that newest sign-in may no longer use the app | Someone else, if they're signed in there and had opened the app | `login_required`, until that person's sign-ins there end or someone else opens the app with a newer one |
 
 ### Machines from 0.7 on
 
