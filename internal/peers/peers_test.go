@@ -540,13 +540,16 @@ func TestMessageTakesLittleMemory(t *testing.T) {
 	}
 	many := func(one string) string { return upTo(one, maxCommas-10, maxSize) }
 	list := func(name, one string) string { return `"` + name + `":[` + many(one) + `]` }
-	var cases []string // each way to write a name that another decoder may take for one
-	for i := range 1 << len("sessions") {
-		name := []byte("sessions")
-		for at := range name {
-			name[at] -= byte(i >> at & 1 * ('a' - 'A'))
+	capitals := func(word string, values ...string) string { // each way to write a name that another decoder may take for one
+		var all []string
+		for i := range 1 << len(word) {
+			name := []byte(word)
+			for at := range name {
+				name[at] -= byte(i >> at & 1 * ('a' - 'A'))
+			}
+			all = append(all, `"`+string(name)+`":`+values[i%len(values)])
 		}
-		cases = append(cases, `"`+string(name)+`":[]`)
+		return strings.Join(all, ",")
 	}
 	const alone, nested = "%s:0", "%s:{%s:0}"
 	signs := strings.Repeat(`\n`, 40)
@@ -562,7 +565,10 @@ func TestMessageTakesLittleMemory(t *testing.T) {
 		"what it reads":             list("reads", `""`),
 		"a long text":               `"wait":"` + strings.Repeat("x", maxSize-20) + `"`,
 		"a long text of signs":      `"wait":"` + strings.Repeat(`\n`, maxSize/2-20) + `"`,
-		"sessions in capitals":      strings.Join(cases, ","),
+		"sessions in capitals":      capitals("sessions", `[]`),
+		"refusals in capitals":      capitals("refusals", `[]`),
+		"those and null":            capitals("refusals", `[{}]`, `null`),
+		"null and those":            capitals("refusals", `null`, `[{}]`),
 		"one long name":             names(maxNames, 1, "", alone),
 		"a few long names":          names(maxNames, 10, "", alone),
 		"long names":                names(maxNames, 100, "", alone),
@@ -590,8 +596,7 @@ func TestMessageTakesLittleMemory(t *testing.T) {
 		refused["repeated "+name] = many(`"` + name + `":[]`)
 		refused["repeated "+name+" and null"] = many(`"` + name + `":null,"` + name + `":[]`)
 	}
-	try := func(name, said string, refuse bool) {
-		const most = 8 * maxSize
+	try := func(name, said string, refuse bool, most uint64) {
 		var err error
 		raw := []byte("{" + said + "}")
 		took := allocated(func() { _, err = decode(raw) })
@@ -600,11 +605,14 @@ func TestMessageTakesLittleMemory(t *testing.T) {
 		}
 	}
 	for name, said := range taken {
-		try(name, said, false)
+		try(name, said, false, 8*maxSize)
 	}
 	for name, said := range refused {
-		try(name, said, true)
+		try(name, said, true, 8*maxSize)
 	}
+	// Most messages are like these.
+	try("a hash", `"hash":"x","reads":["x"]`, false, maxSize/8)
+	try("no refusals", `"hash":"x","refusals":null`, false, maxSize/8)
 	// Every set of lists with as many entries as fit, as many names as may be, and text in the rest.
 	lists := []string{`"sessions":[{}]`, `"sessions":[{"apps":[""]}]`, `"refusals":[{}]`, `"lines":[""]`, `"later":[""]`, `"end":[""]`, `"reads":[""]`}
 	for form, unknown := range map[string]string{
@@ -628,9 +636,9 @@ func TestMessageTakesLittleMemory(t *testing.T) {
 			}
 			parts = append(parts, unknown)
 			parts = append(parts, `"wait":"\n`+strings.Repeat("x", maxSize-len(strings.Join(parts, ","))-20)+`"`)
-			try(name, strings.Join(parts, ","), false)
+			try(name, strings.Join(parts, ","), false, 8*maxSize)
 			slices.Reverse(parts)
-			try(name+", backwards", strings.Join(parts, ","), false)
+			try(name+", backwards", strings.Join(parts, ","), false, 8*maxSize)
 		}
 	}
 	sent, err := encode(message{Wait: "\xff", Sessions: []store.Session{{ID: "\xff"}}})

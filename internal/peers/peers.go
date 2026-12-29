@@ -133,8 +133,8 @@ func fits(raw []byte) bool {
 func decode(raw []byte) (message, error) {
 	var read struct {
 		message
-		Sessions [maxSessions]store.Session `json:"sessions"`
-		Refusals [maxRefusals]facts.Refusal `json:"refusals"`
+		Sessions [maxSessions]store.Session  `json:"sessions"`
+		Refusals *[maxRefusals]facts.Refusal `json:"refusals"` // 750 kB, so only if there are any
 	}
 	passOver := json.UnmarshalArrayFromAnyLength(true) // fewer than an array has places for, and more sessions
 	if bytes.Count(raw, []byte(",")) > maxCommas || !fits(raw) || jsonv2.Unmarshal(raw, &read, passOver) != nil || len(read.Hash) > maxHash {
@@ -142,7 +142,9 @@ func decode(raw []byte) (message, error) {
 	}
 	// The places left over go.
 	read.message.Sessions = slices.DeleteFunc(read.Sessions[:], func(one store.Session) bool { return one.ID == "" })
-	read.message.Refusals = slices.DeleteFunc(read.Refusals[:], func(one facts.Refusal) bool { return one.Kind == "" })
+	if read.Refusals != nil {
+		read.message.Refusals = slices.DeleteFunc(read.Refusals[:], func(one facts.Refusal) bool { return one.Kind == "" })
+	}
 	return read.message, nil
 }
 
