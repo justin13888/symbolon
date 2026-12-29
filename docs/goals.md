@@ -143,7 +143,7 @@ Before it, `symbolon check` says yes or no. After it, the version before still r
 
 ## 11. One person can audit it
 
-At most 15,000 lines of Go and SQL, 2,000 lines of pages and 10 Go modules that it names itself. Each release says how many there are.
+At most 20,000 lines of Go and SQL, 2,000 lines of pages and 10 Go modules that it names itself. Each release says how many there are.
 
 Being small doesn't mean that anyone has read it. A person signs what they've read, by its exact content, and from v0.7.0 on `release.yml` lets out no version, except a candidate, while something in a scope is neither signed nor waived. Each release's
 notes say which scopes there are and what in them isn't signed, and [`CONTRIBUTING.md`](../CONTRIBUTING.md#which-scopes-are-signed) how to ask at any commit.
