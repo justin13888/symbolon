@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -99,18 +100,18 @@ func encode(m message) ([]byte, error) {
 }
 
 // decode reads a message. It counts before it makes anything of what's there, and makes nothing of more than maxSessions sessions: "{}," in a
-// message takes 240 bytes as one, and several times that while a list of them grows.
+// message takes 240 bytes as one, and several times that while a list of them grows. It refuses a name that's in an object twice, which could
+// have it make the same thing thousands of times, and text that isn't valid UTF-8, which grows. encode never writes either.
 func decode(raw []byte) (message, error) {
 	var read struct {
 		message
-		Sessions *[maxSessions]store.Session `json:"sessions"` // an array, since the decoder passes over what doesn't fit in one
+		Sessions [maxSessions]store.Session `json:"sessions"`
 	}
-	if bytes.Count(raw, []byte(",")) > maxCommas || json.Unmarshal(raw, &read) != nil || len(read.Hash) > maxHash {
+	passOver := json.UnmarshalArrayFromAnyLength(true) // what doesn't fit in the array
+	if bytes.Count(raw, []byte(",")) > maxCommas || jsonv2.Unmarshal(raw, &read, passOver) != nil || len(read.Hash) > maxHash {
 		return message{}, errMessage
 	}
-	if read.Sessions != nil {
-		read.message.Sessions = slices.DeleteFunc(read.Sessions[:], func(one store.Session) bool { return one.ID == "" }) // the places left over
-	}
+	read.message.Sessions = slices.DeleteFunc(read.Sessions[:], func(one store.Session) bool { return one.ID == "" }) // the places left over
 	return read.message, nil
 }
 

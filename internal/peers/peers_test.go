@@ -522,11 +522,26 @@ func allocated(do func()) uint64 {
 // TestMessageTakesLittleMemory has a peer send as many as it can of each thing that takes more memory than bytes. A list of them is copied
 // while it grows, so it takes several times what's in it.
 func TestMessageTakesLittleMemory(t *testing.T) {
-	const most = 8 * maxSize
-	list := func(name, one string) string {
-		return `"` + name + `":[` + strings.Repeat(one+",", maxCommas-10) + one + `]`
+	many := func(one string) string {
+		return strings.Repeat(one+",", min((maxCommas-10)/(strings.Count(one, ",")+1), maxSize/(len(one)+1)-1)) + one
 	}
-	for name, said := range map[string]string{
+	list := func(name, one string) string { return `"` + name + `":[` + many(one) + `]` }
+	names := func(count int) string { // of things that no version knows, and that fill the message
+		var all []string
+		for i := range count {
+			all = append(all, fmt.Sprintf(`"%0*d":0`, maxSize/count-6, i))
+		}
+		return strings.Join(all, ",")
+	}
+	var cases []string // each way to write a name that another decoder may take for one
+	for i := range 1 << len("sessions") {
+		name := []byte("sessions")
+		for at := range name {
+			name[at] -= byte(i >> at & 1 * ('a' - 'A'))
+		}
+		cases = append(cases, `"`+string(name)+`":[]`)
+	}
+	taken := map[string]string{
 		"sessions":             list("sessions", `{}`),
 		"sessions with apps":   list("sessions", `{"apps":[""]}`),
 		"apps":                 `"sessions":[{` + list("apps", `""`) + `}]`,
@@ -538,13 +553,38 @@ func TestMessageTakesLittleMemory(t *testing.T) {
 		"what it reads":        list("reads", `""`),
 		"a long text":          `"wait":"` + strings.Repeat("x", maxSize-20) + `"`,
 		"a long text of signs": `"wait":"` + strings.Repeat(`\n`, maxSize/2-20) + `"`,
-	} {
-		var err error
-		raw := []byte("{" + said + "}")
-		took := allocated(func() { _, err = decode(raw) })
-		if err != nil || len(raw) > maxSize || took > most {
-			t.Errorf("%s: %d bytes take %d, and may take %d: %v", name, len(raw), took, most, err)
+		"sessions in capitals": strings.Join(cases, ","),
+		"a few long names":     names(10),
+		"long names":           names(100),
+		"many names":           names(maxCommas - 10),
+	}
+	refused := map[string]string{
+		"text that isn't UTF-8": `"wait":"` + strings.Repeat("\xff", maxSize-20) + `"`,
+		"half characters":       `"wait":"` + strings.Repeat(`\ud800`, maxSize/6-20) + `"`,
+		"repeated apps":         `"sessions":[{` + many(`"apps":null,"apps":[""]`) + `}]`,
+	}
+	for _, name := range []string{"sessions", "refusals", "lines", "later", "end", "reads"} {
+		refused["repeated "+name] = many(`"` + name + `":[]`)
+		refused["repeated "+name+" and null"] = many(`"` + name + `":null,"` + name + `":[]`)
+	}
+	for _, all := range []map[string]string{taken, refused} {
+		for name, said := range all {
+			most := uint64(8 * maxSize)
+			if strings.HasSuffix(name, "names") {
+				most = 12 * maxSize // the decoder keeps them to notice one that's repeated
+			}
+			var err error
+			raw := []byte("{" + said + "}")
+			took := allocated(func() { _, err = decode(raw) })
+			if _, refuse := refused[name]; (err != nil) != refuse || len(raw) > maxSize || took > most {
+				t.Errorf("%s: %d bytes take %d, and may take %d: %v", name, len(raw), took, most, err)
+			}
 		}
+	}
+	sent, err := encode(message{Wait: "\xff", Sessions: []store.Session{{ID: "\xff"}}})
+	check(t, err)
+	if got, err := decode(sent); err != nil || len(got.Sessions) != 1 {
+		t.Errorf("a peer doesn't take what's sent of text that isn't UTF-8: %v", err)
 	}
 }
 
