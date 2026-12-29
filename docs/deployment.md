@@ -365,6 +365,7 @@ wait. **0.6.1 can do neither:** it waits for a new `baseline` after a newer vers
 server to 0.7 before any goes further. 0.7 holds back what's new until then: [Versions that work together](#versions-that-work-together).
 
 **From 0.7.0-rc.2,** the same steps apply, in both directions and at any time. To go back, take `[trail]` out of the configuration, since no version before this one knows it: `symbolon check` says so too. For 0.6.1, take out `backchannel_logout_uri` and [`[beta]`](#one-device-at-several-servers-beta) too.
+Reload portal pages that are still open from 0.7.0-rc.2. Until then, while another server has 0.6.1, such a page can't save a machine with secrets: the answer is "Upgrade first", and doesn't say to reload.
 0.6.1 leaves [devices](#devices) and their names as they are, and neither shows nor makes any. Whoever is signed out while it runs alone is told to the apps once this
 one runs again, within 3 days.
 
