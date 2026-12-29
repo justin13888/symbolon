@@ -27,6 +27,7 @@ func TestAudit(t *testing.T) {
 		{ID: "c", Time: day(3), Event: "signed_in", Person: "2", Session: "s2", Device: "d2", Passkey: "p2", Client: "192.0.2.2"},
 		{ID: "d", Time: day(4), Event: "session_ended", Person: "2", By: "1", Session: "s1", Device: "d1", Target: "s2"},
 		{ID: "e", Time: day(9), Event: "token_used", Person: "2", Session: "s2", Times: 7, First: day(5), Last: day(9), Client: "2001:db8:1::/48"},
+		{ID: "f", Time: day(10), Event: "token_used", Person: "2", By: "1", App: "1"}, // an app with the ID of an account
 	}, 1000); err != nil {
 		t.Fatal(err)
 	}
@@ -37,12 +38,12 @@ func TestAudit(t *testing.T) {
 
 	whole := symbolon(t, "audit", "--config", file)
 	lines := strings.SplitAfter(strings.TrimSuffix(whole, "\n"), "\n")
-	if len(lines) != 7 || !strings.Contains(lines[5], `"event":"everything_ended"`) || !strings.HasPrefix(lines[6], `{"end":"6 `) {
+	if len(lines) != 8 || !strings.Contains(lines[6], `"event":"everything_ended"`) || !strings.HasPrefix(lines[7], `{"end":"7 `) {
 		t.Fatalf("got %s", whole)
 	}
 	for want, filter := range map[string][]string{
 		"ab d ": {"--account", "1"},
-		"cde":   {"--account", "2"},
+		"cdef":  {"--account", "2"},
 		"ab d":  {"--device", "d1"}, "ab": {"--passkey", "p1"},
 		"cd e": {"--session", "s2"}, "b": {"--session", "x1"},
 		"c": {"--address", "192.0.2.2"}, " e": {"--address", "2001:db8:1:2::3"}, "  ": {"--address", "2001:db8:2::3"},
@@ -78,7 +79,7 @@ func TestAudit(t *testing.T) {
 		"removed":          slices.Concat(lines[:2], lines[3:]),
 		"put in between":   slices.Insert(slices.Clone(lines), 3, strings.Replace(lines[2], `"s2"`, `"s3"`, 1)),
 		"the first gone":   lines[1:],
-		"the last gone":    slices.Concat(lines[:5], lines[6:]),
+		"the last gone":    slices.Concat(lines[:6], lines[7:]),
 		"cut short":        lines[:4],
 		"followed by more": append(slices.Clone(lines), "\n", lines[0]),
 		"filtered":         {lines[0], lines[1]},

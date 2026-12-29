@@ -18,7 +18,7 @@ const fact = (name: string, value: string) => h("span", {}, `${name} `, h("bdi",
 function row(one: Entry, names: Map<string, string>) {
   const words = one.event.replaceAll("_", " ");
   const said = Object.entries(one).filter(([key]) => !apart.includes(key))
-    .map(([key, value]) => fact(key, names.get(["person", "by"].includes(key) ? String(value) : "") ?? String(value)));
+    .map(([key, value]) => fact(key, names.get(key === "person" || key === "by" && one.app === undefined ? String(value) : "") ?? String(value)));
   return h("li", {}, h("span", { className: "who" },
     h("strong", {}, words.charAt(0).toUpperCase() + words.slice(1),
       one.new_device && h("em", { className: "tag" }, "New device"), one.times !== undefined && h("em", { className: "tag" }, `${one.times} more`)),

@@ -34,6 +34,9 @@ type audit struct {
 
 // fits reports whether an entry is one of those asked for.
 func (c *audit) fits(e trail.Entry) bool {
+	if e.App != "" { // then it's an app, which may have the ID of an account
+		e.By = ""
+	}
 	for _, f := range []struct {
 		want string
 		in   []string
@@ -52,11 +55,7 @@ func (c *audit) fits(e trail.Entry) bool {
 			return false
 		}
 	}
-	first := e.First
-	if first.IsZero() {
-		first = e.Time
-	}
-	return (c.Since.IsZero() || !e.Time.Before(c.Since)) && (c.Until.IsZero() || !first.After(c.Until))
+	return (c.Since.IsZero() || !e.Time.Before(c.Since)) && (c.Until.IsZero() || !cmp.Or(e.First, e.Time).After(c.Until))
 }
 
 // filters reports whether anything is left out, so that what's printed is no copy to check.

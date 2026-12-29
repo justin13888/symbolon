@@ -997,6 +997,15 @@ try {
   if (shots) await page.screenshot({ path: join(shots, "history-stranger.png") });
   await history.locator("text='Close'").click();
   await history.waitFor({ state: "detached" });
+  // An app may have the ID of an account. Then it keeps that, and doesn't get the person's name.
+  await page.route("**/api/history*", (route) => route.fulfill({ json: { entries: [
+    { number: 1, before: "", id: "a", time: "2026-10-01T00:00:00Z", server: "auth.demo.localhost", event: "token_used", person: "1", by: "1", app: "1" },
+    { number: 2, before: "", id: "b", time: "2026-10-01T00:00:00Z", server: "auth.demo.localhost", event: "person_blocked", person: "1", by: "1" }] } }), { times: 1 });
+  await page.click("text=Show everyone's");
+  await history.locator("li:has-text('Token used')").waitFor();
+  assert.deepEqual(await history.locator("li bdi").allTextContents(), ["Ada Lovelace", "1", "1", "Ada Lovelace", "Ada Lovelace"]);
+  await history.locator("text='Close'").click();
+  await history.waitFor({ state: "detached" });
   await page.click("text=Show everyone's");
   await history.locator("li").first().waitFor();
   const older = history.locator("text=Show older");
