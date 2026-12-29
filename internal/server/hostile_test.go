@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -50,10 +51,10 @@ func TestServe(t *testing.T) {
 	t.Fatal(s.Run(t.Context()))
 }
 
-// apart runs a server with a configuration of testkit's in a process of its own, which dies once it uses more than memory. Its other
-// server is at peer. LIMIT_WITH may name a command that sets a real limit, such as
+// apart runs a server with a configuration of testkit's in a process of its own. Once that uses more than memory it's killed, and the test
+// fails and says so. Its other servers are at peers. LIMIT_WITH may name a command that sets a real limit, such as
 // "systemd-run --user --scope --quiet -p MemoryMax=128M -p MemorySwapMax=0".
-func apart(t *testing.T, c *config.Config, peer string) (public, link string, peak *atomic.Int64) {
+func apart(t *testing.T, c *config.Config, peers ...string) (public, internal, link string, peak *atomic.Int64) {
 	t.Helper()
 	path := strings.TrimSuffix(c.Database, ".db") + ".toml"
 	raw, err := os.ReadFile(path)
@@ -61,10 +62,13 @@ func apart(t *testing.T, c *config.Config, peer string) (public, link string, pe
 		t.Fatal(err)
 	}
 	host := loopback()
-	public, link = host+":8080", host+":9443"
-	text := strings.NewReplacer("peer.invalid:9443", peer, "[link]\n", fmt.Sprintf("[link]\nlisten = %q\n", link)).Replace(string(raw))
+	public, internal, link = host+":8080", host+":9090", host+":9443"
+	text := strings.Replace(string(raw), "[link]\n", fmt.Sprintf("[link]\nlisten = %q\n", link), 1)
+	for _, peer := range peers {
+		text = strings.Replace(text, "peer.invalid:9443", peer, 1)
+	}
 	path = filepath.Join(filepath.Dir(path), "apart.toml")
-	if err := os.WriteFile(path, fmt.Appendf(nil, "listen = %q\ninternal_listen = %q\n%s", public, host+":9090", text), 0o600); err != nil {
+	if err := os.WriteFile(path, fmt.Appendf(nil, "listen = %q\ninternal_listen = %q\n%s", public, internal, text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	log, err := os.Create(filepath.Join(filepath.Dir(path), "apart.log"))
@@ -81,9 +85,11 @@ func apart(t *testing.T, c *config.Config, peer string) (public, link string, pe
 	}
 	ended := make(chan struct{})
 	go func() { _ = server.Wait(); close(ended) }()
+	watched := make(chan struct{})
 	t.Cleanup(func() {
 		_ = server.Process.Kill()
 		<-ended
+		<-watched
 		if _ = log.Close(); t.Failed() {
 			lines := slices.DeleteFunc(strings.SplitAfter(said(), "\n"), func(line string) bool { return strings.Contains(line, "too many links") })
 			t.Logf("the server said, but for the thousands of links it refused:\n%s", strings.Join(lines, ""))
@@ -92,6 +98,7 @@ func apart(t *testing.T, c *config.Config, peer string) (public, link string, pe
 	peak = &atomic.Int64{}
 	used := regexp.MustCompile(`RssAnon:\s+(\d+)`) // what the kernel can't take back
 	go func() {
+		defer close(watched)
 		for {
 			select {
 			case <-ended:
@@ -102,23 +109,21 @@ func apart(t *testing.T, c *config.Config, peer string) (public, link string, pe
 			if found := used.FindSubmatch(status); found != nil {
 				now, _ := strconv.ParseInt(string(found[1]), 10, 64)
 				if peak.Store(max(peak.Load(), now)); now > memory {
+					t.Errorf("the server took %d KiB, and may take %d, so this test killed it. What fails after this is due to that", now, memory)
 					_ = server.Process.Kill()
+					return
 				}
 			}
 		}
 	}()
 	// Another program may answer at any of the three ports, so only the server can say that it has them.
 	wait(t, func() bool { return strings.Count(said(), "listening") == 3 })
-	return public, link, peak
+	return public, internal, link, peak
 }
 
-// call sends one message to a server's link as its peer, and returns the status, or 0 if the link broke.
-func call(ctx context.Context, address, issuer string, key *hybrid.PrivateKey, body []byte) int {
-	return stay(ctx, address, issuer, key, body, nil)
-}
-
-// stay is call, but then runs hold, if there's one, and keeps the link until the other end closes it.
-func stay(ctx context.Context, address, issuer string, key *hybrid.PrivateKey, body []byte, hold func()) int {
+// stay sends one message to a server's link as its peer, once the server is about to read it and body returns it. It returns the status, or 0
+// if the link broke. If there's an answer, it runs hold unless that's nil, and keeps the link until the other end closes it.
+func stay(ctx context.Context, address, issuer string, key *hybrid.PrivateKey, body func() []byte, hold func()) int {
 	conn, err := (&tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true}}).DialContext(ctx, "tcp", address)
 	if err != nil {
 		return 0
@@ -128,11 +133,15 @@ func stay(ctx context.Context, address, issuer string, key *hybrid.PrivateKey, b
 	state := conn.(*tls.Conn).ConnectionState()
 	bound, _ := state.ExportKeyingMaterial("EXPORTER-symbolon-link-v1", nil, 32)
 	proof, _ := key.Sign("symbolon-caller-v2", bound)
-	r, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://peer/facts", bytes.NewReader(body))
-	r.Header.Set("Caller", issuer)
-	r.Header.Set("Caller-Proof", base64.StdEncoding.EncodeToString(proof))
-	go func() { _ = r.Write(conn) }() // the answer may come before all of it was read
-	response, err := http.ReadResponse(bufio.NewReader(conn), r)
+	_, _ = fmt.Fprintf(conn, "POST /facts HTTP/1.1\r\nHost: peer\r\nCaller: %s\r\nCaller-Proof: %s\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n",
+		issuer, base64.StdEncoding.EncodeToString(proof))
+	reader := bufio.NewReader(conn)
+	response, err := http.ReadResponse(reader, nil)
+	if err == nil && response.StatusCode == http.StatusContinue {
+		said := body()
+		go func() { _, _ = fmt.Fprintf(conn, "%x\r\n%s\r\n0\r\n\r\n", len(said), said) }() // the answer may come before all of it was read
+		response, err = http.ReadResponse(reader, nil)
+	}
 	if err != nil {
 		return 0
 	}
@@ -204,7 +213,7 @@ func TestBlockArrivesThroughAFlood(t *testing.T) {
 			running.Go(func() {
 				for ctx.Err() == nil {
 					held := false
-					stay(ctx, address, issuer, key, []byte("{}"), func() { held = true; holding.Add(1) })
+					stay(ctx, address, issuer, key, func() []byte { return []byte("{}") }, func() { held = true; holding.Add(1) })
 					if held {
 						holding.Add(-1)
 					}
@@ -266,62 +275,126 @@ func TestCrowdedRequestIsRefused(t *testing.T) {
 	}
 }
 
-// TestHostilePeerTakesNoMemory has a proven peer send the worst it can for a minute, on many links at once and as an answer to each
-// question, beside strangers who do the same to the pages. People still sign in.
+// TestHostilePeerTakesNoMemory has two proven peers send the worst they can for a minute, on many links at once and as an answer to each
+// question, beside strangers who do the same to the pages. What they send arrives at one moment, since the server needs most
+// memory then. People still sign in.
 func TestHostilePeerTakesNoMemory(t *testing.T) {
 	if _, err := os.Stat("/proc/self/status"); err != nil {
 		t.Skip("needs Linux to see what a process uses")
 	}
 	t.Parallel()
-	a, b := testkit.Configs(t)
-	first, second := &site{run(t, a), a}, &site{run(t, b), b}
-	first.seed(t)
-	_, key := first.admin(t)
-	_ = first.store.Close()
+	configs := testkit.Servers(t, 3)
+	home := &site{run(t, configs[0]), configs[0]}
+	home.seed(t)
+	_, key := home.admin(t)
+	_ = home.store.Close()
 
 	var all [][]byte
 	names := []string{}
 	for _, limits := range [][2]int{{2 << 20, 40_000}, {8 << 20, 300_000}} { // what's allowed, and what 0.6.0 allowed
-		for name, body := range messages(limits[0], limits[1]) {
-			all, names = append(all, body), append(names, fmt.Sprint(name, " ", len(body)))
+		some := messages(limits[0], limits[1])
+		for _, name := range slices.Sorted(maps.Keys(some)) {
+			all, names = append(all, some[name]), append(names, fmt.Sprint(name, " ", len(some[name])))
 		}
 	}
-	var turn atomic.Int64
-	next := func() (string, []byte) { i := int(turn.Add(1)) % len(all); return names[i], all[i] }
-	hostile := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			second.Link.Handler.ServeHTTP(w, r)
-			return
+	// What the few answers are, and the messages that arrive with them: many small things, many large ones, and what took most before.
+	costly := []string{"empty sessions", "empty things", "sessions to end"}
+	ctx, stop := context.WithCancel(t.Context())
+	t.Cleanup(stop) // before the peers close, which wait for their answers
+	// Whoever is about to send says so, and hears which message it is once the others are there too.
+	questions, answers := [2]chan chan int{make(chan chan int), make(chan chan int)}, make(chan chan int)
+	next := func(to chan chan int) int {
+		which := make(chan int, 1)
+		select {
+		case to <- which:
+			select {
+			case one := <-which:
+				return one
+			case <-ctx.Done():
+			}
+		case <-ctx.Done():
 		}
-		_, body := next()
-		_, _ = w.Write(body) //nolint:gosec // a test
-	}))
-	hostile.TLS = second.Link.TLSConfig
-	hostile.StartTLS()
-	t.Cleanup(hostile.Close)
-	public, link, peak := apart(t, a, hostile.Listener.Addr().String())
-
+		return 0
+	}
+	flood := make(chan struct{}) // closed once it begins
+	var peers []string
+	for _, c := range configs[1:] {
+		peer := run(t, c)
+		hostile := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				peer.Link.Handler.ServeHTTP(w, r)
+				return
+			}
+			which := 0
+			select {
+			case <-flood:
+				which = next(answers)
+			default:
+			}
+			_, _ = w.Write(all[which]) //nolint:gosec // a test
+		}))
+		hostile.TLS = peer.Link.TLSConfig
+		hostile.StartTLS()
+		t.Cleanup(hostile.Close)
+		peers = append(peers, hostile.Listener.Addr().String())
+	}
+	public, internal, link, peak := apart(t, configs[0], peers...)
+	close(flood)
 	length := time.Minute
 	if testing.Short() {
 		length = 5 * time.Second
 	}
-	ctx, stop := context.WithTimeout(t.Context(), length)
-	defer stop()
+	time.AfterFunc(length, stop)
 	var flooding sync.WaitGroup
-	defer flooding.Wait()
+	defer func() { stop(); flooding.Wait() }()
+	met := 0 // how often all four did
+	flooding.Go(func() {
+		var asked []chan int // an answer waits for the other server's, while messages go on
+		for turn := 0; ; turn++ {
+			var there []chan int
+			for len(there) < len(questions) {
+				select {
+				case one := <-questions[len(there)]:
+					there = append(there, one)
+				case one := <-answers:
+					asked = append(asked, one)
+				case <-ctx.Done():
+					return
+				}
+			}
+			which := turn % len(all)
+			if len(asked) == 2 {
+				which = slices.IndexFunc(names, func(name string) bool { return strings.HasPrefix(name, costly[met%len(costly)]) })
+				there, asked = append(there, asked...), nil
+				met++
+			}
+			for _, one := range there {
+				one <- which
+			}
+		}
+	})
 	var mu sync.Mutex
 	got := map[string]int{}
-	for range 8 {
+	for i := range 8 {
+		c, to := configs[1+i%2], questions[i%2]
 		flooding.Go(func() {
 			for ctx.Err() == nil {
-				name, body := next()
-				status := call(ctx, link, b.Issuer, b.Link.Key, body)
+				name := "nothing"
+				status := stay(ctx, link, c.Issuer, c.Link.Key, func() []byte { which := next(to); name = names[which]; return all[which] }, nil)
 				mu.Lock()
 				got[fmt.Sprint(name, " ", status)]++
 				mu.Unlock()
 			}
 		})
 	}
+	flooding.Go(func() { // whoever asks how the peers are makes the server ask them, every ten seconds
+		for ctx.Err() == nil {
+			if response, err := http.Get("http://" + internal + "/readyz"); err == nil {
+				_ = response.Body.Close()
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
 	for range 80 { // links that say nothing, more than there's room for
 		flooding.Go(func() {
 			for ctx.Err() == nil {
@@ -361,7 +434,11 @@ func TestHostilePeerTakesNoMemory(t *testing.T) {
 		slowest, count = max(slowest, time.Since(began)), count+1
 		time.Sleep(200 * time.Millisecond)
 	}
-	t.Logf("%d sign-ins, the slowest in %v, with at most %d MiB\n%v", count, slowest, peak.Load()>>10, got)
+	flooding.Wait()
+	t.Logf("%d sign-ins, the slowest in %v, with at most %d KiB of %d. All four met %d times\n%v", count, slowest, peak.Load(), memory, met, got)
+	if met < len(costly) && !testing.Short() {
+		t.Errorf("two messages and two answers met %d times, which isn't enough for %q", met, costly)
+	}
 	if slowest > 5*time.Second {
 		t.Errorf("a sign-in took %v", slowest)
 	}
