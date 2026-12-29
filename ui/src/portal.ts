@@ -62,12 +62,12 @@ function servers() {
 }
 
 /** The portal's own sign-in page. */
-function signInPage(lead: string) {
-  const prompt = ahead(() => ok(api.POST("/api/sign-in/ask")));
-  const use = button("Use your passkey", "primary", async () => {
-    await signIn(prompt());
+async function signInPage(lead: string) {
+  const prompt = await ahead(() => ok(api.POST("/api/sign-in/ask")));
+  const use = button("Use your passkey", "primary", () => prompt(async (answered) => {
+    await signIn(answered);
     await portalPage();
-  });
+  }));
   use.autofocus = true;
   return showCard("Your account", "", h("p", { className: "lead" }, lead), use,
     h("a", { className: "quiet", href: "/line" }, "Use a signed line"));
@@ -88,21 +88,20 @@ let watching: AbortController | undefined;
 /** Polls the server while the portal is open, and signs out once it's idle, or once the server says it has. */
 function watch({ me, version }: Schemas["Portal"], update: (data?: Schemas["Status"]) => void) {
   const { signal } = (watching = new AbortController());
-  const leaveIdle = () => {
+  /** Takes the portal off the page before asking the server anything, which may not answer. */
+  const leaveIdle = async (signedIn: boolean) => {
     watching?.abort();
     document.querySelector("dialog")?.close();
-    return signInPage("You were signed out, since nothing happened here for a while.");
+    const lead = "You were signed out, since nothing happened here for a while.";
+    await showCard("Your account", "", h("p", { className: "lead" }, lead));
+    if (signedIn) await signOut(me).catch(() => {}); // the server does the same by itself
+    await signInPage(lead);
   };
   const check = async () => {
-    // First, and without the server, which may not answer.
-    if (!(Date.now() - Number(localStorage["used"]) < idle)) { // also if that's gone
-      await leaveIdle();
-      await signOut(me);
-      return;
-    }
+    if (!(Date.now() - Number(localStorage["used"]) < idle)) return leaveIdle(true); // also if that's gone
     const { data, response } = await api.GET("/api/status", { signal });
     if (signal.aborted) return;
-    if (response.status === 401) return void (await leaveIdle());
+    if (response.status === 401) return leaveIdle(false);
     update(data);
     if (data && data.version !== version && !document.querySelector("dialog") && !document.body.classList.contains("waiting")) await portalPage(true);
   };

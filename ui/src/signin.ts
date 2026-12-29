@@ -1,13 +1,12 @@
 import { api, ok, Refused, type Schemas } from "./api";
 import { button, h, join, leave, showCard } from "./page";
-import { ahead, usePasskey } from "./passkey";
+import { ahead, type Answered } from "./passkey";
 
 type Account = Schemas["Account"];
 
-/** Signs in with a passkey, and returns the new session. request is the app's that the prompt was for. */
-export async function signIn(prompt: Schemas["Question"] | Promise<Schemas["Question"]>, request?: string): Promise<string> {
-  const answer = await usePasskey(prompt);
-  const { session } = await ok(api.POST("/api/sign-in", { body: { ...answer, ...(request && { request }) } }));
+/** Signs in with a passkey's answer, and returns the new session. request is the app's that the prompt was for. */
+export async function signIn(answered: Answered, request?: string): Promise<string> {
+  const { session } = await ok(api.POST("/api/sign-in", { body: { ...answered, ...(request && { request }) } }));
   await join();
   return session;
 }
@@ -75,13 +74,13 @@ export async function loginPage() {
     const { next } = await ok(api.POST("/api/requests/{id}/cancel", path));
     await leave(next);
   });
-  /** Uses a passkey, then asks to go on as its owner. */
-  const prompt = ahead(() => ok(api.POST("/api/requests/{id}/ask", path)));
-  const usePasskeyThenShow = async () => show(await signIn(prompt(), id));
 
   /** Shows the request. used is the session a passkey just started, if any. */
   async function show(used?: string) {
     const request = await ok(api.GET("/api/requests/{id}", path));
+    const prompt = await ahead(() => ok(api.POST("/api/requests/{id}/ask", path)));
+    /** Uses a passkey, then asks to go on as its owner. */
+    const usePasskeyThenShow = () => prompt(async (answered) => show(await signIn(answered, id)));
     const { app, accounts } = request;
     const to = h("p", { className: "lead" }, used ? "to " : "to continue to ", h("strong", {}, app));
     const another = button("Use another account", "quiet", usePasskeyThenShow);
@@ -111,12 +110,12 @@ export async function devicePage() {
   const body = { from: sent.get("from") ?? "", person: sent.get("person") ?? "", value: sent.get("value") ?? "" };
   const question = () => ok(api.POST("/api/device/ask", { body }));
   const { portal, account } = await question();
-  const prompt = ahead(question);
-  const yes = button("Yes, join them", "primary", async () => {
-    const { next } = await ok(api.POST("/api/device", { body: { ...body, ...(await usePasskey(prompt())) } }));
+  const prompt = await ahead(question);
+  const yes = button("Yes, join them", "primary", () => prompt(async (answered) => {
+    const { next } = await ok(api.POST("/api/device", { body: { ...body, ...answered } }));
     await join();
     await leave(next);
-  });
+  }));
   await showCard("Is this one device?", "", h("p", { className: "lead" }, "Your portal at ", h("strong", {}, portal), " asks to show this browser's sign-ins here as those of the device you came from."),
     h("p", { className: "chosen" }, avatar(account.name), who(account)),
     h("p", {}, "Say yes only if you pressed “Join” there just now, in this browser. If someone sent you here, say no."), yes, h("a", { className: "quiet", href: "/" }, "No"));

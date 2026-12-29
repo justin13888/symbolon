@@ -23,6 +23,8 @@ Going back to 0.7.0-rc.1 is always possible, but it lets in no machine that has 
 - **Blocking an admin left the changes they had asked for waiting.** Those now go too.
 - **A new passkey's attestation is never read,** which takes away seven formats that anyone with a link could send. Only EdDSA, ES256 and RS256 are offered. Every existing passkey works.
 - **Adding a row to an account's form asked for a field elsewhere,** and Enter in that form could add or remove a row instead of saving. A new row can now be typed in at once, and Enter saves.
+- **On a slow connection, "Use your passkey" could ask the browser too late.** Safari may then not offer its own passkeys. The sign-in pages now show the button once a click on it can go straight to the browser. On a page that was open for more than
+  four minutes, the first click gets it ready, and the page says to press again.
 
 ### New
 

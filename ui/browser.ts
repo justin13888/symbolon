@@ -6,7 +6,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Page } from "playwright";
+import { chromium, type Page, type Route } from "playwright";
 
 const picture = process.argv[2];
 const shots = process.env["SHOTS"]; // a directory for pictures of what changes most
@@ -182,6 +182,13 @@ try {
   const asks = (issuer: string, id: string) =>
     `${issuer}/authorize?${new URLSearchParams({ client_id: id, redirect_uri: app, response_type: "code", scope: "openid profile email offline_access", state: "s" })}`;
   const request = asks(auth, "notes");
+  const prompts = "**/api/requests/*/ask";
+  /** Has a prompt come late, and the server see the cookie that the browser had when it asked, as on a busy machine. */
+  const late = async (route: Route) => {
+    const cookie = (await context.cookies(auth)).map(({ name, value }) => `${name}=${value}`).join("; ");
+    await page.waitForTimeout(1000);
+    await route.fulfill({ response: await route.fetch({ headers: { ...route.request().headers(), cookie } }) });
+  };
   const arrived = (at = page) => at.waitForURL((url) => url.href.startsWith(app) && url.searchParams.has("code"));
 
   // The first accounts and passkey, from signed lines.
@@ -454,12 +461,15 @@ try {
   await page.click("text=Cancel");
   await page.waitForURL((url) => url.href.startsWith(app) && url.searchParams.get("error") === "access_denied" && url.searchParams.get("state") === "s");
   await page.goto(request);
+  await page.waitForSelector("text=Use your passkey");
+  await page.route(prompts, late);
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Continue as Ada Lovelace");
   const learned = ["Notes learns, now and when it changes:", "NameAda Lovelace", "Emailada@example.com", "Usernameada", "ID1", "Groupseditorson call", "Attributesteam: engines"].join("");
   assert.equal(await page.locator(".learned").textContent(), learned);
   assert.equal(await page.locator(".learned dd:text-is('on call')").count(), 1);
   const signIn = await shoot(page);
+  await page.unroute(prompts);
   if (shots) await page.screenshot({ path: join(shots, "continue.png"), fullPage: true });
   await page.click("text=Continue to Notes");
   await arrived();
@@ -604,23 +614,41 @@ try {
   await idle.clock.fastForward("14:00");
   await idle.waitForTimeout(500);
   assert(await idle.isVisible("text=Sign out"), "signed out too early");
+  await idle.route("**/api/sign-in/ask", () => {}); // it doesn't wait for an answer to that
   const ended = idle.waitForResponse(`${account}/api/sign-out`);
   await idle.clock.fastForward("01:10");
   await idle.waitForSelector("text=nothing happened here");
   assert((await ended).ok(), "the server wasn't told");
+  if (shots) await idle.screenshot({ path: join(shots, "idle.png") });
   await idle.goto(`${auth}/`);
   await idle.waitForSelector("text=Ada Lovelace");
   await idle.close();
   // The other page finds out from the server.
   await page.waitForSelector("text=nothing happened here", { timeout: 15_000 });
+  await page.waitForSelector("text=Use your passkey");
+  if (shots) await page.screenshot({ path: join(shots, "signed-out.png") });
   problems.splice(0, problems.length, ...problems.filter((text) => !text.includes("401")));
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Sign out");
 
   // One browser is one device, however often it signs in, but the portal counts apart.
+  // No click waits for a prompt: not for a late one, not after a passkey failed, and not once the prompt is too old.
+  await page.route(prompts, late);
   await page.goto(`${request}&prompt=login`);
+  await devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified: false });
+  await page.click("text=Use your passkey");
+  await page.waitForSelector("text=No passkey was used");
+  await devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified: true });
+  await page.evaluate(() => {
+    const { now } = Date;
+    Date.now = () => now() + 5 * 60_000;
+  });
+  await page.click("text=Use your passkey");
+  await page.waitForSelector("text=The page had to catch up");
+  if (shots) await page.screenshot({ path: join(shots, "too-old.png") });
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Continue as Ada Lovelace");
+  await page.unroute(prompts);
   await page.click("text=Continue to Notes");
   await arrived();
   await page.goto(account);
