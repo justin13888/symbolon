@@ -105,9 +105,10 @@ Each server has [a trail](trail.md) of its own, in which a change shows. It neve
 
 **Except:**
 
+- A server that learns a change, a removal or a block from another one has no entry that says so. It only notes which sessions that ended. So [look at every server's trail](trail.md#look-at-every-server) before you say that something didn't happen.
 - Whoever owns a server can write its whole trail again. Only an older copy shows that, until the servers [watch each other's](https://github.com/justin13888/symbolon/issues/23).
 - Someone who floods a server [hides some of what they did themselves](trail.md#what-a-flood-can-hide): strangers which attempts they made, a stolen session or an app the details of what it did again, and a passkey with about 125 sign-ins also which of those it was. None
-  hides how often, that a person opened an app or did something to an account, or anything that another person did. From where a session was used again takes 30 networks a day to hide, which any IPv6 range of /43 has.
+  hides how often, that a person opened an app or did something to an account, or anything that another person did. From where, or with which browser, a session was used again takes 30 networks or 30 browsers a day to hide. Any IPv6 range of /43 has that many networks, and a browser's name can be made up.
 - Whoever keeps at it fills the trail, [in 122 days with a passkey, in 92 with an admin's if there are 100 accounts, and in 24 with an app that 100 people use](trail.md#what-a-flood-can-hide). Then it takes no more, so alert on how fast it grows.
 - A crash loses the last second, in a flood a few more, and how often things were repeated in the last day. A full trail loses more, and an entry says how much.
 - What an older version did [is mostly unknown](trail.md#beside-an-older-version), but that it ran isn't.

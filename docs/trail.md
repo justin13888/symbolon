@@ -28,8 +28,18 @@ checked if it was printed without a filter: its last line says where it must end
 | An unlocked device was stolen | End its sessions, then `--device` and `--since` the theft. Apps that go on by themselves show as `token_renewed` and `token_used`, whose `last` is there once the session has ended, or within a day |
 | A cookie was copied | `--session`: one session then has two addresses in `client`, or two browsers in `agent` |
 | Someone tries to get in | `sign_in_failed` has the `reason`, and `app_refused` who has no access to the app. A `passkey_asked` with nothing after it was abandoned |
-| Someone changed things with a stolen session | `--session`. `change_asked` and `account_saved` for the same change have the same `change`, so without the second, nobody approved it |
+| Someone changed things with a stolen session | `--session`, for the `change` of each `change_asked`. Where the signed line for it was entered, `line_used` has the same `change`, and no session. If this trail has none, [look at the other servers](#look-at-every-server) before you say that nobody approved it |
 | An app's log shows something odd | `--session` with its `sid`. `app_opened` there has the session, the device and the passkey |
+
+### Look at every server
+
+A trail has only what happened at its own server, and so has the history in the portal. So one trail can't show that nobody approved a change:
+
+- **A signed line** is in the trail of each server where it was entered, as `line_used`. What it did is there too, such as `account_saved`, `account_removed` or `person_unblocked`, unless that server was waiting for a baseline.
+- **A block or a removed passkey** is only in the trail of the server where someone did it, as `person_blocked` or `passkey_removed`.
+- **A server that learns any of these from another server** does the same, but has no entry that says so. It only has a `session_closed` for each session that this ended, without the reason.
+
+Run `symbolon audit` for each server, and look for the same `change` or `person`. If it's in none of them, it may still have happened in [a gap](#beside-an-older-version), or while a trail [took no more](#how-much-is-kept), or a server's owner wrote its trail again.
 
 ## What an entry has
 
@@ -52,7 +62,7 @@ checked if it was printed without a filter: its last line says where it must end
 | `times`, `first`, `last` | It stands for so many more that weren't listed, alike in all that it has. `cause` is an entry like them |
 | `version` | Which version started or stopped |
 
-**No token, code, cookie, link or key is ever in it,** nor a hash of one. It does have names, emails and attributes from changed accounts, the names that people give their passkeys, and addresses.
+**No token, code, cookie, link or private key is ever in it,** nor a hash of one. Of a machine's secret it has only the short name, the first 12 characters of its hash. `was` and `is` have a machine's whole public key, which is no secret. It does have names, emails and attributes from changed accounts, the names that people give their passkeys, and addresses.
 
 ## Events
 
