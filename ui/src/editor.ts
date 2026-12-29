@@ -130,7 +130,7 @@ export function accountForm(account: Record, isNew: boolean, { apps = [], server
   bySecret.input.onchange = choose;
   choose();
   /** Gives what a machine proves itself with. Secrets are said to be a choice once every server can read that, and stay so. */
-  const proves = () => bySecret.input.checked ? { secrets: secrets.read(), ...((!lacking ||account.legacy_without_dpop) && { legacy_without_dpop: true }) } : { keys: keys.read() };
+  const proves = () => bySecret.input.checked ? { secrets: secrets.read(), ...((!lacking || account.legacy_without_dpop) && { legacy_without_dpop: true }) } : { keys: keys.read() };
 
   const read = (): Record => ({
     id: id.input.value.trim(),
