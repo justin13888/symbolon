@@ -311,6 +311,28 @@ func TestEachPeerHasItsOwnRoom(t *testing.T) {
 	}
 }
 
+// TestRoomForASwap has two processes of a peer's, one of which takes over from the other, each with a connection for its facts and one for its trail.
+// Two more that broke off before that haven't ended yet.
+func TestRoomForASwap(t *testing.T) {
+	first, second := testkit.Configs(t)
+	home := prepare(t, first)
+	address := open(t, home)
+	for i, path := range []string{"/facts", "/facts", "/facts", "/trail", "/facts", "/trail"} {
+		link, err := dial(t.Context(), address, first.Link.Key.Public())
+		check(t, err)
+		defer link.conn.Close() //nolint:errcheck // a test
+		_, err = link.exchange(t.Context(), http.MethodPost, path, callerProof(t, second.Issuer, second.Link.Key, link.bound), []byte("{}"))
+		if path == "/facts" && err != nil || errors.Is(err, errTrouble) { // that isn't a statement, but it's read
+			t.Fatalf("connection %d: %v", i+1, err)
+		}
+	}
+	home.room.mu.Lock()
+	defer home.room.mu.Unlock()
+	if got := home.room.count(home.links[0]); got != 6 {
+		t.Errorf("it holds %d, so this tests less than it says", got)
+	}
+}
+
 // TestNoLinkStays has a peer and strangers keep a connection in every way there is. None outlasts the limits.
 func TestNoLinkStays(t *testing.T) {
 	const short, long = 300 * time.Millisecond, time.Minute

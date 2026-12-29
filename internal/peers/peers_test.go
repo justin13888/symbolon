@@ -308,7 +308,7 @@ func TestPeerIsNotTrusted(t *testing.T) {
 // TestOneMessageAtATime has a peer that calls twice at once wait, without holding up another.
 func TestOneMessageAtATime(t *testing.T) {
 	servers := mesh(t, 3)
-	servers[0].links[0].serving <- struct{}{}
+	servers[0].links[0].serving["/facts"] <- struct{}{}
 	name := servers[0].config.Issuer[len("https://"):]
 	check(t, servers[2].Talk(t.Context(), name))
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -316,7 +316,7 @@ func TestOneMessageAtATime(t *testing.T) {
 	if err := servers[1].Talk(ctx, name); err == nil {
 		t.Error("two at once")
 	}
-	<-servers[0].links[0].serving
+	<-servers[0].links[0].serving["/facts"]
 	check(t, servers[1].Talk(t.Context(), name))
 }
 
@@ -765,7 +765,7 @@ func TestPeerRestsAfterEachMessage(t *testing.T) {
 	body := []byte(`{"told":true,"refusals":[` + strings.Repeat(`{},`, maxRefusals-1) + `{}]}`)
 	_, err = link.exchange(t.Context(), http.MethodPost, "/facts", proof, body)
 	check(t, err)
-	if len(home.links[0].serving) != 1 {
+	if len(home.links[0].serving["/facts"]) != 1 {
 		t.Error("the next message is taken at once")
 	}
 	began := time.Now()

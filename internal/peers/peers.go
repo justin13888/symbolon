@@ -50,10 +50,11 @@ const (
 	maxHash = 2 * sha256.Size
 	// maxStrangers bounds the connections to this server that haven't proven a peer's key.
 	maxStrangers = 64
-	// maxEach bounds those of one peer. An honest one has two, or four during a swap, and those that broke off take time to end.
+	// maxEach bounds those of one peer. An honest one has two, for its facts and its trail, or four during a swap, and
+	// those that broke off take time to end.
 	maxEach = 6
-	// rest is how many times as long as a message took its sender waits for the next, for at most maxRest. So one peer gets a fifth
-	// of a processor.
+	// rest is how many times as long as a message took its sender waits for the next of its kind, for at most maxRest. So one
+	// peer gets a fifth of a processor for its facts, and one for its trail.
 	rest, maxRest = 4, 2 * time.Second
 	// A peer may be hostile, so what's kept of its answer is bounded, and checked.
 	maxSessions = 500
@@ -219,8 +220,8 @@ type Peers struct {
 type peer struct {
 	*config.Peer
 	changed chan struct{}
-	written chan struct{} // as changed, for its audit trail alone
-	serving chan struct{}
+	written chan struct{}            // as changed, for its audit trail alone
+	serving map[string]chan struct{} // by path, so that nothing about a trail holds up a block
 	// follows is the last number of this server's trail that it has, or nil if it's told no more before it says that again.
 	follows atomic.Pointer[int64]
 
@@ -234,7 +235,10 @@ type peer struct {
 func New(c *config.Config, s *store.Store, events *telemetry.Recorder) *Peers {
 	p := &Peers{config: c, store: s, events: events, room: room{idle: idleTimeout, life: linkTimeout}}
 	for _, one := range c.Peers {
-		p.links = append(p.links, &peer{Peer: one, changed: make(chan struct{}, 1), written: make(chan struct{}, 1), serving: make(chan struct{}, 1)})
+		p.links = append(p.links, &peer{
+			Peer: one, changed: make(chan struct{}, 1), written: make(chan struct{}, 1),
+			serving: map[string]chan struct{}{"/facts": make(chan struct{}, 1), "/trail": make(chan struct{}, 1)},
+		})
 	}
 	slices.SortFunc(p.links, func(a, b *peer) int { return strings.Compare(a.Name(), b.Name()) })
 	return p
@@ -641,9 +645,10 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request, do func(ctx cont
 			return
 		}
 	}
-	// One at a time from each, so that many can't fill the memory together.
+	// One of each kind at a time from each, so that many can't fill the memory together.
+	serving := from.serving[r.URL.Path]
 	select {
-	case from.serving <- struct{}{}:
+	case serving <- struct{}{}:
 	case <-time.After(turnTimeout):
 		p.events.Record(ctx, telemetry.PeerRefused, "peer", from.Name(), "error", "an earlier message of its isn't done")
 		http.Error(w, "busy", http.StatusServiceUnavailable)
@@ -652,7 +657,7 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request, do func(ctx cont
 	var raw []byte
 	body, unread := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSize))
 	began := time.Now()
-	defer func() { time.AfterFunc(min(rest*time.Since(began), maxRest), func() { <-from.serving }) }()
+	defer func() { time.AfterFunc(min(rest*time.Since(began), maxRest), func() { <-serving }) }()
 	if err = unread; err == nil {
 		raw, err = do(ctx, from, body)
 	}

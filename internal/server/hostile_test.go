@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -29,6 +30,7 @@ import (
 	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/testkit"
+	"github.com/justin13888/symbolon/internal/trail"
 )
 
 // memory is what a server must manage with, in KiB, whatever another one sends. Under a limit of 128 MiB that leaves a margin.
@@ -122,8 +124,9 @@ func apart(t *testing.T, c *config.Config, peers ...string) (public, internal, l
 }
 
 // stay sends one message to a server's link as its peer, once the server is about to read it and body returns it. It returns the status, or 0
-// if the link broke. If there's an answer, it runs hold unless that's nil, and keeps the link until the other end closes it.
-func stay(ctx context.Context, address, issuer string, key *hybrid.PrivateKey, body func() []byte, hold func()) int {
+// if the link broke. The end of a trail comes a second after the rest, which the server has to keep meanwhile. If there's an answer, it runs hold
+// unless that's nil, and keeps the link until the other end closes it.
+func stay(ctx context.Context, address, path, issuer string, key *hybrid.PrivateKey, body func() []byte, hold func()) int {
 	conn, err := (&tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true}}).DialContext(ctx, "tcp", address)
 	if err != nil {
 		return 0
@@ -133,13 +136,19 @@ func stay(ctx context.Context, address, issuer string, key *hybrid.PrivateKey, b
 	state := conn.(*tls.Conn).ConnectionState()
 	bound, _ := state.ExportKeyingMaterial("EXPORTER-symbolon-link-v1", nil, 32)
 	proof, _ := key.Sign("symbolon-caller-v2", bound)
-	_, _ = fmt.Fprintf(conn, "POST /facts HTTP/1.1\r\nHost: peer\r\nCaller: %s\r\nCaller-Proof: %s\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n",
-		issuer, base64.StdEncoding.EncodeToString(proof))
+	_, _ = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: peer\r\nCaller: %s\r\nCaller-Proof: %s\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n",
+		path, issuer, base64.StdEncoding.EncodeToString(proof))
 	reader := bufio.NewReader(conn)
 	response, err := http.ReadResponse(reader, nil)
 	if err == nil && response.StatusCode == http.StatusContinue {
 		said := body()
-		go func() { _, _ = fmt.Fprintf(conn, "%x\r\n%s\r\n0\r\n\r\n", len(said), said) }() // the answer may come before all of it was read
+		go func() { // the answer may come before all of it was read
+			_, _ = fmt.Fprintf(conn, "%x\r\n%s\r\n", len(said), said)
+			if path == "/trail" {
+				time.Sleep(time.Second)
+			}
+			_, _ = io.WriteString(conn, "0\r\n\r\n")
+		}()
 		response, err = http.ReadResponse(reader, nil)
 	}
 	if err != nil {
@@ -213,7 +222,7 @@ func TestBlockArrivesThroughAFlood(t *testing.T) {
 			running.Go(func() {
 				for ctx.Err() == nil {
 					held := false
-					stay(ctx, address, issuer, key, func() []byte { return []byte("{}") }, func() { held = true; holding.Add(1) })
+					stay(ctx, address, "/facts", issuer, key, func() []byte { return []byte("{}") }, func() { held = true; holding.Add(1) })
 					if held {
 						holding.Add(-1)
 					}
@@ -272,6 +281,35 @@ func messages(size, commas int) map[string][]byte {
 		"too many names":  mix(size - 3*commas - 1000),
 		"facts, please":   []byte(`{}`),
 	}
+}
+
+// trails returns two messages about a server's trail: a whole one that's as large as may be, and one that says it's another now, so that the
+// server that hears of it asks for everything again.
+func trails(t *testing.T, c *config.Config) (whole, another []byte) {
+	t.Helper()
+	signed := func(s trail.Statement, texts ...string) []byte {
+		s.Server, s.First, s.Last = c.Name(), 1, trail.MaxSent
+		text, _ := json.Marshal(s)
+		signature, err := c.Link.Key.Sign(trail.Purpose, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []byte(strings.Join(append([]string{string(text), base64.StdEncoding.EncodeToString(signature)}, texts...), "\n"))
+	}
+	var texts []string
+	hash := ""
+	for i := range trail.MaxSent {
+		text, err := (trail.Entry{Number: int64(i + 1), Before: hash, ID: "x", Time: time.Now(), Event: strings.Repeat("\n", 930)}).Text()
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash, texts = trail.Hash(text), append(texts, text)
+	}
+	whole = signed(trail.Statement{End: trail.End(trail.MaxSent, hash)}, texts...)
+	if len(whole) > 2<<20 || len(whole) < 15<<17 {
+		t.Fatalf("%d bytes", len(whole))
+	}
+	return whole, signed(trail.Statement{Has: trail.MaxSent, Hash: trail.Hash(""), End: trail.End(trail.MaxSent, trail.Hash(""))})
 }
 
 // TestCrowdedRequestIsRefused has a stranger send a page's API many things that take more memory than bytes.
@@ -401,12 +439,26 @@ func TestHostilePeerTakesNoMemory(t *testing.T) {
 		flooding.Go(func() {
 			for ctx.Err() == nil {
 				name := "nothing"
-				status := stay(ctx, link, c.Issuer, c.Link.Key, func() []byte { which := next(ctx, to); name = names[which]; return all[which] }, nil)
+				status := stay(ctx, link, "/facts", c.Issuer, c.Link.Key, func() []byte { which := next(ctx, to); name = names[which]; return all[which] }, nil)
 				mu.Lock()
 				got[fmt.Sprint(name, " ", status)]++
 				mu.Unlock()
 			}
 		})
+	}
+	for _, c := range configs[1:] { // each also has its trail's place all the time, with as much as fits that's checked and stored, again and again
+		whole, another := trails(t, c)
+		for range 2 {
+			flooding.Go(func() {
+				for turn := 0; ctx.Err() == nil; turn++ {
+					said := [][]byte{whole, another}[turn%2]
+					status := stay(ctx, link, "/trail", c.Issuer, c.Link.Key, func() []byte { return said }, nil)
+					mu.Lock()
+					got[fmt.Sprint("trail ", status)]++
+					mu.Unlock()
+				}
+			})
+		}
 	}
 	flooding.Go(func() { // whoever asks how the peers are makes the server ask them, every ten seconds
 		for ctx.Err() == nil {
@@ -460,7 +512,7 @@ func TestHostilePeerTakesNoMemory(t *testing.T) {
 	if met < len(costly) && !testing.Short() {
 		t.Errorf("two messages and two answers met %d times, which isn't enough for %q", met, costly)
 	}
-	for _, name := range costly { // what's refused costs nothing, and would test nothing
+	for _, name := range append(costly, "trail") { // what's refused costs nothing, and would test nothing
 		if !testing.Short() && !slices.ContainsFunc(slices.Collect(maps.Keys(got)), func(one string) bool { return strings.HasPrefix(one, name) && strings.HasSuffix(one, " 200") }) {
 			t.Errorf("no message with %s was taken", name)
 		}

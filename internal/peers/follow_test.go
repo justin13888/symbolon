@@ -249,6 +249,43 @@ func TestFactsDontWaitForTheTrail(t *testing.T) {
 	<-done
 }
 
+// begun sends the start of a message about a trail on a new connection, and nothing more.
+func begun(t *testing.T, to *tapped, from *config.Config) {
+	t.Helper()
+	of := from.Peers[slices.IndexFunc(from.Peers, func(p *config.Peer) bool { return p.Name() == to.config.Name() })]
+	link, err := dial(t.Context(), of.Address, of.Key)
+	check(t, err)
+	t.Cleanup(func() { _ = link.conn.Close() })
+	header := callerProof(t, from.Issuer, from.Link.Key, link.bound)
+	_, err = fmt.Fprintf(link.conn, "POST /trail HTTP/1.1\r\nHost: peer\r\n%s: %s\r\n%s: %s\r\nContent-Length: %d\r\n\r\n{", callerHeader, header.Get(callerHeader), proofHeader, header.Get(proofHeader), maxSize)
+	check(t, err)
+}
+
+// TestHalfATrailHoldsUpNoFact has a server send a message about its trail so slowly that it's still not all there when it tells of a block. That
+// arrives at once, and nobody is blamed.
+func TestHalfATrailHoldsUpNoFact(t *testing.T) {
+	servers := mesh(t, 2)
+	home, away := servers[0], &tapped{Peers: servers[1]}
+	away.events.Trail = &trail.Log{}
+	check(t, home.store.Learn(t.Context(), testkit.Seed(t), nil))
+	begun(t, away, home.config)
+	turn := away.links[0].serving["/trail"]
+	for began := time.Now(); len(turn) == 0; time.Sleep(time.Millisecond) {
+		if time.Since(began) > 5*time.Second {
+			t.Fatal("it doesn't read it, so this tests nothing")
+		}
+	}
+	check(t, home.store.Block(t.Context(), "2"))
+	began := time.Now()
+	check(t, home.Talk(t.Context(), away.config.Name()))
+	if took := time.Since(began); took > turnTimeout/2 || !strings.Contains(says(t, away.Peers), "!2") {
+		t.Errorf("after %v it has %s", took, says(t, away.Peers))
+	}
+	if _, others := away.alarms(); others["peer_refused"] > 0 || len(turn) == 0 {
+		t.Errorf("it noted %v, and %d are read", others, len(turn))
+	}
+}
+
 // signed returns a message as a server with the key sends it.
 func signed(t *testing.T, key *hybrid.PrivateKey, purpose string, s trail.Statement, texts ...string) string {
 	t.Helper()
