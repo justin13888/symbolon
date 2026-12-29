@@ -76,10 +76,10 @@ function signInPage(lead = "Passkeys, sessions and profile") {
 /** After how long without use the page signs out. The server does the same by itself. */
 const idle = 15 * 60_000;
 
-// Use is any call but the page's own polling. Every tab of the portal is one session, so they share when that was.
+// Use is any call but those that the page makes by itself. Every tab of the portal is one session, so they share when that was.
 api.use({
   onResponse({ request, response }) {
-    if (response.ok && !/\/api\/(status|portal\?alone=true)$/.test(request.url)) localStorage["used"] = String(Date.now());
+    if (response.ok && !/\/api\/(status|sign-in\/ask|portal\?alone=true)$/.test(request.url)) localStorage["used"] = String(Date.now());
   },
 });
 

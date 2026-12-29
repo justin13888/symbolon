@@ -68,6 +68,10 @@ export function passkeyButton(label: string, className: string, ask: () => Promi
       }
     });
   } }, h("span", {}, label), h("span", {}, "loading…"));
+  // Whoever comes back to a page that was left open finds it ready.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && made.isConnected && old()) void refill();
+  });
   if (!next) void refill();
   return made;
 }

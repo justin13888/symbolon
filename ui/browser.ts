@@ -301,6 +301,17 @@ try {
         await later();
         await again();
       },
+      "too old, but looked at again": async () => {
+        await open();
+        await ready.waitFor();
+        await later();
+        const used = await page.evaluate(() => localStorage["used"] as string);
+        const answered = page.waitForResponse(prompts);
+        await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+        await (await answered).finished();
+        await cancelled();
+        if (url === account) assert.equal(await page.evaluate(() => localStorage["used"] as string), used, "asking for a prompt is use");
+      },
     };
     await page.setViewportSize({ width: 360, height: 720 });
     await passkeysWork(false);
