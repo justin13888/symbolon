@@ -62,14 +62,15 @@ func (s *Server) Handler() (http.Handler, error) {
 	if s.Config.Portal != nil {
 		hosts[host(s.Config.Portal.URL)] = s.portalPages()
 	}
-	return telemetry.Clients(s.Config.TrustedProxies, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	serve := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		pages, ok := hosts[r.Host]
 		if !ok {
 			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
 			return
 		}
 		pages.ServeHTTP(w, r)
-	})), nil
+	})
+	return telemetry.Clients(s.Config.TrustedProxies, telemetry.Certificates(s.Config.TrustedProxies, s.Config.Beta.DeviceHeader, serve)), nil
 }
 
 // host returns the host and port of an origin.
@@ -119,7 +120,7 @@ func (s *Server) headers(next http.Handler) http.Handler {
 			http.Error(w, "can't read the address", http.StatusBadRequest)
 			return
 		}
-		// The mux would send it on to the clean path with a 307, which repeats what was posted, such as a secret.
+		// The mux would send it on to the clean path, where what was posted, such as a secret, has no business following.
 		if r.Method != http.MethodGet && path.Clean(r.URL.Path) != r.URL.Path {
 			http.NotFound(w, r)
 			return
@@ -147,14 +148,17 @@ func (s *Server) headers(next http.Handler) http.Handler {
 	})
 }
 
-// watched remembers the status.
+// watched remembers the status, and lets no redirect repeat what was posted.
 type watched struct {
 	http.ResponseWriter
 	status int
 }
 
-// WriteHeader notes the status and passes it on.
+// WriteHeader notes the status and passes it on. Go's own redirects, for a path that isn't clean, become a 303 like every other.
 func (w *watched) WriteHeader(status int) {
+	if status/100 == 3 && status != http.StatusNotModified {
+		status = http.StatusSeeOther
+	}
 	w.status = status
 	w.ResponseWriter.WriteHeader(status)
 }

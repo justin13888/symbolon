@@ -22,7 +22,7 @@ func (p *Provider) endSession(w http.ResponseWriter, r *http.Request) {
 		tell(w, r, err)
 		return
 	}
-	http.Redirect(w, r, next, http.StatusFound)
+	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
 // leave does the work of endSession, and returns where to go. It signs the person out of this browser if the app proved who they are.

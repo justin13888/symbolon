@@ -186,18 +186,23 @@ func (p *Provider) refuseMachine(w http.ResponseWriter, r *http.Request, by *cal
 	p.refuse(w, r, refusal(invalidClient, "wrong client ID or %s", by.kind))
 }
 
-// Introspection tells an app whose token it holds. An inactive token gets no other field.
-type Introspection struct {
-	Active     bool              `json:"active"`
-	App        string            `json:"aud,omitempty"`
-	Issuer     string            `json:"iss,omitempty"`
+// Told is what Introspection says about the person or machine.
+type Told struct {
 	Subject    string            `json:"sub,omitempty"`
 	Username   string            `json:"username,omitempty"`
 	Name       string            `json:"name,omitempty"`
 	Email      string            `json:"email,omitempty"`
 	Groups     []string          `json:"groups,omitempty"`
 	Attributes map[string]string `json:"attributes,omitempty"`
-	Expires    int64             `json:"exp,omitempty"`
+}
+
+// Introspection tells an app whose token it holds. An inactive token gets no other field.
+type Introspection struct {
+	Active bool   `json:"active"`
+	App    string `json:"aud,omitempty"`
+	Issuer string `json:"iss,omitempty"`
+	Told
+	Expires int64 `json:"exp,omitempty"`
 	// Machine tells a machine's token from a person's.
 	Machine bool `json:"machine,omitempty"`
 	// Client and Scope are set for a person's token: the app they signed in to, and what it asked for.
@@ -249,8 +254,8 @@ func (p *Provider) introspect(w http.ResponseWriter, r *http.Request) {
 		machine := found.Machine
 		p.events.Trace(ctx, telemetry.TokenUsed, "person", machine.ID, "app", app, "by", app)
 		about := Introspection{
-			Active: true, App: app, Issuer: p.config.Issuer, Subject: machine.ID, Username: machine.Username, Name: machine.Name,
-			Groups: machine.Apps[app], Attributes: machine.Attributes, Expires: found.Expires / 1000, Machine: true,
+			Active: true, App: app, Issuer: p.config.Issuer, Expires: found.Expires / 1000, Machine: true,
+			Told: Told{Subject: machine.ID, Username: machine.Username, Name: machine.Name, Groups: machine.Apps[app], Attributes: machine.Attributes},
 		}
 		if found.Key != "" {
 			about.Type, about.Bound = "DPoP", &Bound{found.Key}

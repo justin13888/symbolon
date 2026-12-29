@@ -124,6 +124,12 @@ A server that starts asks the others first, for at most 10 seconds, so that one 
 stays, too. Once it's too much, the servers no longer hear of anything from each other, blocks included, though each still works alone. The log says that the facts no longer fit, `symbolon_peer_result` is `failed` or `refused`, and the portal shows it. **Sign a
 new `baseline`** then, which drops every earlier line but an `unblock`.
 
+**The names in a message's objects have at most 512 KiB together,** as sent and with their quotes, known or not. A message with more is refused, as one with over 40,000 commas is. The most that this version sends is about half of that.
+
+**It has at most 13,334 refusals,** which are blocks and removed passkeys. This version writes three fields of each, so the limit on commas leaves room for fewer. A message with more is refused, since one that's passed over in silence could be a block.
+
+A later version may add fields, but must stay within all four limits, since a server that can't read a message hears of no block in it.
+
 **The portal lists every server by name, in lexical order,** its own among them: whether it answered, whether it has the same facts, and which one needs an upgrade.
 
 ### Servers of different versions
@@ -131,6 +137,9 @@ new `baseline`** then, which drops every earlier line but an `unblock`.
 **Each message says the sender's version and what it can read:** the version of lines, and each feature of them that came after 0.6. Only servers that proved themselves are told, and the approver. Of the answer, a
 server keeps the version if it has the form of one, and the names that it knows itself. So none of it is in the other one's words.
 A request that's carried by hand, which whoever has a link can get too, names no version, and only the features that the change itself takes.
+
+**Servers also tell each other which parts of the [beta](deployment.md#one-device-at-several-servers-beta) they have on:** `beta-device-join` if `device_join` is configured, and `beta-device-header` if `device_header` is. Only a portal compares devices, so
+a server says it when it asks, if it has a portal itself, and when it answers, if its own list names a portal for the server that asked. No line needs either, so one that's missing holds back only that part of the beta. The approver isn't told.
 
 - **"In step" means the same facts, and that both can read all of them.** One that can't is `outdated`, which is neither `refused` nor `unproven`. Facts still go both ways.
 - **A new feature waits for every server in the list.** An admin can't ask for a change that needs one before each has said that it can read it, and a signed line with it is refused. 0.6.1 says nothing, so it can't. One that lies, or
@@ -173,7 +182,7 @@ field and leaves that account alone.
 ### Which servers get a portal
 
 **One portal, on the server you trust most, is right when the others are more exposed.** The approver has to believe a portal in who is behind what it shows: whose a new passkey is, and which admin asked for a change. No signature helps there. A server
-without `[portal]` is never asked. All that's ever signed of what it says are IDs: of its wait (below), and of blocks when an admin lifts them. Each has 26 letters and digits, and is shown to nobody. It hears nothing of who is signed in at the others, and can't end a single session there.
+without `[portal]` is never asked. All that's ever signed of what it says are IDs: of its wait (below), and of blocks when an admin lifts them. Each has 26 letters and digits, and is shown to nobody. It hears nothing of who is signed in at the others, or on what device, and can't end a single session there.
 
 The price: while that one portal is down, nobody can change an account, add a passkey or lift a block. Signing in goes on everywhere. Servers that you trust alike can each have one, and then any of them will do.
 
@@ -214,8 +223,11 @@ blocked stays.
 | It lies about its version, or about what it can read | Hold back what's new, until it's taken out of the list | A change that needs nothing new asks for none of that. Saying that it can read everything only means that it ignores a part itself |
 | It says that the approver, or itself, can't read a change | Hold back what waits on it, or a `baseline`, until it's left out | Only the line key's own lines can stop the command for all |
 | It has its sessions carry a message, or its wait a strange ID | Nothing | A browser's name is one that we know, an app one that the account may use, and the IDs of a wait and a device have one form |
+| It claims that its sign-ins are on someone else's device, by its ID, certificate or join ([beta](deployment.md#one-device-at-several-servers-beta)) | Have its own sign-ins shown under a device of the same person, as its word | A portal compares each claim with what its own server recorded, so it joins nothing that others saw. A join is told only to the server whose portal asked |
+| It wants to know who shares a computer (beta) | With a portal and `device_header`, find out who else uses a certificate that it has seen, at each server that has that on too | Not prevented. The hash that names a certificate for one person has no secret in it, since every server must be able to make it. [Leave the setting out](deployment.md#one-device-at-several-servers-beta) where that matters |
+| It sends someone a link to join devices, or passes one on (beta) | End a join that they have, if they say yes to it with their passkey: their device is then shown on its own, until they join it again | Both ends need the same person's passkey. The two match only for one start, in the browser and at the portal where it began, within a minute |
 | It's the server chosen for a `baseline` | Add an account or passkey, if an admin says yes to a difference that they shouldn't | What another server doesn't have, or has otherwise, is asked by itself |
-| It floods the others | Use the space for 16 blocks an account, hide a real one among them, and keep a fifth of a processor busy | "And more" keeps the account blocked until an admin lifts that too. A message has at most 2 MiB and 40,000 commas, so it can't fill the memory. A server handles one call at a time from each other one, which then waits four times as long as that took, and checks no more signatures after one of our version that's wrong. It keeps 64 lines that only a later version can read, and none that the line key didn't sign |
+| It floods the others | Use the space for 16 blocks an account, hide a real one among them, and keep a fifth of a processor busy | "And more" keeps the account blocked until an admin lifts that too. A message has at most 2 MiB, 40,000 commas and 512 KiB of names, so it can't fill the memory. A server handles one call at a time from each other one, which then waits four times as long as that took, and checks no more signatures after one of our version that's wrong. It keeps 64 lines that only a later version can read, and none that the line key didn't sign |
 | It holds all the connections it can | Use its own 4 places, and otherwise what a stranger can (below) | Each server has places of its own, and a connection ends after 20 seconds |
 | It keeps a machine's secret that was sent to it | Use it at the other servers that the secret names, from an address that the account lists | Each server checks both, and only the line key can change them. A secret that names one server is worth nothing elsewhere. A machine with keys sends no secret, and what it signs names one server. One from before 0.7 names none, and works at all until its account is changed |
 | Its pages set cookies for the whole domain, since all share it | Fill someone's browser with so many that another server refuses it, until they delete them | No cookie of ours can be set or read that way. For an admin, a browser profile that never opens the exposed server helps |

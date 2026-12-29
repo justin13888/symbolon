@@ -41,6 +41,7 @@ type Config struct {
 	// MachineTokens is how many unexpired tokens each machine may have here.
 	MachineTokens int      `toml:"machine_tokens"`
 	Trail         Trail    `toml:"trail"`
+	Beta          Beta     `toml:"beta"`
 	Database      string   `toml:"database"`
 	SigningFiles  []string `toml:"signing_keys"`
 	Brand         Brand    `toml:"brand"`
@@ -75,6 +76,14 @@ type Trail struct {
 	Keep Duration `toml:"keep"`
 	// Entries is how many there may be. Beyond it, none is added until enough have expired.
 	Entries int64 `toml:"entries"`
+}
+
+// Beta turns on what isn't proven yet. It shows more, and never decides who gets in or stays out.
+type Beta struct {
+	// DeviceHeader is where the TrustedProxies put the SHA-256 of a browser's client certificate, or empty.
+	DeviceHeader string `toml:"device_header"`
+	// DeviceJoin lets people join their browser's device at a portal with those at sign-in pages.
+	DeviceJoin bool `toml:"device_join"`
 }
 
 // Portal is where people manage their passkeys, and admins the accounts. Each server may have one.
@@ -195,6 +204,12 @@ func (c *Config) Warnings() []string {
 	if c.Portal == nil && !slices.ContainsFunc(c.Peers, func(p *Peer) bool { return p.Portal != "" }) {
 		all = append(all, "no [portal], and no peer has one: nobody can change an account or add a passkey")
 	}
+	if c.Beta.DeviceHeader != "" {
+		all = append(all, fmt.Sprintf("beta.device_header is beta: %s from trusted_proxies says which device someone uses, so the proxy must take it out of what browsers send", c.Beta.DeviceHeader))
+	}
+	if c.Beta.DeviceJoin {
+		all = append(all, "beta.device_join is beta: people can join their devices at several servers")
+	}
 	if c.Session > longSession {
 		all = append(all, "session is over 24h for every app without its own")
 	}
@@ -302,6 +317,9 @@ func twice(value any) string {
 	return ""
 }
 
+// header is how beta.device_header must look.
+var header = regexp.MustCompile(`^[0-9A-Za-z-]*$`)
+
 // accent is how brand.accent must look.
 var accent = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
@@ -322,6 +340,12 @@ func (c *Config) checkServer() error {
 		if proxies.Bits() == 0 {
 			fail("trusted_proxies: %s is everyone", proxies)
 		}
+	}
+	if !header.MatchString(c.Beta.DeviceHeader) {
+		fail("beta.device_header must be the name of a header")
+	}
+	if c.Beta.DeviceHeader != "" && len(c.TrustedProxies) == 0 {
+		fail("beta.device_header needs trusted_proxies: from anyone else it doesn't count")
 	}
 	if c.MachineTokens < 1 {
 		fail("machine_tokens must be at least 1")

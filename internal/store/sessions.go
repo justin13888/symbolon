@@ -31,6 +31,10 @@ type Session struct {
 	// session, which then belongs to no device.
 	Device string `json:"device,omitempty"`
 	Since  int64  `json:"since,omitempty"`
+	// Certificate is the Mark of the client certificate that the device showed last, and Joined that of its join with the portal of the server
+	// that's told. Both are beta, only shown, and only ever set in what servers tell each other. A Join has this server's own.
+	Certificate string `json:"certificate,omitempty"`
+	Joined      string `json:"joined,omitempty"`
 	// New says that this sign-in was the first there. Only CreateSession sets it.
 	New bool `json:"-"`
 	// Name is what they call the device, for them alone.
@@ -131,8 +135,11 @@ func (s *Store) BrowserSessions(ctx context.Context, browser string, portal bool
 }
 
 // Sessions returns every session that hasn't ended, newest first.
-func (s *Store) Sessions(ctx context.Context) ([]Session, error) {
-	return query(ctx, s.read, scanSession, selectSessions+"WHERE s.expires > ? ORDER BY s.created DESC, s.rowid DESC", now())
+func (s *Store) Sessions(ctx context.Context) ([]Session, error) { return s.Newest(ctx, -1) }
+
+// Newest returns the first of Sessions, at most count, without reading the rest into memory. A count below 0 is no limit.
+func (s *Store) Newest(ctx context.Context, count int) ([]Session, error) {
+	return query(ctx, s.read, scanSession, selectSessions+"WHERE s.expires > ? ORDER BY s.created DESC, s.rowid DESC LIMIT ?", now(), count)
 }
 
 // usedEvery is how often a session's use is written down, since every write waits for the disk.

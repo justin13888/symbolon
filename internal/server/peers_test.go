@@ -119,7 +119,7 @@ func TestWorksAlone(t *testing.T) {
 	first, _ := pair(t)
 	ada, adaKey := first.admin(t)
 	first.talk(t)
-	first.config.Peers[0].Address = free(t)
+	first.config.Peers[0].Address = "127.0.0.1:1"
 	_ = first.peers.Talk(t.Context(), "auth2.example.com")
 	if all, err := first.peers.Status(t.Context()); err != nil || all[0].Result != peers.Unreachable {
 		t.Fatalf("got %+v, %v", all, err)
@@ -292,15 +292,12 @@ func TestAsksTheOthersBeforeItServes(t *testing.T) {
 	if err := second.store.Block(t.Context(), "2"); err != nil {
 		t.Fatal(err)
 	}
-	listener := func() net.Listener {
-		l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return l
-	}
 	// The way to the other is slow.
-	slow, real := listener(), first.config.Peers[0].Address
+	slow, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := first.config.Peers[0].Address
 	first.config.Peers[0].Address = slow.Addr().String()
 	t.Cleanup(func() { _ = slow.Close() })
 	go func() {
@@ -319,9 +316,7 @@ func TestAsksTheOthersBeforeItServes(t *testing.T) {
 			go func() { _, _ = io.Copy(in, out); _ = in.Close() }()
 		}
 	}()
-	free := listener()
-	first.config.Listen, first.config.InternalListen, first.Link = free.Addr().String(), "127.0.0.1:0", nil
-	_ = free.Close()
+	first.config.Listen, first.config.InternalListen, first.Link = loopback()+":8080", "127.0.0.1:0", nil
 
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -374,7 +369,7 @@ func TestOutdatedServerIsNotAFailure(t *testing.T) {
 		!strings.Contains(out.String(), `"event":"peer_outdated","peer":"auth2.example.com"`) {
 		t.Errorf("logged as a failure: %s", out)
 	}
-	first.config.Peers[0].Address = free(t)
+	first.config.Peers[0].Address = "127.0.0.1:1"
 	if got := round("peer_failed"); !slices.Equal(got, []string{"in-step", "unreachable"}) {
 		t.Errorf("once it's down, the portal shows %q", got)
 	}

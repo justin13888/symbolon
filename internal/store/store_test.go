@@ -373,6 +373,96 @@ func TestCodeRedeemedOnceByTwoProcesses(t *testing.T) {
 	}
 }
 
+// However often a session opens an app, only so many of its grants for that app stay. Those that the app has no token of never end one that it
+// has, and nothing else gives way to either.
+func TestOldestGrantMakesRoom(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	_, other := signIn(t, s, "1", "a")
+	id, _ := signIn(t, s, "1", "a") // which opens the app for openid
+	open := func(app, scope string) (code string) {
+		t.Helper()
+		request := must[string](t)(s.CreateRequest(ctx, browser, "data"))
+		check(t, s.Continue(ctx, browser, request, "", Session{ID: id, Person: "1", Created: 1}, app, []string{scope}, 1<<62), nil) // all began at once
+		check(t, s.SaveCode(ctx, request, request), nil)
+		return request
+	}
+	exchange := func(scope string) (grant, access string) {
+		t.Helper()
+		_, _, g, err := s.Redeem(ctx, open("notes", scope), "notes")
+		check(t, err, nil)
+		return g.ID, must[string](t)(s.CreateToken(ctx, g.ID, "", time.Now().Add(hour)))
+	}
+	covers := func(want bool, scopes ...string) {
+		t.Helper()
+		if all, opened, err := s.Granted(ctx, id, "notes", scopes); err != nil || all != want || !opened {
+			t.Errorf("%q: got %v, %v, %v", scopes, all, opened, err)
+		}
+	}
+	phone := open("phone", "openid")
+	used, _ := exchange("profile")
+	refresh := must[string](t)(s.CreateRefresh(ctx, used, ""))
+	_, err := s.db.ExecContext(ctx, `DELETE FROM tokens WHERE "grant" = ?`, used) // as once it has expired
+	check(t, err, nil)
+	brief, access := exchange("groups") // has no refresh token
+
+	waiting := open("notes", "email")
+	for range maxGrants - 2 {
+		open("notes", "offline_access")
+	}
+	covers(true, "openid", "email", "profile", "groups", "offline_access")
+	covers(false, "offline") // which is only part of one
+	covers(false, "email", "offline_access email")
+	open("notes", "offline_access")
+	covers(false, "openid")
+	covers(true, "email")
+	open("notes", "offline_access")
+	covers(false, "email")
+	_, _, _, err = s.Redeem(ctx, waiting, "notes")
+	check(t, err, ErrNotFound)
+	for range maxGrants {
+		open("notes", "offline_access")
+	}
+	covers(true, "profile", "groups")
+	must[*Access](t)(s.ByToken(ctx, access))
+	must[*Grant](t)(s.ByRefresh(ctx, refresh))
+
+	// Once its only token has expired, it's one of the others.
+	_, err = s.db.ExecContext(ctx, `UPDATE tokens SET expires = ? WHERE "grant" = ?`, now(), brief)
+	check(t, err, nil)
+	open("notes", "offline_access")
+	covers(false, "groups")
+
+	for range maxGrants {
+		must[*Grant](t)(s.ByRefresh(ctx, refresh))
+		exchange("offline_access")
+	}
+	last := open("notes", "offline_access")
+	covers(false, "profile")
+	_, err = s.ByRefresh(ctx, refresh)
+	check(t, err, ErrNotFound)
+
+	for code, app := range map[string]string{phone: "phone", last: "notes", other: "notes"} {
+		_, _, _, err := s.Redeem(ctx, code, app)
+		check(t, err, nil)
+	}
+	var held int
+	check(t, s.read.QueryRowContext(ctx, "SELECT count(*) FROM grants WHERE session = ? AND app = 'notes'", id).Scan(&held), nil)
+	if held != 2*maxGrants {
+		t.Errorf("%d grants", held)
+	}
+	_, err = s.db.ExecContext(ctx, "UPDATE grants SET expires = ?", now())
+	check(t, err, nil)
+	covers(false, "offline_access") // but it did open the app
+	// Both apps still hear when the session ends.
+	check(t, s.EndSession(ctx, "1", id), nil)
+	for _, app := range []string{"notes", "phone"} {
+		if l := must[*Logout](t)(s.DueLogout(ctx, app)); l == nil || l.Session != id {
+			t.Errorf("%s is told %+v", app, l)
+		}
+	}
+}
+
 func TestRequestBelongsToItsBrowser(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
@@ -669,6 +759,7 @@ func TestStepsAreUnchanged(t *testing.T) {
 		"43ec3b45dd0199a0253137776ff3a010cd1bc8636e795424034b62feb5f4c332",
 		"0f0ab1662fbe0ec719be142efcbdc19a44949b7d2720133393aabaa4546f4f40",
 		"a28b06298885ef5675518eeb9ff20d08b4cf547c123d744d71e0812e26280a1b",
+		"d495afe97fc1f515a578ce1ab914c4c9129f53f3dd2320dd814fc4410349e064",
 		"f2c9409c802b1275958fcf1740c83ef7a81eced8a2d18aeeda1605cf0b638627",
 	}
 	if len(pinned) != len(migrations) || releases[len(releases)-1].steps != latest {
@@ -756,9 +847,9 @@ func TestWrongDatabaseIsLeftAlone(t *testing.T) {
 		"one from 0.5":               {released(t, 6), ErrTooOld},
 		"one from 0.5 in use":        {"PRAGMA journal_mode = WAL; " + released(t, 6), ErrTooOld},
 		"another's with a 5":         {"CREATE TABLE notes (id); CREATE TABLE meta (key, value); PRAGMA user_version = 5", ErrForeign},
-		"one marked by a later one":  {all + "; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '15')", ErrTooNew},
-		"one marked, a column gone":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '15')", ErrTooNew},
-		"one marked, a table gone":   {all + "; DROP TABLE later; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '15')", ErrTooNew},
+		"one marked by a later one":  {all + "; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '16')", ErrTooNew},
+		"one marked, a column gone":  {all + "; ALTER TABLE peers DROP COLUMN reads; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '16')", ErrTooNew},
+		"one marked, a table gone":   {all + "; DROP TABLE later; PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '16')", ErrTooNew},
 		"another's with a meta":      {"CREATE TABLE meta (key, value); PRAGMA user_version = 99", ErrForeign},
 		"another's with another":     {"CREATE TABLE meta (id); PRAGMA user_version = 99", ErrForeign},
 		"a later one's":              {all + "; CREATE TABLE more (id); PRAGMA user_version = 99; INSERT INTO meta VALUES ('oldest', '9')", nil},
@@ -974,7 +1065,7 @@ func TestTryChangesNothing(t *testing.T) {
 	old := from06(t, path)
 	before := must[[]byte](t)(os.ReadFile(path + "-wal"))
 	got := try(key)
-	if got.From != "0.6" || got.Back != "0.6" || got.Lost != "" || !got.Waits || !slices.Equal(got.Gains, []string{"cookies.browser", "cookies.shared", "devices.created", "devices.expires", "devices.id", "devices.name", "devices.person", "devices.shared", "later.text", "logouts.app", "logouts.expires", "logouts.next", "logouts.person", "logouts.session", "logouts.tries", "machine_tokens.key", "noted.more", "noted.number", "noted.text", "peers.reads", "peers.version", "secret_uses.account", "secret_uses.secret", "secret_uses.used", "sessions.address", "sessions.device", "trail.number", "trail.text", "trail.time", "visits.app", "visits.person", "visits.session"}) {
+	if got.From != "0.6" || got.Back != "0.6" || got.Lost != "" || !got.Waits || !slices.Equal(got.Gains, []string{"cookies.browser", "cookies.shared", "devices.created", "devices.expires", "devices.id", "devices.name", "devices.person", "devices.shared", "joins.device", "joins.mark", "joins.portal", "joins.server", "joins.signed_in", "later.text", "logouts.app", "logouts.expires", "logouts.next", "logouts.person", "logouts.session", "logouts.tries", "machine_tokens.key", "noted.more", "noted.number", "noted.text", "peers.reads", "peers.version", "secret_uses.account", "secret_uses.secret", "secret_uses.used", "sessions.address", "sessions.device", "trail.number", "trail.text", "trail.time", "visits.app", "visits.person", "visits.session"}) {
 		t.Errorf("one from 0.6, with a passkey that nobody signed: %+v", got)
 	}
 	if steps := stepsOf(t, path); steps != 7 || !bytes.Equal(must[[]byte](t)(os.ReadFile(path+"-wal")), before) {
@@ -1010,9 +1101,11 @@ func TestTryChangesNothing(t *testing.T) {
 	if got := try(key); got.Back != "0.7.0-rc.1" || got.Lost != "0.6" {
 		t.Errorf("marked for 0.6, it says: %+v", got)
 	}
-	run(t, old, "UPDATE meta SET value = '11' WHERE key = 'oldest'")
-	if got := try(key); got.Back != "" || got.Lost != "0.7.0-rc.1" {
-		t.Errorf("marked, it says that %s can use it", got.Back)
+	for mark, want := range map[string][2]string{"11": {"0.7.0-rc.2", "0.7.0-rc.1"}, "15": {"", "0.7.0-rc.2"}} {
+		run(t, old, "UPDATE meta SET value = '"+mark+"' WHERE key = 'oldest'")
+		if got := try(key); got.Back != want[0] || got.Lost != want[1] {
+			t.Errorf("marked with %s, it says that %q can use it, and %q can't", mark, got.Back, got.Lost)
+		}
 	}
 	run(t, old, "DELETE FROM meta WHERE key = 'oldest'; INSERT INTO signed VALUES ('x', '"+testkit.Later(t, testkit.LineKey(), "x")+"')")
 	if got := try(key); got.Lost != "0.6" {

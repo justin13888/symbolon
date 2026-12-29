@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -44,6 +45,8 @@ type Device struct {
 	Since int64  `json:"since" doc:"When they first signed in there, in Unix milliseconds."`
 	New   bool   `json:"new" doc:"That was within the last week."`
 	Here  bool   `json:"here" doc:"It's one's own and on this server, so it can be renamed."`
+	One   string `json:"one,omitempty" doc:"Beta. Devices of a person's with the same are one browser, at several sites."`
+	Said  bool   `json:"said,omitempty" doc:"Another server says that it's that one, and only its word is behind it."`
 }
 
 // newFor is how long the portal says that a device is new.
@@ -102,6 +105,7 @@ type Portal struct {
 	Servers     []string  `json:"servers,omitempty" doc:"The name of each server, where a secret can work. For admins only."`
 	Lacking     []string  `json:"lacking,omitempty" doc:"The servers that can't read yet where a machine calls from and its secrets work, so that no account can say it. For admins only."`
 	LackingKeys []string  `json:"lackingKeys,omitempty" doc:"The servers that can't read yet that a machine has keys, so that no account can have any. For admins only."`
+	Joinable    []string  `json:"joinable,omitempty" doc:"Beta. The servers with whose sign-in page this device can be joined, as they said last."`
 	Version     string    `json:"version" doc:"As in Status, from just before the rest was read."`
 }
 
@@ -187,7 +191,7 @@ func (s *Server) portal(ctx context.Context, me *account) (*Portal, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &Portal{Me: me.view(), Passkeys: []Passkey{}, Sessions: orEmpty(sessions[me.ID]), Version: version}
+	out := &Portal{Me: me.view(), Passkeys: []Passkey{}, Sessions: orEmpty(sessions[me.ID]), Joinable: slices.Sorted(maps.Keys(s.joinable(ctx))), Version: version}
 	for _, p := range passkeys {
 		out.Passkeys = append(out.Passkeys, Passkey{base64.RawURLEncoding.EncodeToString(p.ID), p.Name, p.Created, p.Used})
 	}
@@ -302,6 +306,7 @@ func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]Ses
 	if err != nil {
 		return nil, err
 	}
+	same := s.sameDevice(ctx)
 	byPerson := map[string][]Session{}
 	for i, session := range all {
 		apps := orEmpty(session.Apps)
@@ -314,6 +319,12 @@ func (s *Server) allSessions(ctx context.Context, me *account) (map[string][]Ses
 		var device *Device
 		if session.Device != "" {
 			device = &Device{ID: session.Device, Since: session.Since, New: time.Since(time.UnixMilli(session.Since)) < newFor}
+			if i < len(local) {
+				device.One = same("", session)
+			} else {
+				device.One = same(where[i], session)
+				device.Said = device.One != ""
+			}
 			if session.Person == me.ID {
 				device.Name, device.Here = session.Name, i < len(local)
 			}

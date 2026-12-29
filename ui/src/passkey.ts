@@ -1,4 +1,5 @@
 import type { Schemas } from "./api";
+import { explain, h, run, say } from "./page";
 
 /** A passkey's answer to a prompt. */
 export type Answered = { id: string; answer: ReturnType<typeof answer> };
@@ -31,28 +32,52 @@ const answer = (credential: PublicKeyCredential, response: Record<string, unknow
 });
 
 /**
- * Keeps a prompt fetched ahead of the click that answers it, and fetches the next as soon as one is taken. A click that
- * finds one fresh calls the browser before awaiting anything, as Safari needs to offer its own passkeys. The server
- * keeps a prompt for 5 minutes.
+ * Makes a button that asks for a passkey, then calls use. Safari offers its own passkeys only to a click that calls the
+ * browser before awaiting anything, so ask fetches each prompt ahead. Nothing else waits for one: until it's there, the
+ * button says that it's loading. If none came, it works all the same, and a click tries again. The next prompt is
+ * fetched only once use has failed: a sign-in changes the browser's cookie, and the server refuses what was sent with
+ * the old one. first is a prompt that the page already has.
  */
-export function ahead(fetch: () => Promise<Schemas["Question"]>) {
-  let next: { at: number; pending: Promise<Schemas["Question"]>; value?: Schemas["Question"] };
-  const refill = () => {
-    const kept = { at: Date.now(), pending: fetch() };
-    kept.pending.then((value) => Object.assign(kept, { value }), () => {});
-    next = kept;
+export function passkeyButton(label: string, className: string, ask: () => Promise<Schemas["Question"]>,
+  use: (answered: Answered) => Promise<unknown>, first?: Schemas["Question"]) {
+  let next = first && { at: Date.now(), question: first };
+  const old = () => next && Date.now() - next.at > 4 * 60_000; // the server keeps it for 5
+  /** Fetches a prompt. If a click wants it, that person hears what came of it. */
+  const refill = async (clicked = false) => {
+    next = undefined;
+    made.ariaDisabled = "true"; // it can still have the focus, and run, which disables every button for a while, leaves this alone
+    const at = Date.now();
+    const failed = await ask().then((question) => void (next = { at, question }), explain);
+    made.ariaDisabled = "false";
+    if (clicked && made.isConnected) say(failed ?? "The page had to catch up. Press the button again.", failed !== undefined);
   };
-  refill();
-  return () => {
-    const taken = next;
-    refill();
-    return taken.value && Date.now() - taken.at < 4 * 60_000 ? taken.value : next.pending;
-  };
+  const made = h("button", { type: "button", className: `${className} ahead`, onclick: () => {
+    if (made.ariaDisabled === "true") return;
+    if (!next || old()) {
+      say("");
+      return void refill(true);
+    }
+    const { question } = next;
+    next = undefined;
+    void run(async () => {
+      try {
+        await use(await usePasskey(question));
+      } catch (error) {
+        void refill();
+        throw error;
+      }
+    });
+  } }, h("span", {}, label), h("span", {}, "loading…"));
+  // Whoever comes back to a page that was left open finds it ready.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && made.isConnected && old()) void refill();
+  });
+  if (!next) void refill();
+  return made;
 }
 
-/** Asks for a passkey the person has. Given a prompt, not a promise of one, it calls the browser at once. */
-export async function usePasskey(question: Schemas["Question"] | Promise<Schemas["Question"]>): Promise<Answered> {
-  const { id, options } = question instanceof Promise ? await question : question;
+/** Asks for a passkey the person has. It calls the browser before awaiting anything. */
+export async function usePasskey({ id, options }: Schemas["Question"]): Promise<Answered> {
   const credential = (await navigator.credentials.get({
     publicKey: {
       challenge: toBytes(options.challenge),

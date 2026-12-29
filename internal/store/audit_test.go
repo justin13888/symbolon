@@ -185,7 +185,7 @@ func TestTrailExpires(t *testing.T) {
 }
 
 // That a version without a trail started or changed an account shows, and that one had the database before. What this one does isn't taken for that.
-// The statement is that of 0.6 and 0.7.0-rc.1.
+// The statement is that of 0.6 to 0.7.0-rc.2.
 func TestOlderVersionIsNoted(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	check(t, s.Trust(ctx, testkit.LineKey().Public(), testkit.RPID), nil) // as each start does
@@ -207,7 +207,7 @@ func TestOlderVersionIsNoted(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "test.db")
 	db := must[*sql.DB](t)(connect(path, "rwc"))
-	run(t, db, strings.Join(migrations[:len(migrations)-1], ";")+"; INSERT INTO meta (key, value) VALUES ('written', 'x'); PRAGMA user_version = 13")
+	run(t, db, strings.Join(migrations[:len(migrations)-1], ";")+"; INSERT INTO meta (key, value) VALUES ('written', 'x'); PRAGMA user_version = 14")
 	check(t, db.Close(), nil)
 	s = openAt(t, path)
 	noted("before the upgrade")

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"math/rand/v2"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -36,6 +35,9 @@ func versions(t *testing.T) (released, this string) {
 	}
 	return released, build(t, "v0.7.0")
 }
+
+// alike reports whether the release that versions returns has devices, joins and machines' keys, as this version does. They came with 0.7.0-rc.2.
+func alike() bool { return strings.HasPrefix(os.Getenv("RELEASE"), "v0.7.0-rc.2") }
 
 // build returns a binary of this version, but for what's changed in some files: old and new text by path.
 func build(t *testing.T, version string, changed ...[3]string) string {
@@ -91,11 +93,7 @@ type process struct {
 // launch starts two servers that are peers, on the databases of testkit's configurations, each with a binary.
 func launch(t *testing.T, binaries [2]string, configs ...*config.Config) (both [2]*process) {
 	t.Helper()
-	// Each has an address of its own, as Linux allows, so that no connection from here can have taken its ports.
-	hosts := [2]string{}
-	for i := range hosts {
-		hosts[i] = fmt.Sprintf("127.%d.%d.%d", 1+rand.IntN(254), rand.IntN(256), 1+rand.IntN(254))
-	}
+	hosts := [2]string{loopback(), loopback()}
 	for i, c := range configs {
 		p := &process{t: t, portal: c.Portal.URL, public: hosts[i] + ":8080", internal: hosts[i] + ":9090"}
 		raw, err := os.ReadFile(strings.TrimSuffix(c.Database, ".db") + ".toml")
@@ -103,6 +101,9 @@ func launch(t *testing.T, binaries [2]string, configs ...*config.Config) (both [
 			t.Fatal(err)
 		}
 		text := strings.NewReplacer("peer.invalid", hosts[1-i], "[link]\n", fmt.Sprintf("[link]\nlisten = \"%s:9443\"\n", hosts[i])).Replace(string(raw))
+		if c.Beta.DeviceJoin {
+			text = "beta = { device_join = true }\n" + text
+		}
 		path := filepath.Join(t.TempDir(), "config.toml")
 		if err := os.WriteFile(path, fmt.Appendf(nil, "listen = %q\ninternal_listen = %q\n%s", p.public, p.internal, text), 0o600); err != nil {
 			t.Fatal(err)
@@ -295,7 +296,36 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 				t.Fatalf("%s, a bound refresh token gets %v", when, bound)
 			}
 			app.client.Transport = p
+			// The first time, only the old one has shown a page.
+			_, step, _ := app.get(testkit.Issuer + "/login?request=" + app.begin("prompt", "none"))
+			if _, step, _ = app.get(testkit.Issuer + step.RequestURI()); step == nil || !step.Query().Has("code") {
+				t.Errorf("%s, a silent sign-in for no more than before leads to %v", when, step)
+			}
 			app.open(app.begin(), session)
+		}
+	}
+	// signsOut returns a browser where Ben and then Ada opened the app, which then revoked Ada's token, all at one of them.
+	signsOut := func(at *process) *browser {
+		t.Helper()
+		b := at.browse()
+		for _, name := range []string{"ben", "ada"} {
+			_, session := b.signIn(testkit.Issuer, keys[name])
+			got := trade(t, at, testkit.Secret, "code", b.open(b.begin(), session))
+			if name == "ada" {
+				if status, _ := postForm(t, at, "/oauth/revoke", nil, "client_id", "notes", "client_secret", testkit.Secret, "token", got.Access); status != http.StatusOK {
+					t.Fatalf("revoking: %d", status)
+				}
+			}
+		}
+		return b
+	}
+	// staysOut fails if the app then gets Ben at this version, without a page.
+	staysOut := func(when string, b *browser, at *process) {
+		t.Helper()
+		b.client.Transport = at
+		_, step, _ := b.get(testkit.Issuer + "/login?request=" + b.begin("prompt", "none"))
+		if step == nil || step.Query().Get("error") != "login_required" {
+			t.Errorf("%s, a silent sign-in after the app revoked its token leads to %v", when, step)
 		}
 	}
 
@@ -306,6 +336,7 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 		everyone(t, "during the swap", keys, "ada ben dee", both[0], both[1])
 	}
 	signedIn("during the swap", now[0], old[0], now[0])
+	staysOut("during the swap", signsOut(old[0]), now[0])
 	ada.block(testkit.Portal, "4", keys["ada"])
 	if signsIn(t, now[0], testkit.Issuer, keys["dee"]) {
 		t.Error("whom the old one blocks gets in at the new one")
@@ -354,6 +385,7 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 	agree(t, old)
 	everyone(t, "after going back", keys, "ada ben eve", old[0], old[1])
 	signedIn("after going back", old[0])
+	left := signsOut(old[0])
 	ada.client.Transport = old[0]
 	unblock("4")
 	approves(t, released, old)
@@ -365,6 +397,7 @@ func TestUpgradeWithTheRealThing(t *testing.T) {
 	agree(t, now)
 	everyone(t, "up again", keys, "ada ben dee eve", now[0], now[1])
 	signedIn("up again", now[0])
+	staysOut("up again", left, now[0])
 }
 
 // TestNewDatabaseGoesBackToTheRealThing has the last release go on with databases that it never made, since they began with this version.
@@ -428,7 +461,7 @@ func together(t *testing.T, oldName, old, newName, new string) {
 				return strings.Contains(body, session)
 			})
 			target := "auth2.example.com " + session
-			if names[i%2] == "the release" { // it can't be told which server
+			if names[i%2] == "the release" && !alike() { // it can't be told which server
 				target = session
 			}
 			in := here.prove(testkit.Portal, "end-session", target, keys["ada"])
@@ -496,7 +529,7 @@ func together(t *testing.T, oldName, old, newName, new string) {
 				}
 				suggest("a machine", before)
 				machine.From, machine.Secrets[0].Servers = []string{accounts.Anywhere}, []string{"auth.example.com"}
-				machine.LegacyWithoutDPoP = oldName != "the release" // which can't read that somebody chose secrets, so nobody has to say it yet
+				machine.LegacyWithoutDPoP = oldName != "the release" || alike() // which can't read that somebody chose secrets, so nobody has to say it yet
 				suggest("a machine that says where it calls from", after)
 			}
 		})
@@ -619,8 +652,8 @@ func TestBackFromTheNextVersionByTheRealThing(t *testing.T) {
 	everyone(t, "up again", keys, "ada ben", servers[0], servers[1])
 }
 
-// TestMachineKeysBesideTheRealThing has the last release share a database with this version while a machine has a key, and then go on alone. It
-// can't read the key, so it gives that machine nothing, and says that its token is worth nothing, not that it works for whoever holds it.
+// TestMachineKeysBesideTheRealThing has the last release share a database with this version while a machine has a key, and then go on alone. One
+// that can't read the key gives that machine nothing, and says that its token is worth nothing, not that it works for whoever holds it.
 func TestMachineKeysBesideTheRealThing(t *testing.T) {
 	released, this := versions(t)
 	if strings.HasPrefix(os.Getenv("RELEASE"), "v0.6.") {
@@ -657,15 +690,15 @@ func TestMachineKeysBesideTheRealThing(t *testing.T) {
 	holds := func(when string, old [2]*process) {
 		t.Helper()
 		atEase(t, old)
-		if active(old[0], bound["access_token"]) {
-			t.Errorf("%s, it takes a bound token for one that works for whoever holds it", when)
+		if active(old[0], bound["access_token"]) != alike() {
+			t.Errorf("%s, it says something else about a bound token", when)
 		}
 		if !active(old[0], bearer) {
 			t.Errorf("%s, a token for a secret doesn't work", when)
 		}
 		for name, pairs := range map[string][]string{"its key": asserting(t, machineKey), "a secret": {"client_id", "backup", "client_secret", testkit.Secret}} {
-			if status, got := asks(t, old[0], proof(), pairs...); got["access_token"] != nil {
-				t.Errorf("%s, the machine gets in with %s: %d", when, name, status)
+			if status, got := asks(t, old[0], proof(), pairs...); (got["access_token"] != nil) != (alike() && name == "its key") {
+				t.Errorf("%s, the machine with %s gets %d", when, name, status)
 			}
 		}
 	}

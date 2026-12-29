@@ -3,8 +3,10 @@ package peers
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
@@ -38,13 +40,17 @@ func FuzzMessage(f *testing.F) {
 	}
 	p := New(c, s, &telemetry.Recorder{})
 	from := p.links[0]
+	p.config.Beta = config.Beta{DeviceHeader: "X-Device", DeviceJoin: true}
 
 	block := `{"kind":"block","account":"2","id":"` + testkit.BlockID("x") + `"}`
-	session := `{"id":"s","person":"1","passkey":"0123456789abcdef","agent":"Firefox on Linux","apps":["notes"],"created":1,"used":1}`
+	session := `{"id":"s","person":"1","passkey":"0123456789abcdef","agent":"Firefox on Linux","apps":["notes"],"created":1,"used":1,"certificate":"` + strings.Repeat("a1", 16) + `","joined":"b2"}`
+	// Two words of its own in place of the marks. Each is as long as two marks are together.
+	words := strings.NewReplacer(strings.Repeat("a1", 16), strings.Repeat("word", 16), "b2", strings.Repeat("text", 16)).Replace(session)
 	for _, seed := range []string{
 		`{}`, `{"hash":"x"}`, `{"told":true,"refusals":[` + block + `]}`, `{"told":true,"refusals":[{"kind":"passkey","account":"2","id":"x"}]}`,
 		`{"told":true,"lines":["symbolon-line-v2.e30.e30"],"later":["symbolon-line-v4.e30.e30"]}`,
 		`{"end":["s"],"sessions":[` + session + `],"wait":"` + testkit.BlockID("w") + `"}`,
+		`{"sessions":[` + words + `]}`,
 	} {
 		f.Add([]byte(seed))
 	}
@@ -53,8 +59,9 @@ func FuzzMessage(f *testing.F) {
 		if err != nil {
 			return
 		}
-		for _, one := range plausible(said.Sessions, before.Accounts) {
-			if len(one.ID) > maxID || one.Agent != unknownAgent && !slices.Contains(agentNames, one.Agent) || !passkeyHash.MatchString(one.Passkey) {
+		for _, one := range plausible(said.Sessions, before.Accounts, p.config.Beta) {
+			if len(one.ID) > maxID || one.Agent != unknownAgent && !slices.Contains(agentNames, one.Agent) || !passkeyHash.MatchString(one.Passkey) ||
+				one.Certificate != "" && !mark.MatchString(one.Certificate) || one.Joined != "" && !mark.MatchString(one.Joined) {
 				t.Fatalf("a session that can't be: %+v", one)
 			}
 		}

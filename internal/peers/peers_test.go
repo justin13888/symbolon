@@ -3,12 +3,16 @@ package peers
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/bits"
 	"math/rand/v2"
 	"net/http"
+	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -185,6 +189,7 @@ func TestFactsPassOn(t *testing.T) {
 
 func TestPeerIsNotTrusted(t *testing.T) {
 	first, second := testkit.Configs(t)
+	first.Beta = config.Beta{DeviceHeader: "X-Device", DeviceJoin: true}
 	home, ctx := prepare(t, first), t.Context()
 	check(t, home.store.Learn(ctx, testkit.Seed(t), nil))
 	hostile := prepare(t, second) // whose answers are made up
@@ -263,6 +268,8 @@ func TestPeerIsNotTrusted(t *testing.T) {
 		{ID: "a device", Person: "1", Passkey: key, Created: 2, Expires: later, Device: device, Since: 1},
 		{ID: "a message as a device", Person: "1", Passkey: key, Created: 2, Expires: later, Device: "Call this number", Since: 1},
 		{ID: "a device from later", Person: "1", Passkey: key, Created: 2, Expires: later, Device: device, Since: 3},
+		{ID: "marks", Person: "1", Passkey: key, Created: 2, Expires: later, Certificate: strings.Repeat("a1", 16), Joined: strings.Repeat("b2", 16)},
+		{ID: "messages as marks", Person: "1", Passkey: key, Created: 2, Expires: later, Certificate: "Call this number", Joined: strings.Repeat("b2", 17)},
 		{ID: "stranger", Person: "9", Passkey: key, Created: 1, Expires: later},
 		{ID: strings.Repeat("x", maxID+1), Person: "1", Passkey: key, Created: 1, Expires: later},
 		{Person: "1", Passkey: key, Created: 1, Expires: later},
@@ -274,9 +281,10 @@ func TestPeerIsNotTrusted(t *testing.T) {
 	if got := says(t, home); got != before+" !2" {
 		t.Errorf("got %q, want %q and a block", got, before)
 	}
-	if got, err := home.store.Peer(ctx, "auth2.example.com"); err != nil || len(got.Sessions) != 5 || got.Sessions[0].ID != "good" || got.Sessions[0].Agent != "Firefox on Linux" ||
+	if got, err := home.store.Peer(ctx, "auth2.example.com"); err != nil || len(got.Sessions) != 7 || got.Sessions[0].ID != "good" || got.Sessions[0].Agent != "Firefox on Linux" ||
 		got.Sessions[1].Agent != "Unknown browser" || !slices.Equal(got.Sessions[1].Apps, []string{"notes"}) ||
-		got.Sessions[2].Device != device || got.Sessions[2].Since != 1 || got.Sessions[3].Device != "" || got.Sessions[4].Device != "" || got.Sessions[4].Since != 0 {
+		got.Sessions[2].Device != device || got.Sessions[2].Since != 1 || got.Sessions[3].Device != "" || got.Sessions[4].Device != "" || got.Sessions[4].Since != 0 ||
+		got.Sessions[5].Certificate == "" || got.Sessions[5].Joined == "" || got.Sessions[6].Certificate != "" || got.Sessions[6].Joined != "" {
 		t.Errorf("kept %+v, %v", got.Sessions, err)
 	}
 	if slices.ContainsFunc(known(t, home).Lines, func(l facts.Line) bool { return l.Purpose == facts.Invite }) {
@@ -331,6 +339,76 @@ func TestOutgrown(t *testing.T) {
 	}
 	if len(known(t, servers[1]).Lines) != 0 {
 		t.Error("the other one has a part")
+	}
+}
+
+// What the beta adds never keeps a message from fitting, or a block would wait for it.
+func TestMarksMakeRoom(t *testing.T) {
+	mark := strings.Repeat("a1", 16)
+	said := message{Hash: "x"}
+	for i := range 300 {
+		said.Sessions = append(said.Sessions, store.Session{ID: fmt.Sprint(i), Certificate: mark, Joined: mark})
+	}
+	for name, room := range map[string]int{"enough": 40_000, "too little": 10_000} {
+		said.Wait = strings.Repeat("x", maxSize-room-300*100)
+		raw, err := encode(said)
+		check(t, err)
+		got, err := decode(raw)
+		check(t, err)
+		if (got.Sessions[0].Certificate+got.Sessions[0].Joined != "") != (name == "enough") || len(got.Sessions) != 300 {
+			t.Errorf("%s: %+v", name, got.Sessions[0])
+		}
+	}
+	if said.Sessions[0].Joined == "" {
+		t.Error("it changed what it was given")
+	}
+}
+
+// A server where the beta is off is told no marks, even if it's on here, and keeps none that it's told anyway. One that has no portal for
+// another isn't told that this one joins devices, since nobody could come from there.
+func TestMarksAreForThoseThatTakePart(t *testing.T) {
+	servers, ctx := mesh(t, 2), t.Context()
+	a, b := servers[0], servers[1]
+	on := config.Beta{DeviceHeader: "X-Device", DeviceJoin: true}
+	b.config.Beta = on
+	check(t, b.store.Learn(ctx, testkit.Seed(t), nil))
+	enter(t, b, addPasskey("1", "x"))
+	made, err := b.store.CreateSession(ctx, store.SignIn{Browser: "b", Shared: "s", Person: "1", Passkey: []byte("x"), Length: time.Hour})
+	check(t, err)
+	mark := strings.Repeat("a1", 16)
+	check(t, b.store.SaveJoin(ctx, made.ID, store.Join{Mark: mark}))
+	check(t, b.store.SaveJoin(ctx, made.ID, store.Join{Server: "auth.example.com", Mark: mark}))
+	for _, tt := range []struct {
+		beta                config.Beta
+		certificate, joined string
+	}{{on, mark, mark}, {config.Beta{DeviceJoin: true}, "", mark}, {config.Beta{DeviceHeader: "X-Other"}, mark, ""}, {}} {
+		a.config.Beta = tt.beta
+		answer, err := b.answer(ctx, b.links[0], message{Says: a.says(true)})
+		check(t, err)
+		if got := answer.Sessions; len(got) != 1 || got[0].Certificate != tt.certificate || got[0].Joined != tt.joined {
+			t.Errorf("with %+v it's told %+v", tt.beta, got)
+		}
+		_, held, _, err := b.store.Facts(ctx)
+		check(t, err)
+		told := []store.Session{answer.Sessions[0]}
+		told[0].Certificate, told[0].Joined = mark, mark
+		if got := plausible(told, held.Accounts, tt.beta); len(got) != 1 || got[0].Certificate != tt.certificate || got[0].Joined != tt.joined {
+			t.Errorf("with %+v it keeps %+v", tt.beta, got)
+		}
+	}
+	said := func() bool {
+		t.Helper()
+		check(t, a.Talk(ctx, "auth2.example.com"))
+		got, err := a.store.Peer(ctx, "auth2.example.com")
+		check(t, err)
+		return !got.Lacks([]string{facts.DeviceJoin, facts.DeviceHeader})
+	}
+	if !said() {
+		t.Error("it doesn't say that it takes part")
+	}
+	b.links[0].Portal = ""
+	if said() {
+		t.Error("it takes part with a portal that it doesn't know")
 	}
 }
 
@@ -434,6 +512,248 @@ func TestLaterLinesDontFillUp(t *testing.T) {
 	}
 }
 
+// allocated returns how many bytes do takes from the heap in all, also what it gives back, so that neither chance nor load matters.
+func allocated(do func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	do()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+// names writes count names that no version knows and that take size bytes together, each after start and around a number. form is what an
+// object has of each, as "%s:0".
+func names(size, count int, start, form string) string {
+	var all []string
+	for i := range count {
+		name := fmt.Sprintf(`"%s%0*d"`, start, size/count/strings.Count(form, "%s")-len(start)-2, i)
+		all = append(all, strings.ReplaceAll(form, "%s", name))
+	}
+	return strings.Join(all, ",")
+}
+
+// TestMessageTakesLittleMemory has a peer send as many as it can of each thing that takes more memory than bytes, alone and with all others.
+// A list of them is copied while it grows, so it takes several times what's in it.
+func TestMessageTakesLittleMemory(t *testing.T) {
+	upTo := func(one string, commas, size int) string {
+		return strings.Repeat(one+",", max(0, min(commas/(strings.Count(one, ",")+1), size/(len(one)+1)-1))) + one
+	}
+	many := func(one string) string { return upTo(one, maxCommas-10, maxSize) }
+	list := func(name, one string) string { return `"` + name + `":[` + many(one) + `]` }
+	capitals := func(word string, values ...string) string { // each way to write a name that another decoder may take for one
+		var all []string
+		for i := range 1 << len(word) {
+			name := []byte(word)
+			for at := range name {
+				name[at] -= byte(i >> at & 1 * ('a' - 'A'))
+			}
+			all = append(all, `"`+string(name)+`":`+values[i%len(values)])
+		}
+		return strings.Join(all, ",")
+	}
+	const alone, nested = "%s:0", "%s:{%s:0}"
+	signs := strings.Repeat(`\n`, 40)
+	taken := map[string]string{
+		"sessions":                  list("sessions", `{}`),
+		"sessions with apps":        list("sessions", `{"apps":[""]}`),
+		"apps":                      `"sessions":[{` + list("apps", `""`) + `}]`,
+		"refusals":                  `"refusals":[` + upTo(`{}`, maxRefusals-1, maxSize) + `]`,
+		"refusals with text":        `"refusals":[` + upTo(`{"kind":"0123456789abcdef"}`, maxRefusals-1, maxSize) + `]`,
+		"lines":                     list("lines", `""`),
+		"later lines":               list("later", `""`),
+		"sessions to end":           list("end", `""`),
+		"what it reads":             list("reads", `""`),
+		"a long text":               `"wait":"` + strings.Repeat("x", maxSize-20) + `"`,
+		"a long text of signs":      `"wait":"` + strings.Repeat(`\n`, maxSize/2-20) + `"`,
+		"sessions in capitals":      capitals("sessions", `[]`),
+		"refusals in capitals":      capitals("refusals", `[]`),
+		"those and null":            capitals("refusals", `[{}]`, `null`),
+		"null and those":            capitals("refusals", `null`, `[{}]`),
+		"one long name":             names(maxNames, 1, "", alone),
+		"a few long names":          names(maxNames, 10, "", alone),
+		"long names":                names(maxNames, 100, "", alone),
+		"many names":                names(maxNames, maxCommas-10, "", alone),
+		"long names with one sign":  names(maxNames, 100, `\n`, alone),
+		"long names of signs":       names(maxNames, 100, signs, alone),
+		"names inside of others":    strings.Repeat(`"0123456789":{`, 9000) + strings.Repeat("}", 9000),
+		"lists inside of others":    `"x":` + strings.Repeat("[", 9000) + strings.Repeat("]", 9000),
+		"names in unknown objects":  names(maxNames, 1<<13, "", nested),
+		"names in refusals":         `"refusals":[{` + strings.ReplaceAll(names(maxNames-64, 1<<13, "", alone), ",", "},{") + `}]`,
+		"many names in each object": names(100_000, 100, "", `%s:{`+names(4000, 70, "", alone)+`}`),
+	}
+	refused := map[string]string{
+		"text that isn't UTF-8":     `"wait":"` + strings.Repeat("\xff", maxSize-20) + `"`,
+		"half characters":           `"wait":"` + strings.Repeat(`\ud800`, maxSize/6-20) + `"`,
+		"repeated apps":             `"sessions":[{` + many(`"apps":null,"apps":[""]`) + `}]`,
+		"names over the limit":      names(maxNames, 1, "", alone) + `,"":0`,
+		"names over it everywhere":  names(maxNames, 1<<13, "", nested) + `,"sessions":[{}]`,
+		"names over it far inside":  strings.Repeat(`"x":{`, 100) + names(maxNames, 100, "", alone) + strings.Repeat("}", 100),
+		"names that fill it":        names(maxSize-1000, 100, "", alone),
+		"names of signs do":         names(maxSize-1000, 100, signs, alone),
+		"names and things that do":  names(maxSize-200_000, 33, `\n`, alone) + `,"refusals":[` + upTo(`{}`, maxRefusals-1, maxSize) + `]`,
+		"things inside of too many": strings.Repeat(`"0":{`, 11_000) + strings.Repeat("}", 11_000),
+	}
+	for _, name := range []string{"sessions", "refusals", "lines", "later", "end", "reads"} {
+		refused["repeated "+name] = many(`"` + name + `":[]`)
+		refused["repeated "+name+" and null"] = many(`"` + name + `":null,"` + name + `":[]`)
+	}
+	try := func(name, said string, refuse bool, most uint64) {
+		var err error
+		raw := []byte("{" + said + "}")
+		took := allocated(func() { _, err = decode(raw) })
+		if (err != nil) != refuse || len(raw) > maxSize || took > most {
+			t.Errorf("%s: %d bytes take %d, and may take %d: %v", name, len(raw), took, most, err)
+		}
+	}
+	for name, said := range taken {
+		try(name, said, false, 8*maxSize)
+	}
+	for name, said := range refused {
+		try(name, said, true, 8*maxSize)
+	}
+	// Most messages are like these.
+	try("a hash", `"hash":"x","reads":["x"]`, false, maxSize/8)
+	try("no refusals", `"hash":"x","refusals":null`, false, maxSize/8)
+	// Every set of lists with as many entries as fit, as many names as may be, and text in the rest.
+	lists := []string{`"sessions":[{}]`, `"sessions":[{"apps":[""]}]`, `"refusals":[{}]`, `"lines":[""]`, `"later":[""]`, `"end":[""]`, `"reads":[""]`}
+	for form, unknown := range map[string]string{
+		"long": names(maxNames-200, 65, "", alone), "signed": names(maxNames-200, 33, `\n`, alone), "nested": names(maxNames-200, 1025, "", nested),
+	} {
+		for set := range 1 << len(lists) {
+			if set&3 == 3 {
+				continue // which would repeat a name
+			}
+			name, parts := "names, "+form, []string{}
+			for i, one := range lists {
+				if set>>i&1 == 1 {
+					name += ", " + one
+					at := strings.LastIndex(one, "[") + 1
+					most := (maxCommas - 20 - strings.Count(unknown, ",")) / bits.OnesCount(uint(set))
+					if strings.Contains(one, "refusals") {
+						most = min(most, maxRefusals-1)
+					}
+					parts = append(parts, one[:at]+upTo(one[at:at+2], most, maxSize)+one[at+2:])
+				}
+			}
+			parts = append(parts, unknown)
+			parts = append(parts, `"wait":"\n`+strings.Repeat("x", maxSize-len(strings.Join(parts, ","))-20)+`"`)
+			try(name, strings.Join(parts, ","), false, 8*maxSize)
+			slices.Reverse(parts)
+			try(name+", backwards", strings.Join(parts, ","), false, 8*maxSize)
+		}
+	}
+	sent, err := encode(message{Wait: "\xff", Sessions: []store.Session{{ID: "\xff"}}})
+	check(t, err)
+	if got, err := decode(sent); err != nil || len(got.Sessions) != 1 {
+		t.Errorf("a peer doesn't take what's sent of text that isn't UTF-8: %v", err)
+	}
+}
+
+// TestLargestMessageIsRead has a server say all that fits, with and without sessions, and with fields of a later version in each session and in
+// the message. None of it may be lost, or a block could be.
+func TestLargestMessageIsRead(t *testing.T) {
+	mark := strings.Repeat("a1", 16)
+	for _, sessions := range []int{maxSessions, 0} {
+		said := message{Hash: mark + mark, Told: true, Wait: testkit.BlockID("w"), Says: facts.Say("v0.7.0"), Sessions: []store.Session{}}
+		for i := range sessions {
+			said.Sessions = append(said.Sessions, store.Session{
+				ID: fmt.Sprint(i), Person: "1", Agent: "Firefox on Linux", Portal: true, Created: 1, Used: 1, Passkey: mark[:16], Reusable: 1, Expires: 1,
+				Apps: []string{"notes"}, Device: testkit.BlockID("d"), Since: 1, Certificate: mark, Joined: mark,
+			})
+		}
+		for i := range (maxCommas - 16*sessions - 20) / 3 { // a session has 14, and gets two more
+			said.Refusals = append(said.Refusals, facts.Refusal{Kind: facts.RemovedPasskey, Account: "1", ID: fmt.Sprintf("%064x", i)})
+		}
+		raw, err := encode(said)
+		check(t, err)
+		later := bytes.ReplaceAll(raw, []byte(`"person":`), []byte(`"a_later_field":{"one":1,"two":2},"person":`))
+		later = append([]byte(`{"another_later_field":["x"],`), later[1:]...)
+		if commas := bytes.Count(later, []byte(",")); commas > maxCommas || commas < maxCommas-20 {
+			t.Errorf("%d commas", commas)
+		}
+		for name, sent := range map[string][]byte{"this version": raw, "a later one": later} {
+			if got, err := decode(sent); err != nil || !reflect.DeepEqual(got, said) {
+				t.Errorf("%s: %d of %d refusals and %d of %d sessions: %v", name, len(got.Refusals), len(said.Refusals), len(got.Sessions), sessions, err)
+			}
+		}
+	}
+}
+
+// TestNoRefusalIsLost has a server send more refusals than are taken, each with fewer fields than this version writes. The message is refused,
+// whatever the ones too many are, since a block among them would be lost.
+func TestNoRefusalIsLost(t *testing.T) {
+	block := `{"kind":"block"}`
+	full := strings.Repeat(block+",", maxRefusals-1) + block
+	if got, err := decode([]byte(`{"refusals":[` + full + `]}`)); err != nil || len(got.Refusals) != maxRefusals {
+		t.Errorf("of as many as are taken it has %d: %v", len(got.Refusals), err)
+	}
+	for _, said := range []string{
+		`"refusals":[` + full + `,` + block + `]`,
+		`"refusals":[` + full + `,{}]`,
+		`"refusals":[` + full + `,null]`,
+		`"refusals":[` + full + `,5]`,
+		`"refusals":[` + strings.Repeat(`{},`, maxRefusals) + block + `]`,
+		`"refusals":[` + strings.Repeat(`null,`, maxRefusals) + block + `]`,
+		`"refus\u0061ls":[` + full + `,` + block + `],"told":true`,
+	} {
+		if got, err := decode([]byte("{" + said + "}")); err == nil {
+			t.Errorf("%.20s...%s is taken, with %d refusals", said, said[len(said)-40:], len(got.Refusals))
+		}
+	}
+	if _, err := decode([]byte(`{"a_later_field":[` + full + `,` + block + `]}`)); err != nil {
+		t.Errorf("another list may not be as long: %v", err)
+	}
+}
+
+// TestManyEndings has a peer ask for the end of as many sessions as fit in a message. The last of them ends too, and that takes little memory.
+func TestManyEndings(t *testing.T) {
+	servers, ctx := mesh(t, 2), t.Context()
+	home := servers[0]
+	check(t, home.store.Learn(ctx, testkit.Seed(t), nil))
+	enter(t, home, addPasskey("1", "one"))
+	made, err := home.store.CreateSession(ctx, store.SignIn{Browser: "browser", Person: "1", Passkey: []byte("one"), Length: time.Hour})
+	check(t, err)
+	var said message
+	for i := range maxCommas - 10 {
+		said.End = append(said.End, fmt.Sprintf("%048d", i))
+	}
+	said.End = append(said.End, made.ID)
+	var answer message
+	took := allocated(func() { answer, err = home.answer(ctx, home.links[0], said) })
+	check(t, err)
+	if most := uint64(5 * maxSize); took > most || len(answer.Sessions) != 0 {
+		t.Errorf("it takes %d bytes, and may take %d, and %d sessions are left", took, most, len(answer.Sessions))
+	}
+}
+
+// TestManySessions has a server with far more sessions than fit in an answer. A peer still hears of the newest, and the others cost nothing.
+func TestManySessions(t *testing.T) {
+	servers, ctx := mesh(t, 2), t.Context()
+	a, b := servers[0], servers[1]
+	check(t, b.store.Learn(ctx, testkit.Seed(t), nil))
+	enter(t, b, addPasskey("1", "one"))
+	_, err := b.store.CreateSession(ctx, store.SignIn{Browser: "browser", Person: "1", Passkey: []byte("one"), Agent: "Firefox", Length: time.Hour})
+	check(t, err)
+	db, err := sql.Open("sqlite", b.config.Database)
+	check(t, err)
+	defer db.Close() //nolint:errcheck // a test
+	_, err = db.ExecContext(ctx, `WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n LIMIT 20000)
+		INSERT INTO sessions (id, browser, portal, person, passkey, agent, created, used, reusable, expires, request, device, address)
+		SELECT 'copy' || n, browser, portal, person, passkey, agent, created - n, used, reusable, expires, request, device, address FROM sessions, n`)
+	check(t, err)
+	took := allocated(func() { _, err = b.answer(ctx, b.links[0], message{}) })
+	check(t, err)
+	if most := uint64(maxSize); took > most {
+		t.Errorf("an answer takes %d bytes, and may take %d", took, most)
+	}
+	check(t, a.Talk(ctx, "auth2.example.com"))
+	said, err := a.store.Peer(ctx, "auth2.example.com")
+	check(t, err)
+	if got := said.Sessions; len(got) != maxSessions || strings.HasPrefix(got[0].ID, "copy") || got[maxSessions-1].ID != fmt.Sprint("copy", maxSessions-1) {
+		t.Errorf("it heard of %d sessions", len(got))
+	}
+}
+
 // TestPeerRestsAfterEachMessage has a peer send one message after another.
 func TestPeerRestsAfterEachMessage(t *testing.T) {
 	first, second := testkit.Configs(t)
@@ -442,7 +762,7 @@ func TestPeerRestsAfterEachMessage(t *testing.T) {
 	check(t, err)
 	defer link.conn.Close() //nolint:errcheck // a test
 	proof := callerProof(t, second.Issuer, second.Link.Key, link.bound)
-	body := []byte(`{"told":true,"refusals":[` + strings.Repeat(`{},`, maxCommas-10) + `{}]}`)
+	body := []byte(`{"told":true,"refusals":[` + strings.Repeat(`{},`, maxRefusals-1) + `{}]}`)
 	_, err = link.exchange(t.Context(), http.MethodPost, proof, body)
 	check(t, err)
 	if len(home.links[0].serving) != 1 {

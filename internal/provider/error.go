@@ -104,5 +104,5 @@ func (p *Provider) tellApp(w http.ResponseWriter, r *http.Request, request *Requ
 	}
 	known := told(r, "auth request", err)
 	next := p.reply(request, url.Values{"error": {known.Code}, "error_description": {known.Description}})
-	http.Redirect(w, r, next, http.StatusFound) //nolint:gosec // leads checked it
+	http.Redirect(w, r, next, http.StatusSeeOther) //nolint:gosec // leads checked it
 }

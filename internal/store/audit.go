@@ -36,8 +36,8 @@ func (e trailEnds) size() int64 {
 	return e.last - e.first + 1
 }
 
-// ends returns where the trail begins and ends. If someone deleted the last entries, their numbers stay missing.
-func ends(ctx context.Context, db queryer) (e trailEnds, err error) {
+// span returns where the trail begins and ends. If someone deleted the last entries, their numbers stay missing.
+func span(ctx context.Context, db queryer) (e trailEnds, err error) {
 	var text string
 	if _, err := query(ctx, db, func(rows *sql.Rows, _ *struct{}) error { return rows.Scan(&e.first, &e.last, &text) },
 		"SELECT (SELECT min(number) FROM trail), number, text FROM trail ORDER BY number DESC LIMIT 1"); err != nil {
@@ -82,7 +82,7 @@ func wasFull(ctx context.Context, tx *sql.Tx) (bool, error) {
 func (s *Store) Record(ctx context.Context, entries []trail.Entry, limit int64) (took int, err error) {
 	var full bool
 	err = s.tx(ctx, func(tx *sql.Tx) error {
-		end, err := ends(ctx, tx)
+		end, err := span(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -119,7 +119,7 @@ func (s *Store) Shorten(ctx context.Context, server string, before time.Time) er
 		return err
 	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		end, err := ends(ctx, tx)
+		end, err := span(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -181,7 +181,7 @@ func (s *Store) Trail(ctx context.Context, do func(text string) error) (end stri
 
 // TrailSize returns how many entries the trail has.
 func (s *Store) TrailSize(ctx context.Context) (int64, error) {
-	end, err := ends(ctx, s.read)
+	end, err := span(ctx, s.read)
 	return end.size(), err
 }
 

@@ -90,6 +90,9 @@ redirect_uris = ["https://notes.example.com/callback"]
 		{"no trail", `rp_id`, "trail.entries = 0\nrp_id", "trail.entries must be at least 1000"},
 		{"a proxy without a range", `rp_id`, "trusted_proxies = [\"10.0.0.1\"]\nrp_id", "no '/'"},
 		{"everyone is a proxy", `rp_id`, "trusted_proxies = [\"10.0.0.1/32\", \"::/0\"]\nrp_id", "is everyone"},
+		{"a device header", `rp_id`, "trusted_proxies = [\"10.0.0.1/32\"]\nbeta = { device_header = \"X-Client-Cert-SHA256\", device_join = true }\nrp_id", ""},
+		{"a device header from nobody", `rp_id`, "beta = { device_header = \"X-Client-Cert-SHA256\" }\nrp_id", "needs trusted_proxies"},
+		{"a device header that's none", `rp_id`, "trusted_proxies = [\"10.0.0.1/32\"]\nbeta = { device_header = \"X-Device: 1\" }\nrp_id", "must be the name of a header"},
 		{"plain http", "https://auth", "http://auth", "must use https"},
 		{"issuer with a path", "auth.example.com", "auth.example.com/x", "scheme and host only"},
 		{"issuer with a query", "auth.example.com", "auth.example.com?x=1", "scheme and host only"},
@@ -270,6 +273,10 @@ func TestWarnings(t *testing.T) {
 	yes := true
 	weak := Config{Portal: &Portal{}, Apps: []*App{{ID: "e", SecretText: "x", LegacyWithoutPAR: &yes, LegacyWithoutDPoP: &yes, IDTokenAlgorithm: jose.RS256}}}
 	if got := strings.Join(weak.Warnings(), "\n"); strings.Count(got, `app "e": `) != 4 || !strings.Contains(got, "secret_sha256") || !strings.Contains(got, "without_par") || !strings.Contains(got, "without_dpop") || !strings.Contains(got, "RS256") {
+		t.Errorf("got %q", got)
+	}
+	weak.Beta = Beta{DeviceHeader: "X-Device", DeviceJoin: true} // each start says which header is believed
+	if got := weak.Warnings(); len(got) != 6 || !strings.Contains(got[0], "is beta: X-Device") || !strings.Contains(got[1], "device_join is beta") {
 		t.Errorf("got %q", got)
 	}
 	c.Session = long

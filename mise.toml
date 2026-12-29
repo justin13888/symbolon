@@ -75,7 +75,7 @@ RELEASED="$PWD/bin/released" go test ./internal/server -run RealThing -count 1 -
 description = "Do the same with the candidate before this version, whose image is built again from its commit"
 depends = ["ui"]
 # Until it's published, and RELEASE names it. The clone must have the commit.
-env = { CANDIDATE = "v0.7.0-rc.1", COMMIT = "94f181ae628fbab2dd6b15ec5620092b2b701520" }
+env = { CANDIDATE = "v0.7.0-rc.2", COMMIT = "027ae0412273d72bc389d52dcc84c674909fe4c0" }
 run = '''
 set -e
 source=$(mktemp -d)

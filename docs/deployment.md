@@ -77,6 +77,40 @@ A passkey confirms a new name, so that nobody with an open page can give their o
 They still need a passkey to sign in, so a sign-in that you don't know is somebody else's even on a device that you do.
 On another server, ending a device ends what this one has heard of. A sign-in from the last moment shows up again, to be ended too.
 
+### One device at several servers (beta)
+
+**This is beta: off unless `[beta]` is configured, and named at every start.** It only shows things. Who gets in or stays out is the same with it and without: if it fails, the log says so, and all else goes on. Its settings may change in any release. There are two ways, which work alone or together:
+
+| Setting | The portal shows as one device | It takes |
+| --- | --- | --- |
+| `device_header = "X-Client-Cert-SHA256"` | Sign-ins with the same client certificate | A proxy that asks browsers for one, at each server |
+| `device_join = true` | What the person joined with "Join" under "Devices" | Being signed in on that browser at both, and a passkey at both. Each server is joined by itself, the portal's own sign-in page too |
+
+Set it on the portal's server, and on each server whose sign-ins it should recognise. The portal offers "Join" only for servers that said in their last answer that they have it on and know this portal. While an older version or a server with it off shares the database, joining can fail or be undone, so try again once the upgrade is done. Each place under a device keeps an "End" of its own. A place that only another server vouches for says so: a server can lie about its own sign-ins, but
+[not about anyone else's](peers.md#who-can-do-what).
+
+**The proxy must take the header out of what browsers send,** and set it itself on every request. symbolon believes it from every address in `trusted_proxies` and from no other, so a proxy that lets it through lets anyone pass for the device of another certificate,
+though only among the sign-ins of the account whose passkey they have. A request with the header twice, or with something else than a SHA-256 in hex, has no certificate. In Caddy, `header_up` replaces what the browser sent:
+
+```caddy
+reverse_proxy symbolon:8080 {
+	header_up X-Client-Cert-SHA256 {http.request.tls.client.fingerprint}
+}
+```
+
+In HAProxy it's `http-request set-header X-Client-Cert-SHA256 %[ssl_c_der,sha2(256),hex]`. nginx's `$ssl_client_fingerprint` is a SHA-1, which symbolon doesn't take.
+
+- A renewed certificate makes another device, from the next sign-in on. Whoever copies a certificate and its key passes for its device.
+- A join lasts as long as both devices do. Joining the same two places again replaces it. Cleared cookies end it.
+- **A join counts before a certificate.** A server that you join moves to the portal's device, away from others with the same certificate, unless the portal's device has that one too. Join those as well. Otherwise a server could claim both, and so join two devices that others saw.
+- The event `device_joined` comes from each end by itself. The portal's says that someone came back with an answer, not that the other server confirms it. Only the portal's page shows that.
+- Two portals can't be joined with each other, but a certificate is recognised at both.
+
+**A certificate tells servers a little about people.** Each server with a portal and `device_header` hears a hash of the person's ID and the certificate with each sign-in at the others, and nobody is asked first. A server that has seen a certificate itself can make that hash for
+anyone, so it can find out who else uses the same one elsewhere, such as two people at one computer. Leave `device_header` out where that matters. `device_join` tells nothing of the kind. A server that has a setting off is told nothing for it, and keeps nothing: what's there from before goes when it starts.
+
+**To turn it off,** take `[beta]` out. The portal then shows each place on its own again, and the server empties the table `joins`. Leave the table itself in the database: the server doesn't start without it.
+
 ### When something fails
 
 | What fails | What happens |
@@ -331,16 +365,21 @@ Go through [the steps](#up), with the servers in any order. 0.6.1 itself has nei
 wait. **0.6.1 can do neither:** it waits for a new `baseline` after a newer version gave an account a field that it doesn't know, and doesn't start on a database with a newer line. So upgrade every
 server to 0.7 before any goes further. 0.7 holds back what's new until then: [Versions that work together](#versions-that-work-together).
 
-**From 0.7.0-rc.1,** the same steps apply, in both directions and at any time. It leaves [devices](#devices) and their names as they are, and neither shows nor makes any. Take `backchannel_logout_uri` and `[trail]` out of the configuration to go back, since neither version knows them: `symbolon check` says so too. Whoever is signed out while an older version runs alone is told to the apps once this
+**From 0.7.0-rc.1 or 0.7.0-rc.2,** the same steps apply, in both directions and at any time. To go back, take `[trail]` out of the configuration, since no version before this one knows it: `symbolon check` says so too. For 0.7.0-rc.1 or 0.6.1, take out `backchannel_logout_uri` and [`[beta]`](#one-device-at-several-servers-beta) too.
+Those two leave [devices](#devices) and their names as they are, and neither show nor make any. Whoever is signed out while one of them runs alone is told to the apps once this
 one runs again, within 3 days.
 
-Only an app that strays from the standards may notice something:
+Only an app that strays from the standards, or signs people in without a page (`prompt=none`), may notice something:
 
 | Changed | From | To |
 | --- | --- | --- |
 | A PKCE verifier that isn't 43 to 128 letters, digits or any of `-._~` | Taken | `invalid_grant` |
 | An app with `public = true` that names another scheme, host or user on the device than in `redirect_uris` or `post_logout_redirect_uris`, such as `localhost` for `127.0.0.1` | Taken, if the path is the same | 400. Only the port may differ. Add the address it uses |
 | `DPOP_JKT`, or `dpop_jkt` in any other case | Ignored | Binds the code to that key |
+| An app that one sign-in opens more than 100 times | Keeps them all | The next opening leaves the newest 100 that the app has a refresh token or a working access token from, and the newest 100 of the others. The refresh token of an older one, or its code that still waits, gets `invalid_grant`, and what a page showed only there no longer counts for `prompt=none`. Renewing isn't opening: [Known limits](#known-limits) |
+| `prompt=none` with a scope, such as `email`, when none of the person's newest five sign-ins that opened the app in that browser had opened it for all that it now asks for | Everything it asks for | `login_required`, and the app's usual sign-in shows the page. Sign-ins from before the upgrade count too. None can answer once the app has lost all that it got from it, as in the next row |
+| `prompt=none` without `id_token_hint`, after the app lost all that it got from the newest sign-in that opened it in that browser: it revoked its token, or a code or a replaced refresh token was used again | Someone else, if they're signed in there and had opened the app | The same person, if an older sign-in of theirs will do, or else `login_required`. If the app lost it before the upgrade, it may still get someone else |
+| `prompt=none` without `id_token_hint`, when the person of that newest sign-in may no longer use the app | Someone else, if they're signed in there and had opened the app | `login_required`, until that person's sign-ins there end or someone else opens the app with a newer one |
 
 ### Machines from 0.7 on
 
@@ -598,6 +637,13 @@ standard library has SLH-DSA: as of 1.27 it has only ML-DSA. It then comes as a 
 - **Machines' tokens are bearer tokens if the machine has a secret** in place of keys, also if it sends a DPoP proof. Whoever steals one can use it for up to 10 minutes. A machine with keys only gets tokens that are bound to a key.
 - **The addresses of a machine count when its token is made,** not when an app asks about it. After a change of that list, tokens from before go on until they end. A block ends them at once.
 - **A machine gets no more than 100 tokens at once,** or what `machine_tokens` says, on each server. One that asks for a token for each call should keep it for its 10 minutes, or revoke it at `/oauth/revoke`.
+- **An app keeps its access from the newest 100 of the times that one sign-in opened it.** That counts only those that it still has a refresh token or a working access token from. Once it has more, the next opening ends the oldest of them, as if the app
+  had revoked its tokens, so its refresh token gets `invalid_grant`. The sign-in goes on, other apps and sign-ins lose nothing, and the app still hears when it ends. Renewing isn't opening, so an app that uses only what it got last in a browser loses nothing that it uses.
+  Openings that it has no token from, as when another site sent the browser and the app didn't exchange the code, never end one that it has. The newest 100 of those stay too, so a code that waits for its app ends early only if 100 more openings come first. The person then has to open the app again.
+  What a page showed only at an opening that ended no longer counts for `prompt=none`. Older versions keep them all, and the next opening at this one ends those past the limits.
+- **Continuing on the page doesn't change whom `prompt=none` is about.** Without `id_token_hint`, that's the person of the newest sign-in in that browser that opened the app, for as long as it can be used there, even if the app has revoked its token.
+  When someone else continues with an older sign-in, the page signs them in to the app, but its next `prompt=none` may get the person of the newest one instead, or `login_required`.
+  So an app should name the person it has with `id_token_hint`, or at least refuse an answer with another `sub`. Opening it with a new use of a passkey makes that sign-in the newest.
 - **An app that takes other apps' tokens must check their proofs itself.** `/oauth/introspect` says which key a token is bound to. A server that
   ignores that takes a stolen one.
 - **A strict app's refresh token gives no alarm.** It's worth nothing without the app's key, so it isn't replaced each time, as FAPI 2.0

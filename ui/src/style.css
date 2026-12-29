@@ -101,10 +101,15 @@ button, a.quiet, a.primary {
   transition: background .15s, transform .15s, border-color .15s, box-shadow .15s;
 }
 button:active { transform: scale(.985); }
-button:disabled { opacity: .55; cursor: progress; }
+button:disabled, [aria-disabled="true"] { opacity: .55; cursor: progress; }
+/* Says that it's loading beside its label, with room for that at all times, so that nothing moves. */
+.ahead { display: grid; grid-template-columns: 1fr auto 1fr; column-gap: .2rem; align-items: center; padding-inline: .5rem; }
+.ahead :first-child { grid-column: 2; }
+.ahead :last-child { justify-self: end; white-space: nowrap; font-size: .75rem; font-weight: 400; }
+.ahead:not([aria-disabled="true"]) :last-child { visibility: hidden; }
 :focus-visible { outline: 3px solid color-mix(in oklab, var(--accent), transparent 35%); outline-offset: 2px; }
 .primary { background: var(--accent); color: var(--on-accent); font-weight: 600; }
-.primary:hover:not(:disabled) { box-shadow: 0 10px 24px -10px var(--accent); transform: translateY(-1px); }
+.primary:hover:not(:disabled, [aria-disabled="true"]) { box-shadow: 0 10px 24px -10px var(--accent); transform: translateY(-1px); }
 .quiet { color: var(--link); }
 a.quiet, a.primary { text-decoration: none; }
 .quiet:hover:not(:disabled) { background: color-mix(in oklab, var(--accent), transparent 86%); }
@@ -150,6 +155,12 @@ textarea { font-family: ui-monospace, monospace; resize: vertical; overflow-wrap
 button:hover .arrow { transform: translateX(4px); }
 .chosen { justify-content: center; }
 .chosen .who { flex: none; max-width: 80%; }
+.learned { padding: .7rem .9rem; border: 1px solid var(--rule); border-radius: .8rem; color: var(--muted); font-size: .85rem; text-align: left; }
+.accounts .learned { margin-top: .4rem; }
+.learned dl + p { margin-top: .9rem; }
+.learned dl { margin-top: .4rem; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .4rem .9rem; line-height: 1.35; }
+.learned dt { grid-column: 1; }
+.learned dd { grid-column: 2; color: var(--text); }
 .tag { display: inline-block; margin-left: .5rem; font-style: normal; font-weight: 600; font-size: .72rem; padding: .1rem .5rem; border-radius: 1rem; border: 1px solid currentColor; color: var(--link); }
 .tag.danger { color: var(--danger); }
 
@@ -173,6 +184,9 @@ body:has(.portal) { grid-template-rows: auto 1fr; }
 details { margin: .5rem 0 0 3.4rem; }
 summary { cursor: pointer; color: var(--link); font-size: .9rem; padding: .3rem 0; }
 details li { padding: .5rem 0; }
+.places { margin-top: .4rem; padding-left: .9rem; border-left: 2px solid var(--accent); }
+.places > li { padding: .5rem 0; }
+.joinable { display: flex; flex-wrap: wrap; margin-left: -.8rem; }
 .row:not(:has(.avatar)) + details { margin-left: 0; }
 .portal .status {
   position: sticky;

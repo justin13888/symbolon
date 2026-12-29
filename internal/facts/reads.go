@@ -20,10 +20,17 @@ var Features = []Feature{
 	{Keys, (*Line).keyed},
 }
 
+// What a server says beside its features while it's configured, since others ask before they use it. It's beta, and in no line.
+const (
+	// DeviceJoin means that it joins devices, and DeviceHeader that it compares client certificates.
+	DeviceJoin, DeviceHeader = "beta-device-join", "beta-device-header"
+)
+
 // Says is what a server or the approver says of itself, and only to those that proved who they are. 0.6 says nothing.
 type Says struct {
 	Version string `json:"version,omitempty"`
-	// Reads names the version of lines and the features it can read.
+	// Reads names the version of lines and the features it can read. Between servers it also names the parts of the beta that are
+	// configured, if the server that asks has a portal, which compares devices.
 	Reads []string `json:"reads,omitempty"`
 }
 
@@ -44,7 +51,7 @@ func (s Says) Kept() Says {
 	if !releases.MatchString(s.Version) {
 		s.Version = ""
 	}
-	known := Say("").Reads
+	known := append(Say("").Reads, DeviceJoin, DeviceHeader)
 	s.Reads = slices.DeleteFunc(known, func(name string) bool { return !slices.Contains(s.Reads, name) })
 	return s
 }

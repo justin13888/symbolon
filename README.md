@@ -81,8 +81,8 @@ the secret itself. Don't choose one yourself: the hash protects only a random on
 
 Each ID token has a `sid`, which names the sign-in to that app. It stays the same when the app renews, and each app gets another one, so two apps can't tell by it that they have the same person.
 
-**Write it into the app's own log,** with every sign-in and every change that someone makes. If something went wrong there, that one value leads to who it was, with which passkey: symbolon's log has it in the event `app_opened`, beside the
-account's ID, the session, and the passkey, named by the first 16 characters of the SHA-256 of its ID.
+**Write it into the app's own log,** with every sign-in and every change that someone makes. If something went wrong there, that one value leads to who it was, on which device and with which passkey: symbolon's log has it in the event `app_opened`, beside the
+account's ID, the session, the [device](docs/deployment.md#devices), and the passkey, named by the first 16 characters of the SHA-256 of its ID.
 
 ```sh
 grep '"sid":"SID"' symbolon.log
@@ -166,6 +166,9 @@ symbolon public --key link.key      # goes in the others' configurations
 | `mise run api` | Update `ui/openapi.json` after changing the API |
 | `mise run screenshot` | Retake the picture above |
 | `mise run ci` | Everything CI runs |
+
+**`master` isn't a release:** a schema step may change until a release has it, and a start on a database that had the old one is then refused with "this isn't a database of symbolon's", so go back to
+[the snapshot from before that upgrade](docs/deployment.md#the-snapshot-before-an-upgrade), with the steps for [a restored backup](docs/deployment.md#after-restoring-a-backup).
 
 | Package | Holds |
 | --- | --- |

@@ -39,6 +39,7 @@ func (s *Server) signInPages() http.Handler {
 	s.Provider.Handle(mux)
 	mux.HandleFunc("GET /{$}", s.page("accounts"))
 	mux.HandleFunc("GET /login", s.loginPage)
+	mux.HandleFunc("GET /device", s.page("device"))
 	api := newAPI(mux)
 	s.sharedAPI(api, false)
 	s.signInAPI(api)
@@ -52,6 +53,8 @@ func (s *Server) signInAPI(api huma.API) {
 	handle(s, api, http.MethodPost, "/api/requests/{id}/ask", "askRequest", s.askFor)
 	handle(s, api, http.MethodPost, "/api/requests/{id}/continue", "continue", s.continueTo)
 	handle(s, api, http.MethodPost, "/api/requests/{id}/cancel", "cancel", s.cancel)
+	handle(s, api, http.MethodPost, "/api/device/ask", "askDevice", s.askDevice)
+	handle(s, api, http.MethodPost, "/api/device", "answerDevice", s.answerDevice)
 }
 
 // accounts lists each signed-in person once, by their newest session.
@@ -132,11 +135,20 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 // SignInRequest is an app waiting for someone to sign in.
 type SignInRequest struct {
 	App string `json:"app"`
+	// Stays means that the app, and those that learn through it, hear of changes too, for as long as the person is signed in.
+	Stays bool `json:"stays"`
 	// Accounts can continue without another passkey prompt.
-	Accounts []Account `json:"accounts"`
+	Accounts []Choice `json:"accounts"`
 }
 
-// describeRequest returns the app that waits, and who may continue to it.
+// Choice is an account to continue to an app with, and what that tells apps.
+type Choice struct {
+	Account
+	provider.Learned
+}
+
+// describeRequest returns the app that waits, who may continue to it, and what apps then learn. Nothing else that the app sent is shown,
+// so none of its words can pass for this server's.
 func (s *Server) describeRequest(ctx context.Context, in *struct {
 	ID string `path:"id"`
 },
@@ -150,7 +162,11 @@ func (s *Server) describeRequest(ctx context.Context, in *struct {
 		return nil, err
 	}
 	list, err := s.accounts(ctx, s.Provider.Usable(request, app, sessions))
-	return &SignInRequest{app.Name, views(list)}, err
+	choices := make([]Choice, len(list))
+	for i, a := range list {
+		choices[i] = Choice{a.view(), s.Provider.Learned(a.Account, app, request.Scopes)}
+	}
+	return &SignInRequest{app.Name, request.Stays(), choices}, err
 }
 
 // signInFor is the purpose of a prompt for one app's request, or for none if it's empty.

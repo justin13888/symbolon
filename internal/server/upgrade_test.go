@@ -29,15 +29,10 @@ import (
 	"github.com/justin13888/symbolon/internal/testkit"
 )
 
-// free returns an address that nothing listens on.
-func free(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close() //nolint:errcheck // a test
-	return l.Addr().String()
+// loopback returns an address for one server alone, as Linux allows, so that nothing else here takes the ports it's told to use. A port
+// that the system chose and got back could be anyone's by the time the server starts.
+func loopback() string {
+	return fmt.Sprintf("127.%d.%d.%d", 1+rand.IntN(254), rand.IntN(256), 1+rand.IntN(254))
 }
 
 // wait fails if something doesn't come true soon.
@@ -338,8 +333,8 @@ func (r *rehearsal) serve(i int, command, want string) {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	// Each has an address of its own, as in launch. Both versions of a configuration are the same, but for that.
-	host := fmt.Sprintf("127.%d.%d.%d", 1+rand.IntN(254), rand.IntN(256), 1+rand.IntN(254))
+	// Both versions of a configuration are the same, but for the address.
+	host := loopback()
 	p := &process{t: r.t, portal: c.Portal.URL, public: host + ":8080", internal: host + ":9090"}
 	text := strings.NewReplacer("peer.invalid:9443", r.links[1-i].Addr().String(), "[link]\n", fmt.Sprintf("[link]\nlisten = \"%s:9443\"\n", host)).Replace(string(raw))
 	for _, name := range []string{"new.toml", "old.toml"} {
@@ -504,7 +499,7 @@ func TestGuideWithTheRealThing(t *testing.T) {
 	everyone(t, "in the end", keys, "ada eve fay", r.front[0], r.front[1])
 }
 
-// TestDevicesBesideTheRealThing signs one browser in at both versions in turn, on one database. What the last release did is on its own, and
+// TestDevicesBesideTheRealThing signs one browser in at both versions in turn, on one database. What a release without devices did is on its own, and
 // each version ends what the other began.
 func TestDevicesBesideTheRealThing(t *testing.T) {
 	released, this := versions(t)
@@ -536,6 +531,20 @@ func TestDevicesBesideTheRealThing(t *testing.T) {
 		return all
 	}
 	seen := device()
+	if alike() { // each version knows the other's
+		if len(seen) != 5 || seen[first] == "none" || seen[second] != seen[first] || seen[theirs] != seen[first] || seen[after] != seen[first] {
+			t.Errorf("devices by session: %v", seen)
+		}
+		ada.client.Transport = old[0]
+		if status := ada.post(testkit.Portal+"/api/devices/end", fields{"device": seen[first], "where": "auth.example.com"}, nil); status != http.StatusOK {
+			t.Errorf("ending a device at the last release: %d", status)
+		}
+		ada.client.Transport = now[0]
+		if left := device(); len(left) != 1 {
+			t.Errorf("left: %v", left)
+		}
+		return
+	}
 	if len(seen) != 5 || seen[first] == "none" || seen[first] != seen[second] || seen[theirs] != "none" || seen[after] == "none" || seen[after] == seen[first] {
 		t.Errorf("devices by session: %v", seen)
 	}

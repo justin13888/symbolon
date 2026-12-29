@@ -327,11 +327,15 @@ func (s *Server) write(ctx context.Context, last bool) {
 	s.failed = event
 }
 
-// purge deletes what has expired, every minute.
+// purge deletes what has expired, every minute. What's left of a part of the beta that's off goes at once, and again each minute, since a
+// server with it on may share the database during an upgrade.
 func (s *Server) purge(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
+		if err := s.store.ForgetJoins(ctx, !s.config.Beta.DeviceJoin, s.config.Beta.DeviceHeader == ""); err != nil && ctx.Err() == nil {
+			slog.ErrorContext(ctx, "forgetting what a beta that's off left", "error", err)
+		}
 		select {
 		case <-ctx.Done():
 			return

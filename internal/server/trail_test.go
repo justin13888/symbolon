@@ -77,7 +77,7 @@ func find(t *testing.T, all []trail.Entry, event string, fits func(trail.Entry) 
 	t.Helper()
 	found := slices.DeleteFunc(slices.Clone(all), func(e trail.Entry) bool { return e.Event != event || !fits(e) })
 	if len(found) != 1 {
-		t.Fatalf("%d of %s fit, in %s", len(found), event, shown(all))
+		t.Fatalf("%d of %s fit, in %s", len(found), event, listing(all))
 	}
 	return found[0]
 }
@@ -85,8 +85,8 @@ func find(t *testing.T, all []trail.Entry, event string, fits func(trail.Entry) 
 // always fits everything.
 func always(trail.Entry) bool { return true }
 
-// shown puts entries in a line each.
-func shown(all []trail.Entry) string {
+// listing puts entries in a line each.
+func listing(all []trail.Entry) string {
 	var out strings.Builder
 	for _, e := range all {
 		raw, _ := json.Marshal(e)
@@ -868,7 +868,7 @@ func TestOlderVersionIsAGap(t *testing.T) {
 	s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &ben})
 	again := &site{run(t, s.config), s.config}
 	if all := again.trail(t, from); slices.ContainsFunc(all, func(e trail.Entry) bool { return e.Event == trail.OlderVersion }) {
-		t.Errorf("got %s", shown(all))
+		t.Errorf("got %s", listing(all))
 	}
 }
 
@@ -904,7 +904,7 @@ func TestHistoryInThePortal(t *testing.T) {
 			t.Errorf("ben sees %+v", e)
 		}
 	}
-	if raw := shown(own.Entries); strings.Contains(raw, thief) || strings.Contains(raw, "Admin/1.0") {
+	if raw := listing(own.Entries); strings.Contains(raw, thief) || strings.Contains(raw, "Admin/1.0") {
 		t.Errorf("ben sees where the admin was: %s", raw)
 	}
 	for _, query := range []string{"?of=1", "?all=true", "?of=2"} {

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
 )
@@ -25,26 +27,38 @@ func (p *Provider) introspectPerson(ctx context.Context, token, app string) (abo
 	if err != nil {
 		return about, err
 	}
-	// Access to the one app doesn't give access to the other.
-	if client == nil || !slices.Contains(client.Audience, app) || !person.CanUse(client.ID) || !person.CanUse(app) {
+	if client == nil {
+		return about, store.ErrNotFound
+	}
+	told := tells(person, client, app, g.Scopes)
+	if told == nil {
 		return about, store.ErrNotFound
 	}
 	noteGrant(ctx, g.Grant)
 	p.events.Trace(ctx, telemetry.TokenUsed, "by", app)
 	about = Introspection{
-		Active: true, App: app, Issuer: p.config.Issuer, Subject: person.ID, Username: person.Username,
-		Groups: person.Apps[app], Expires: g.Expires / 1000, Client: client.ID, Scope: strings.Join(g.Scopes, " "),
+		Active: true, App: app, Issuer: p.config.Issuer, Told: *told, Expires: g.Expires / 1000, Client: client.ID, Scope: strings.Join(g.Scopes, " "),
 	}
 	if g.Key != "" {
 		about.Type, about.Bound = "DPoP", &Bound{g.Key}
 	}
-	if slices.Contains(g.Scopes, scopeProfile) {
-		about.Name, about.Attributes = person.Name, person.Attributes
-	}
-	if slices.Contains(g.Scopes, scopeEmail) {
-		about.Email = person.Email
-	}
 	return about, nil
+}
+
+// tells returns what app learns about someone from a token of client's with these scopes, or nil if it may not ask.
+func tells(person *accounts.Account, client *config.App, app string, scopes []string) *Told {
+	// Access to the one app doesn't give access to the other.
+	if !slices.Contains(client.Audience, app) || !person.CanUse(client.ID) || !person.CanUse(app) {
+		return nil
+	}
+	told := &Told{Subject: person.ID, Username: person.Username, Groups: person.Apps[app]}
+	if slices.Contains(scopes, scopeProfile) {
+		told.Name, told.Attributes = person.Name, person.Attributes
+	}
+	if slices.Contains(scopes, scopeEmail) {
+		told.Email = person.Email
+	}
+	return told
 }
 
 // revoke ends what a person's access or refresh token belongs to, if it's this app's. As RFC 7009 asks, the answer is the

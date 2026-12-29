@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -38,8 +40,11 @@ const (
 	// passkeys each for over 100 people. After a baseline, which is one line for all of them, it's about 700.
 	maxSize = 2 << 20
 	// maxCommas bounds how many things are in one, since a few bytes of JSON can take hundreds in memory. A refusal has two or three
-	// commas and a session about twelve, so 500 sessions leave room for 10,000 refusals.
+	// commas and a session about fourteen, so 500 sessions leave room for 10,000 refusals.
 	maxCommas = 40_000
+	// maxNames bounds the names in all of its objects together, in bytes as sent, quotes included. The decoder keeps names to notice one that's
+	// repeated. Refusals and sessions that fill maxCommas have half as much, which leaves the rest to later versions.
+	maxNames = 512 << 10
 	// maxHash bounds the name of a server's facts, which is kept.
 	maxHash = 2 * sha256.Size
 	// maxStrangers bounds the connections to this server that haven't proven a peer's key.
@@ -51,6 +56,8 @@ const (
 	rest, maxRest = 4, 2 * time.Second
 	// A peer may be hostile, so what's kept of its answer is bounded, and checked.
 	maxSessions = 500
+	// maxRefusals is more than this version can send, since it writes three fields of each. A message with more is refused, so none is lost unseen.
+	maxRefusals = maxCommas/3 + 1
 	// maxID bounds the ID of a session.
 	maxID = 200
 )
@@ -81,6 +88,13 @@ func encode(m message) ([]byte, error) {
 	raw, err := json.Marshal(m)
 	commas := bytes.Count(raw, []byte(","))
 	outgrown := len(raw) > maxSize || commas > maxCommas
+	if outgrown && slices.ContainsFunc(m.Sessions, func(one store.Session) bool { return one.Certificate+one.Joined != "" }) {
+		m.Sessions = slices.Clone(m.Sessions)
+		for i := range m.Sessions {
+			m.Sessions[i].Certificate, m.Sessions[i].Joined = "", "" // beta, so it goes first
+		}
+		return encode(m)
+	}
 	if outgrown && len(m.Later) > 0 {
 		m.Later = nil
 		return encode(m)
@@ -91,12 +105,47 @@ func encode(m message) ([]byte, error) {
 	return raw, err
 }
 
-// decode reads a message. It counts before it makes anything of what's there.
-func decode(raw []byte) (m message, err error) {
-	if bytes.Count(raw, []byte(",")) > maxCommas || json.Unmarshal(raw, &m) != nil || len(m.Hash) > maxHash {
+// fits reports whether raw is JSON with names of at most maxNames, and at most maxRefusals refusals. It keeps none of them, so it takes little
+// memory itself.
+func fits(raw []byte) bool {
+	reader := jsontext.NewDecoder(bytes.NewBuffer(raw), jsontext.AllowDuplicateNames(true)) // decode refuses those
+	for size := 0; size <= maxNames; {
+		in, count := reader.StackIndex(reader.StackDepth())
+		if count == maxRefusals+1 && reader.StackPointer() == jsontext.Pointer(fmt.Sprint("/refusals/", maxRefusals)) {
+			return false // that was one too many
+		}
+		if in == jsontext.KindBeginObject && count%2 == 0 && reader.PeekKind() == jsontext.KindString {
+			name, err := reader.ReadValue()
+			if err != nil {
+				return false
+			}
+			size += len(name)
+		} else if _, err := reader.ReadToken(); err != nil {
+			return err == io.EOF //nolint:errorlint // a cut message has another
+		}
+	}
+	return false
+}
+
+// decode reads a message. It counts before it makes anything of what's there, and makes nothing of more than maxSessions sessions: "{}," in a
+// message takes 240 bytes as one, and several times that while a list of them grows. It refuses a name that's in an object twice, which could
+// have it make the same thing thousands of times, and text that isn't valid UTF-8, which grows. encode never writes either.
+func decode(raw []byte) (message, error) {
+	var read struct {
+		message
+		Sessions [maxSessions]store.Session  `json:"sessions"`
+		Refusals *[maxRefusals]facts.Refusal `json:"refusals"` // 750 kB, so only if there are any
+	}
+	passOver := json.UnmarshalArrayFromAnyLength(true) // fewer than an array has places for, and more sessions
+	if bytes.Count(raw, []byte(",")) > maxCommas || !fits(raw) || jsonv2.Unmarshal(raw, &read, passOver) != nil || len(read.Hash) > maxHash {
 		return message{}, errMessage
 	}
-	return m, nil
+	// The places left over go.
+	read.message.Sessions = slices.DeleteFunc(read.Sessions[:], func(one store.Session) bool { return one.ID == "" })
+	if read.Refusals != nil {
+		read.message.Refusals = slices.DeleteFunc(read.Refusals[:], func(one facts.Refusal) bool { return one.Kind == "" })
+	}
+	return read.message, nil
 }
 
 // errOutgrown means that this server has more to say than fits. A new baseline makes it less.
@@ -278,7 +327,7 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 	}
 	header := http.Header{callerHeader: {p.config.Issuer}, proofHeader: {base64.StdEncoding.EncodeToString(proof)}}
 	exchange := func() (answer message, err error) {
-		ask.Says = facts.Say(p.Version)
+		ask.Says = p.says(p.config.Portal != nil)
 		raw, err := encode(ask)
 		if err != nil {
 			return answer, err
@@ -311,7 +360,7 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 		return errors.New("the peer's wait has no ID that could be one")
 	}
 	said := answer.Kept()
-	if err := p.store.Heard(ctx, store.Peer{Name: one.Name(), Holds: answer.Hash, Sessions: plausible(answer.Sessions, held.Accounts), Wait: answer.Wait, Says: said}, ends); err != nil {
+	if err := p.store.Heard(ctx, store.Peer{Name: one.Name(), Holds: answer.Hash, Sessions: plausible(answer.Sessions, held.Accounts, p.config.Beta), Wait: answer.Wait, Says: said}, ends); err != nil {
 		return err
 	}
 	if known.Partial() {
@@ -321,6 +370,18 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 		return errOutdated
 	}
 	return nil
+}
+
+// says is what this server says of itself. portal means that whoever would compare devices has one, which the beta is for.
+func (p *Peers) says(portal bool) facts.Says {
+	all := facts.Say(p.Version)
+	if portal && p.config.Beta.DeviceJoin {
+		all.Reads = append(all.Reads, facts.DeviceJoin)
+	}
+	if portal && p.config.Beta.DeviceHeader != "" {
+		all.Reads = append(all.Reads, facts.DeviceHeader)
+	}
+	return all
 }
 
 // tell returns everything a server knows.
@@ -456,17 +517,18 @@ func (p *Peers) Status(ctx context.Context) ([]Status, error) {
 	return all, nil
 }
 
-// passkeyHash matches a store.PasskeyHash, and deviceID the ID of a device. A peer can't make people read text of its own there.
+// passkeyHash matches a store.PasskeyHash, deviceID the ID of a device, and mark a store.Mark. A peer can't make people read text of its own there.
 var (
 	passkeyHash = regexp.MustCompile(`^[0-9a-f]{16}$`)
 	deviceID    = regexp.MustCompile(`^[A-Z2-7]{26}$`)
+	mark        = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 
 // plausible drops sessions the peer can't really have, and words of its own, so that it can't have people read any: a browser is
-// one that AgentName knows, and an app is one that a signed account may use.
-func plausible(sessions []store.Session, known []accounts.Account) []store.Session {
+// one that AgentName knows, and an app is one that a signed account may use. What the beta doesn't use isn't kept either.
+func plausible(sessions []store.Session, known []accounts.Account, beta config.Beta) []store.Session {
 	var kept []store.Session
-	for _, one := range sessions[:min(len(sessions), maxSessions)] {
+	for _, one := range sessions {
 		i := slices.IndexFunc(known, func(a accounts.Account) bool { return a.ID == one.Person })
 		if i < 0 || one.ID == "" || len(one.ID) > maxID || !passkeyHash.MatchString(one.Passkey) ||
 			one.Created <= 0 || max(one.Created, one.Used) > time.Now().Add(time.Hour).UnixMilli() {
@@ -477,6 +539,12 @@ func plausible(sessions []store.Session, known []accounts.Account) []store.Sessi
 		}
 		if !deviceID.MatchString(one.Device) || one.Since <= 0 || one.Since > one.Created {
 			one.Device, one.Since = "", 0
+		}
+		if beta.DeviceHeader == "" || !mark.MatchString(one.Certificate) {
+			one.Certificate = ""
+		}
+		if !beta.DeviceJoin || !mark.MatchString(one.Joined) {
+			one.Joined = ""
 		}
 		said := one.Apps
 		one.Apps = slices.DeleteFunc(slices.Sorted(maps.Keys(known[i].Apps)), func(app string) bool { return !slices.Contains(said, app) })
@@ -562,7 +630,7 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 	var raw []byte
 	answer, err := p.answer(ctx, from, said)
 	if err == nil {
-		answer.Says = facts.Say(p.Version)
+		answer.Says = p.says(from.Portal != "")
 		raw, err = encode(answer)
 	}
 	if err != nil {
@@ -579,12 +647,14 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 // answer is what receive does once it has read everything.
 func (p *Peers) answer(ctx context.Context, from *peer, said message) (message, error) {
 	if from.Portal != "" {
-		ended, err := p.store.EndSessions(ctx, said.End)
-		if err != nil {
-			return message{}, err
-		}
-		for _, one := range ended {
-			p.events.Trace(ctx, telemetry.SessionEnded, "peer", from.Name(), "person", one.Person, "target", one.ID)
+		for some := range slices.Chunk(said.End, 1000) { // all at once would take several times the message
+			ended, err := p.store.EndSessions(ctx, some)
+			if err != nil {
+				return message{}, err
+			}
+			for _, one := range ended {
+				p.events.Trace(ctx, telemetry.SessionEnded, "peer", from.Name(), "person", one.Person, "target", one.ID)
+			}
 		}
 	}
 	if said.Told {
@@ -603,9 +673,33 @@ func (p *Peers) answer(ctx context.Context, from *peer, said message) (message, 
 	if answer.Wait = wait; from.Portal == "" {
 		return answer, nil
 	}
-	answer.Sessions, err = p.store.Sessions(ctx)
-	answer.Sessions = answer.Sessions[:min(len(answer.Sessions), maxSessions)]
-	return answer, err
+	answer.Sessions, err = p.store.Newest(ctx, maxSessions)
+	if err != nil {
+		return answer, err
+	}
+	p.mark(ctx, from, said.Says, answer.Sessions)
+	return answer, nil
+}
+
+// mark adds what tells a peer's portal which of its devices each session is on, as far as both have that on. No other peer hears of a join.
+// Nobody is kept out by it, so if it fails, the rest goes on without.
+func (p *Peers) mark(ctx context.Context, from *peer, said facts.Says, sessions []store.Session) {
+	all, err := p.store.Joins(ctx, p.config.Beta.DeviceJoin && !said.Lacks([]string{facts.DeviceJoin}), p.config.Beta.DeviceHeader != "" && !said.Lacks([]string{facts.DeviceHeader}))
+	if err != nil {
+		slog.ErrorContext(ctx, "leaving out which devices are one", "peer", from.Name(), "error", err)
+	}
+	joined, certificates := map[string]string{}, map[string]string{}
+	for _, j := range all {
+		switch {
+		case j.Server == "":
+			certificates[j.Device] = j.Mark
+		case j.Server == from.Name() && !j.Portal:
+			joined[j.Device] = j.Mark
+		}
+	}
+	for i, one := range sessions {
+		sessions[i].Joined, sessions[i].Certificate = joined[one.Device], certificates[one.Device]
+	}
 }
 
 // caller returns the peer at the other end, or fails if it's none.

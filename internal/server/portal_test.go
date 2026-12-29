@@ -381,7 +381,7 @@ func TestReadyToSwitchTraffic(t *testing.T) {
 	talks(peers.Refused)
 	answers(first.Server, http.StatusOK, ready)
 	address := first.config.Peers[0].Address
-	first.config.Peers[0].Address = free(t)
+	first.config.Peers[0].Address = "127.0.0.1:1"
 	talks(peers.Unreachable)
 	answers(first.Server, http.StatusOK, ready)
 

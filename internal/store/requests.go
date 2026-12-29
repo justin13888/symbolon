@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -66,7 +67,8 @@ func (s *Store) Request(ctx context.Context, browser, id string) (data string, g
 }
 
 // Continue signs a session in to the app that made the request. It works once per request, and once for all the requests that
-// came from the same pushed one, if any.
+// came from the same pushed one, if any. Of the session's grants for the app it keeps the newest maxGrants that hold a token, and as many of
+// the others. They're counted apart, so that openings whose code the app never exchanges can't end one that it uses.
 func (s *Store) Continue(ctx context.Context, browser, request, pushed string, session Session, app string, scopes []string, length time.Duration) error {
 	id, expires := rand.Text(), session.Created+length.Milliseconds()
 	return s.tx(ctx, func(tx *sql.Tx) error {
@@ -76,6 +78,11 @@ func (s *Store) Continue(ctx context.Context, browser, request, pushed string, s
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO grants (id, session, person, app, scopes, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?)",
 			id, session.ID, session.Person, app, strings.Join(scopes, " "), session.Created, expires); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM grants WHERE id IN (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY
+				refresh IS NOT NULL OR EXISTS (SELECT 1 FROM tokens WHERE "grant" = grants.id AND expires > ?) ORDER BY rowid DESC) AS place
+			FROM grants WHERE session = ? AND app = ?) WHERE place > ?)`, now(), session.ID, app, maxGrants); err != nil {
 			return err
 		}
 		if pushed != "" {
@@ -160,11 +167,17 @@ func (s *Store) endGrant(ctx context.Context, where string, args ...any) (g *Gra
 	return g, err
 }
 
-// HasGrant reports whether a session already signed in to the app.
-func (s *Store) HasGrant(ctx context.Context, session, app string) (has bool, err error) {
-	err = s.read.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM grants WHERE session = ? AND app = ? AND expires > ?)",
-		session, app, now()).Scan(&has)
-	return has, err
+// Granted returns whether a session's grants for the app cover all the scopes together, without those that have ended, as when the app revokes
+// its token. opened is whether it ever had one: the grants_visit trigger remembers that, also for older versions.
+func (s *Store) Granted(ctx context.Context, session, app string, scopes []string) (all, opened bool, err error) {
+	asked, err := json.Marshal(scopes)
+	if err != nil {
+		return false, false, err
+	}
+	err = s.read.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM json_each(?3) WHERE NOT EXISTS (SELECT 1 FROM grants
+			WHERE session = ?1 AND app = ?2 AND expires > ?4 AND instr(' ' || scopes || ' ', ' ' || value || ' '))),
+		EXISTS (SELECT 1 FROM visits WHERE session = ?1 AND app = ?2)`, session, app, string(asked), now()).Scan(&all, &opened)
+	return all, opened, err
 }
 
 // refreshes returns the two ways a refresh token may be stored: its hash, and what 0.6 writes for one that needs a key, which has a byte in

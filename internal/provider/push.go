@@ -133,7 +133,7 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		p.tellApp(w, r, request, err)
 		return
 	}
-	http.Redirect(w, r, "/login?request="+request.ID, http.StatusFound)
+	http.Redirect(w, r, "/login?request="+request.ID, http.StatusSeeOther)
 }
 
 // keep stores a request for this browser, and gives it its ID.
@@ -173,5 +173,5 @@ func (p *Provider) finish(w http.ResponseWriter, r *http.Request) {
 		p.tellApp(w, r, request, err)
 		return
 	}
-	http.Redirect(w, r, p.reply(request, url.Values{"code": {code}}), http.StatusFound) //nolint:gosec // leads checked it
+	http.Redirect(w, r, p.reply(request, url.Values{"code": {code}}), http.StatusSeeOther) //nolint:gosec // leads checked it
 }

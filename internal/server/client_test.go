@@ -277,7 +277,7 @@ func authorize(pairs ...string) string {
 func (b *browser) begin(pairs ...string) string {
 	b.t.Helper()
 	status, next, body := b.get(authorize(pairs...))
-	if status != http.StatusFound || next.Path != "/login" {
+	if status != http.StatusSeeOther && status != http.StatusFound || next.Path != "/login" { // the older binaries send a 302
 		b.t.Fatalf("authorize: %d to %v: %s", status, next, body)
 	}
 	return next.Query().Get("request")

@@ -170,6 +170,40 @@
         ],
         "type": "object"
       },
+      "Choice": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "learns": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string"
+          },
+          "through": {
+            "items": {
+              "$ref": "#/components/schemas/Through"
+            },
+            "type": "array"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "session",
+          "name",
+          "username",
+          "email"
+        ],
+        "type": "object"
+      },
       "Confirmation": {
         "additionalProperties": false,
         "properties": {
@@ -182,12 +216,13 @@
               "invite",
               "end-session",
               "rename-device",
-              "end-device"
+              "end-device",
+              "join-device"
             ],
             "type": "string"
           },
           "target": {
-            "description": "The passkey, person, session or device it's for. To end a session or device, its Where and a space come first. Empty for a new passkey of one's own.",
+            "description": "The passkey, person, session, device or server it's for. To end a session or device, its Where and a space come first. Empty for a new passkey of one's own.",
             "type": "string"
           }
         },
@@ -271,6 +306,14 @@
             "description": "That was within the last week.",
             "type": "boolean"
           },
+          "one": {
+            "description": "Beta. Devices of a person's with the same are one browser, at several sites.",
+            "type": "string"
+          },
+          "said": {
+            "description": "Another server says that it's that one, and only its word is behind it.",
+            "type": "boolean"
+          },
           "since": {
             "description": "When they first signed in there, in Unix milliseconds.",
             "format": "int64",
@@ -282,6 +325,63 @@
           "since",
           "new",
           "here"
+        ],
+        "type": "object"
+      },
+      "DeviceAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "description": "What the browser's passkey API returned, as JSON."
+          },
+          "from": {
+            "description": "The name of the portal's server.",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "person": {
+            "description": "The ID of the account whose devices they are.",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 26,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "answer",
+          "from",
+          "person",
+          "value"
+        ],
+        "type": "object"
+      },
+      "DeviceAsked": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/Account",
+            "description": "Whose devices they are."
+          },
+          "id": {
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/PublicKeyCredentialRequestOptions"
+          },
+          "portal": {
+            "description": "The host of the portal that asks.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "portal",
+          "account",
+          "id",
+          "options"
         ],
         "type": "object"
       },
@@ -307,6 +407,26 @@
         ],
         "type": "object"
       },
+      "DeviceJoin": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "description": "What the browser's passkey API returned, as JSON."
+          },
+          "id": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "server",
+          "id",
+          "answer"
+        ],
+        "type": "object"
+      },
       "DeviceName": {
         "additionalProperties": false,
         "properties": {
@@ -328,6 +448,29 @@
           "name",
           "id",
           "answer"
+        ],
+        "type": "object"
+      },
+      "DeviceQuestion": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "description": "The name of the portal's server.",
+            "type": "string"
+          },
+          "person": {
+            "description": "The ID of the account whose devices they are.",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 26,
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "person",
+          "value"
         ],
         "type": "object"
       },
@@ -642,6 +785,24 @@
           "invite",
           "name",
           "id",
+          "answer"
+        ],
+        "type": "object"
+      },
+      "JoinAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "maxLength": 26,
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 26,
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
           "answer"
         ],
         "type": "object"
@@ -1044,6 +1205,13 @@
             },
             "type": "array"
           },
+          "joinable": {
+            "description": "Beta. The servers with whose sign-in page this device can be joined, as they said last.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "lacking": {
             "description": "The servers that can't read yet where a machine calls from and its secrets work, so that no account can say it. For admins only.",
             "items": {
@@ -1420,16 +1588,20 @@
         "properties": {
           "accounts": {
             "items": {
-              "$ref": "#/components/schemas/Account"
+              "$ref": "#/components/schemas/Choice"
             },
             "type": "array"
           },
           "app": {
             "type": "string"
+          },
+          "stays": {
+            "type": "boolean"
           }
         },
         "required": [
           "app",
+          "stays",
           "accounts"
         ],
         "type": "object"
@@ -1495,6 +1667,52 @@
           },
           "unblock": {
             "description": "The ID of the account to unblock.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Through": {
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "learns": {
+            "$ref": "#/components/schemas/Told"
+          }
+        },
+        "required": [
+          "app",
+          "learns"
+        ],
+        "type": "object"
+      },
+      "Told": {
+        "additionalProperties": false,
+        "properties": {
+          "attributes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "email": {
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sub": {
+            "type": "string"
+          },
+          "username": {
             "type": "string"
           }
         },
@@ -1714,6 +1932,80 @@
         }
       }
     },
+    "/api/device": {
+      "post": {
+        "operationId": "answerDevice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Next"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/api/device/ask": {
+      "post": {
+        "operationId": "askDevice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceQuestion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceAsked"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        }
+      }
+    },
     "/api/devices/end": {
       "post": {
         "operationId": "endDevice",
@@ -1722,6 +2014,80 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/DeviceEnd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Empty"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/api/devices/join": {
+      "post": {
+        "operationId": "joinDevice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceJoin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Next"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        }
+      }
+    },
+    "/api/devices/joined": {
+      "post": {
+        "operationId": "deviceJoined",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinAnswer"
               }
             }
           },

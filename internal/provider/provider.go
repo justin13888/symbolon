@@ -5,6 +5,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -87,7 +88,7 @@ func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 		"pushed_authorization_request_endpoint": issuer + pushing,
 		"require_pushed_authorization_requests": !slices.ContainsFunc(p.config.Apps, func(app *config.App) bool { return !app.MustPush() }),
 
-		"scopes_supported":         []string{scopeOpenID, scopeProfile, scopeEmail, scopeOffline},
+		"scopes_supported":         telling,
 		"claims_supported":         []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "amr", "name", "preferred_username", "email", "email_verified", "groups", "attributes", "apps", "sid"},
 		"response_types_supported": []string{"code"},
 		"response_modes_supported": []string{"query"},
@@ -190,7 +191,7 @@ func (p *Provider) Continue(ctx context.Context, r *Request, app *config.App, s 
 		return "", err
 	}
 	// The app knows the sign-in by its sid alone. This line leads from there to the rest.
-	p.events.Record(ctx, telemetry.AppOpened, "person", s.Person, "app", app.ID, "sid", store.SID(s.ID, app.ID), "session", s.ID, "passkey", s.Passkey)
+	p.events.Record(ctx, telemetry.AppOpened, "person", s.Person, "app", app.ID, "sid", store.SID(s.ID, app.ID), "session", s.ID, "passkey", s.Passkey, "device", s.Device)
 	return "/authorize/callback?id=" + r.ID, nil
 }
 
@@ -206,21 +207,51 @@ func (p *Provider) Cancel(ctx context.Context, r *Request, app *config.App) (str
 	return p.reply(r, url.Values{"error": {accessDenied}, "error_description": {"The authorization request was denied."}}), nil
 }
 
-// Silent answers a request that allows no page. Only a session that already opened the app will do, and never for a public
-// app: another program could be asking in its name, so a person must see it (RFC 8252 section 8.6).
+// silentTries is how many of a person's sign-ins that opened the app Silent looks at, since each costs a read of all that it gave out.
+const silentTries = 5
+
+// Silent answers a request that allows no page. Only a session that already opened the app will do, if its own pages have shown all that the
+// app asks for now. If the app names nobody, the newest that opened it says whose sign-ins count, so that it never gets someone else because
+// their page showed more. No session will do for a public app: another program could be asking in its name, so a person must see it (RFC 8252
+// section 8.6).
 func (p *Provider) Silent(w http.ResponseWriter, req *http.Request, r *Request, app *config.App, sessions []store.Session) {
 	ctx := req.Context()
 	if app.Public {
 		sessions = nil
 	}
+	tells := slices.DeleteFunc(slices.Clone(telling), func(scope string) bool { return !slices.Contains(r.Scopes, scope) })
+	person, tried := "", 0
 	for _, s := range p.Usable(r, app, sessions) {
-		if opened, err := p.store.HasGrant(ctx, s.ID, app.ID); err != nil || !opened {
+		if tried == silentTries {
+			break
+		}
+		if person != "" && s.Person != person {
 			continue
 		}
-		if next, err := p.Continue(ctx, r, app, s); err == nil {
-			http.Redirect(w, req, next, http.StatusFound)
-			return
+		shown, opened, err := p.store.Granted(ctx, s.ID, app.ID, tells)
+		if err != nil {
+			slog.ErrorContext(ctx, "silent sign-in", "error", err)
+			break // it may have been the one that says whose sign-ins count
 		}
+		if !opened {
+			continue
+		}
+		person = s.Person // also if the app has revoked its token since, or it would get the next person instead
+		tried++
+		if !shown {
+			continue
+		}
+		next, err := p.Continue(ctx, r, app, s)
+		switch {
+		case err == nil:
+			http.Redirect(w, req, next, http.StatusSeeOther)
+			return
+		case errors.Is(err, store.ErrNotFound):
+			continue // an older one may still do, and if not, trying it changes nothing
+		case !errors.Is(err, ErrNoAccess) && !errors.Is(err, ErrTooOld):
+			slog.ErrorContext(ctx, "silent sign-in", "error", err)
+		}
+		break // the person's others have no access either, or are older still
 	}
 	p.tellApp(w, req, r, refusal(loginRequired, ""))
 }

@@ -120,6 +120,7 @@ func (s *Server) startSession(ctx context.Context, in SignInAnswer, agent string
 	if err != nil {
 		return nil, err
 	}
+	s.saveCertificate(ctx, person.ID, made.ID)
 	s.Events.Record(ctx, telemetry.SignedIn, "person", person.ID, "portal", portal, "device", made.Device, "new_device", made.New,
 		"session", made.ID, "passkey", store.PasskeyHash(key))
 	return &Opened{made.ID}, nil

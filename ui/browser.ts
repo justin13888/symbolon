@@ -6,7 +6,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Page } from "playwright";
+import { chromium, type Page, type Route } from "playwright";
 
 const picture = process.argv[2];
 const shots = process.env["SHOTS"]; // a directory for pictures of what changes most
@@ -25,7 +25,7 @@ const file = (name: string, text: string) => {
 };
 const lineKey = file("line.key", symbolon("keygen", "hybrid"));
 const accounts = [
-  { file: "ada.toml", text: `id = "1"\nusername = "ada"\nname = "Ada Lovelace"\nemail = "ada@example.com"\nadmin = true\napps = { notes = [] }\n` },
+  { file: "ada.toml", text: `id = "1"\nusername = "ada"\nname = "Ada Lovelace"\nemail = "ada@example.com"\nadmin = true\napps = { notes = ["editors", "on call"] }\nattributes = { team = "engines" }\n` },
   { file: "grace.toml", text: `id = "2"\nusername = "grace"\nname = "Grace Hopper"\nemail = "grace@example.com"\napps = { wiki = [], notes = [], lab = [] }\n` },
 ];
 const line = (...args: string[]) => symbolon("line", "--key", lineKey, "--rp-id", "demo.localhost", ...args);
@@ -44,6 +44,7 @@ const common = `
 rp_id = "demo.localhost"
 session = "12h"
 line_key = "${publicKey(lineKey)}"
+beta = { device_join = true }
 signing_keys = ["${file("signing.pem", symbolon("keygen", "signing"))}"]
 [brand]
 name = "Example"
@@ -102,6 +103,7 @@ legacy_without_pkce = true
 [[app]]
 id = "wiki"
 name = "Team handbook"
+audience = ["notes"]
 secret_sha256 = "${"a1".repeat(32)}"
 legacy_without_par = true
 legacy_without_dpop = true
@@ -138,6 +140,7 @@ try {
   // Safari offers its own passkeys only to a call made while the click or key press is still being handled.
   await page.addInitScript(() => {
     const { credentials } = navigator;
+    if (!credentials) return; // about:blank has none
     const watch = <T extends unknown[], R>(method: string, call: (...args: T) => R) => (...args: T) => {
       if (!["click", "submit"].includes(window.event?.type ?? "")) console.error(`credentials.${method} outside a click`);
       return call(...args);
@@ -145,7 +148,24 @@ try {
     credentials.create = watch("create", credentials.create.bind(credentials));
     credentials.get = watch("get", credentials.get.bind(credentials));
   });
-  page.on("console", (message) => message.type() === "error" && !message.location().url.startsWith(app) && problems.push(message.text()));
+  // No request takes too long until the test says so. A short limit would also end those that a busy machine answers late.
+  await context.addInitScript(() => {
+    const limits: AbortController[] = [];
+    AbortSignal.timeout = () => {
+      const limit = new AbortController();
+      limits.push(limit);
+      return limit.signal;
+    };
+    Object.assign(window, { expire: () => limits.splice(0).forEach((limit) => limit.abort(new DOMException("", "TimeoutError"))) });
+  });
+  const expire = () => page.evaluate("expire()");
+  // Each problem ends with its address, and answers has what the server said there.
+  const answers = new Map<string, Promise<string>>();
+  page.on("response", (response) => response.status() >= 400 && answers.set(response.url(), response.text().catch(String)));
+  page.on("console", (message) => {
+    const { url } = message.location();
+    if (message.type() === "error" && !url.startsWith(app)) problems.push(`${message.text()} ${url}`);
+  });
   const devices = await context.newCDPSession(page);
   await devices.send("WebAuthn.enable");
   const internal = {
@@ -172,8 +192,142 @@ try {
   const fits = async (what: string) => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${what} is too wide`);
   /** Makes the address at which an app asks a server for a sign-in. */
   const asks = (issuer: string, id: string) =>
-    `${issuer}/authorize?${new URLSearchParams({ client_id: id, redirect_uri: app, response_type: "code", scope: "openid", state: "s" })}`;
+    `${issuer}/authorize?${new URLSearchParams({ client_id: id, redirect_uri: app, response_type: "code", scope: "openid profile email offline_access", state: "s" })}`;
   const request = asks(auth, "notes");
+  const prompts = "**/api/**/ask";
+  /** Has a prompt come late, and the server see the cookie that the browser had when it asked, as on a busy machine. */
+  const late = async (route: Route) => {
+    const cookie = (await context.cookies(auth)).map(({ name, value }) => `${name}=${value}`).join("; ");
+    await page.waitForTimeout(1000);
+    await route.fulfill({ response: await route.fetch({ headers: { ...route.request().headers(), cookie } }) });
+  };
+  /** Makes a route wait until it's let go. The server answers then, or answer does. */
+  const hold = (answer = (route: Route) => route.continue()) => {
+    let go = () => {};
+    const gone = new Promise<void>((done) => (go = done));
+    return { go, route: (route: Route) => gone.then(() => answer(route)) };
+  };
+  const never = () => {};
+  /** Has the device's passkeys work, or fail as if they were cancelled. */
+  const passkeysWork = (isUserVerified: boolean) => devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified });
+  /** Has the page's clock go on by minutes, but not its timers. */
+  const later = (minutes = 5) => page.evaluate((minutes) => {
+    const { now } = Date;
+    Date.now = () => now() + minutes * 60_000;
+  }, minutes);
+  const lastUse = (at = page) => at.evaluate(() => localStorage["used"] as string | undefined);
+  /**
+   * Puts a page through all that a prompt may do, on a phone. label is its button for a passkey, which here is always
+   * cancelled. Nothing else may wait for a prompt, such as other, unless needed says that the page can't be drawn without one.
+   */
+  const tryPrompts = async (url: string, label: string, other: string, needed = false) => {
+    const use = page.locator(`button:has-text("${label}")`);
+    const ready = use.and(page.locator(":enabled:not([aria-disabled='true'])"));
+    const loading = use.and(page.locator("[aria-disabled='true']:has(:text-is('loading…'):visible)"));
+    const rest = page.locator(`${other}:not(:disabled)`);
+    const says = (text: string) => page.waitForSelector(`.status:has-text("${text}")`);
+    /** Opens the page and waits until it asks. */
+    const open = async () => {
+      await page.goto("about:blank"); // or an address that differs in nothing would load nothing
+      const asked = page.waitForRequest(prompts);
+      await page.goto(url);
+      await asked;
+    };
+    /** Presses the button, which goes straight to the browser. */
+    const cancelled = async () => {
+      await ready.click();
+      await says("No passkey was used");
+    };
+    /** Presses it when there's no prompt to use, then once there is. */
+    const again = async () => {
+      await ready.click();
+      await says("Press the button again");
+      await cancelled();
+    };
+    const places = () => page.locator("main, main > *:not(.status)").evaluateAll((all) => all.map((one) => JSON.stringify(one.getBoundingClientRect())));
+    const without = (answer: (route: Route) => unknown, text: string) => async () => {
+      await page.route(prompts, answer);
+      await open();
+      if (needed) {
+        if (answer === never) await expire();
+        return void await page.waitForSelector(`.lead:has-text("${text}")`);
+      }
+      await rest.waitFor();
+      if (answer === never) await expire();
+      await ready.click();
+      await rest.waitFor();
+      if (answer === never) await expire();
+      await says(text);
+      await page.unroute(prompts);
+      await again();
+    };
+    const cases: Record<string, () => Promise<void>> = {
+      late: async () => {
+        const { go, route } = hold();
+        await page.route(prompts, never); // a second one
+        await page.route(prompts, route, { times: 1 });
+        await open();
+        if (needed) go();
+        else {
+          await rest.waitFor();
+          await loading.waitFor();
+          if (shots) await page.screenshot({ path: join(shots, `late-${label}.png`) });
+          const before = await places();
+          await use.click({ force: true }); // which does nothing yet
+          await page.mouse.move(0, 0); // or the button rises to it once it's ready
+          go();
+          await ready.waitFor();
+          assert.deepEqual(await places(), before, "the page jumps");
+        }
+        await fits(label);
+        await cancelled();
+      },
+      failing: without((route) => route.abort(), "The server didn't answer"),
+      refused: without((route) => route.fulfill({ status: 429, json: { detail: "Not now." } }), "Not now."),
+      unanswered: without(never, "The server didn't answer"),
+      "unanswered after a cancelled passkey": async () => {
+        await open();
+        await ready.waitFor();
+        await page.route(prompts, never);
+        await cancelled();
+        await loading.waitFor();
+        await rest.waitFor();
+        await expire();
+        await ready.click();
+        await expire();
+        await says("The server didn't answer");
+      },
+      "too old": async () => {
+        await open();
+        await ready.waitFor();
+        await later();
+        await again();
+      },
+      "too old, but looked at again": async () => {
+        await open();
+        await ready.waitFor();
+        await later();
+        const used = await lastUse();
+        const answered = page.waitForResponse(prompts);
+        await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+        await (await answered).finished();
+        await cancelled();
+        if (url === account) assert.equal(await lastUse(), used, "asking for a prompt is use");
+      },
+    };
+    // Only between pages, since a new size ends the motion from one to the next, which is reported as an error.
+    await page.goto("about:blank");
+    await page.setViewportSize({ width: 360, height: 720 });
+    await passkeysWork(false);
+    for (const [name, attempt] of Object.entries(cases)) {
+      await attempt().catch((error: unknown) => assert.fail(`${url}, a prompt that's ${name}: ${String(error)}`));
+      await page.unrouteAll();
+    }
+    await passkeysWork(true);
+    await page.goto("about:blank");
+    await page.setViewportSize({ width: 760, height: 720 });
+    problems.splice(0, problems.length, ...problems.filter((text) => !/ERR_FAILED|429/.test(text)));
+  };
   const arrived = (at = page) => at.waitForURL((url) => url.href.startsWith(app) && url.searchParams.has("code"));
 
   // The first accounts and passkey, from signed lines.
@@ -206,10 +360,19 @@ try {
   await page.waitForSelector("text=Go to your account"); // once the page has asked again
   await page.click("text=Go to your account");
   await page.waitForURL(`${account}/`);
-  await devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified: false });
+  await tryPrompts(account, "Use your passkey", "a:text-is('Use a signed line')");
+  await page.goto(account);
   await page.click("text=Use your passkey");
-  await page.waitForSelector("text=No passkey was used");
-  await devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified: true });
+  // "Sign out" waits a while for the server to say that it's so, and for no prompt.
+  await page.route("**/api/sign-out", never, { times: 1 });
+  await page.click("text=Sign out");
+  await expire();
+  await page.waitForSelector("text=The server didn't answer");
+  await page.route(prompts, never);
+  await page.click("text=Sign out");
+  await page.waitForSelector("text=Use a signed line");
+  await page.unroute(prompts);
+  await page.reload();
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Add a second passkey");
 
@@ -386,18 +549,25 @@ try {
   await theirs.send("WebAuthn.addVirtualAuthenticator", { options: internal });
   await guest.goto(invitation ?? "");
   await guest.waitForSelector("text=Hello, Grace Hopper");
+  assert.equal(await lastUse(guest), undefined, "opening a link is use");
   await guest.click("text=Create your passkey");
   await guest.fill("dialog input", "Desk");
   await guest.press("dialog input", "Enter");
   await guest.waitForSelector("text=Tell your admin now");
+  const made = await lastUse(guest);
   assert.deepEqual(approve(), [`New passkey for "Grace Hopper", account "2"`]);
-  await guest.waitForSelector("text=Go to your account");
+  await guest.waitForSelector("text=Go to your account"); // once the page has asked again
+  assert.equal(await lastUse(guest), made, "waiting for approval is use");
 
   // They use an app of each server. They see its name, and the admin sees its ID first.
   for (const [issuer, id, name] of [[auth, "wiki", "Team handbook"], [auth2, "lab", "Test bench"]] as const) {
     await guest.goto(asks(issuer, id));
     await guest.click("text=Use your passkey");
     await guest.waitForSelector("text=Continue as Grace Hopper");
+    const told = "NameGrace HopperEmailgrace@example.comUsernamegraceID2";
+    const through = id === "wiki" ? `Through ${name}, Notes learns, now and when it changes:${told}` : "";
+    assert.equal(await guest.locator(".learned").textContent(), `${name} learns, now and when it changes:${told}${through}`);
+    if (shots && through) await guest.screenshot({ path: join(shots, "through.png"), fullPage: true });
     await guest.click(`text=Continue to ${name}`);
     await arrived(guest);
   }
@@ -437,18 +607,87 @@ try {
 
   // An app: not after all, then with a passkey, then with the account it left signed in.
   await page.goto(request);
+  await page.waitForSelector("text=You see who learns what before you continue.");
+  if (shots) await page.screenshot({ path: join(shots, "sign-in.png") });
   await page.click("text=Cancel");
   await page.waitForURL((url) => url.href.startsWith(app) && url.searchParams.get("error") === "access_denied" && url.searchParams.get("state") === "s");
+  await tryPrompts(request, "Use your passkey", "button:text-is('Cancel')");
   await page.goto(request);
+  await page.waitForSelector("text=Use your passkey");
+  await page.route(prompts, late);
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Continue as Ada Lovelace");
+  const learned = ["Notes learns, now and when it changes:", "NameAda Lovelace", "Emailada@example.com", "Usernameada", "ID1", "Groupseditorson call", "Attributesteam: engines"].join("");
+  assert.equal(await page.locator(".learned").textContent(), learned);
+  assert.equal(await page.locator(".learned dd:text-is('on call')").count(), 1);
   const signIn = await shoot(page);
+  await page.unroute(prompts);
+  if (shots) await page.screenshot({ path: join(shots, "continue.png"), fullPage: true });
   await page.click("text=Continue to Notes");
   await arrived();
+  await tryPrompts(request, "Use another account", "li button");
   await page.goto(request);
   await page.waitForSelector("text=Choose an account");
-  await page.click("li >> text=Ada Lovelace");
+  assert.equal(await page.locator("li .learned").textContent(), learned); // since the next click goes on at once
+  if (shots) await page.waitForTimeout(800);
+  if (shots) await page.screenshot({ path: join(shots, "choose.png"), fullPage: true });
+  await page.click("li button >> text=Ada Lovelace");
   await arrived();
+  // On a phone, someone in many groups sees who they are first, and all of the rest. Blanks in a name don't make it look like two, and one that shows nothing is seen to be there.
+  const blanks = [..." \t\u00a0\u2003\u2028\u3000\ufeff\u115f\u1160\u2800\u3164\uffa0\u{13441}\u{13442}\u{1d159}"];
+  const hidden = [..."\0\u00ad\u200b\u200d\u202e\ufe0f\ufff9\ufffc\u{13430}\u{16fe4}\u{e0020}"];
+  const wide = [...blanks.map((blank) => blank.repeat(22)), ...hidden.map((one) => `\u2003${one}`.repeat(22) + " ")];
+  const plain = ["on call", "山田\u3000太郎", "می\u200cخواهم", "क्\u200dष", "\u2764\ufe0f\u200d🔥 crew", "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} team", "1\u202f000", "Blank"];
+  const unseen = ["", ...blanks, ...wide.slice(0, blanks.length), ...hidden, ...hidden.map((one) => `${one}\u2003${one}`), hidden.join("")];
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.route("**/api/requests/*", async (route) => {
+    const answer = await (await route.fetch()).json() as { stays: boolean; accounts: { learns: { groups: string[] }; through: object[] }[] };
+    answer.stays = false;
+    answer.accounts[0]!.learns.groups = Array.from({ length: 40 }, (_, i) => `group ${i} of the people who look after ${"engines".repeat(i % 7)}`).concat(wide.map((gap) => `editors${gap}administrators`), plain, unseen);
+    answer.accounts[0]!.through = [{ app: "Mail", learns: { username: "ada" } }];
+    await route.fulfill({ json: answer });
+  }, { times: 1 });
+  await page.goto(request);
+  await page.waitForSelector("text=Choose an account");
+  const box = page.locator("li .learned");
+  assert.match(await box.textContent() ?? "", /^Notes learns:NameAda LovelaceEmailada@example.comUsernameadaID1Groupsgroup 0 .*group 39 .*Attributesteam: enginesThrough Notes, Mail learns:Usernameada$/);
+  assert(await box.evaluate((all) => all.scrollHeight <= all.clientHeight), "what an app learns is cut");
+  assert(await box.locator("dt:text-is('ID')").evaluate((id) => id.getBoundingClientRect().bottom < innerHeight), "a list hides who they are");
+  await fits("what an app learns");
+  const values = await box.locator("dd").evaluateAll((all) => all.map((value) => ({ text: value.textContent, height: value.clientHeight })));
+  const signs = values.splice(-2 - unseen.length, unseen.length);
+  assert(signs.every(({ text, height }) => text === "Blank" && height > 0), "a value that shows nothing has no sign");
+  assert.equal(await box.locator("dd > em.tag:text-is('Blank')").count(), unseen.length, "a real value has the sign of one that shows nothing");
+  const height = values.find(({ text }) => text === "ada")!.height;
+  assert.deepEqual(values.slice(44, 44 + wide.length), wide.map(() => ({ text: "editors administrators", height })));
+  assert.deepEqual(values.slice(44 + wide.length, -2).map(({ text }) => text), plain);
+  // The next value starts further below a line than the same value goes on.
+  const lines = await box.evaluate((all) => [...all.querySelectorAll("dd")].map((value) => {
+    const text = document.createRange();
+    text.selectNodeContents(value);
+    return [...text.getClientRects()].map(({ top }) => top);
+  }));
+  const within = lines.flatMap((tops) => tops.slice(1).map((top, i) => top - tops[i]!));
+  const between = lines.slice(1).map((tops, i) => tops[0]! - lines[i]!.at(-1)!);
+  assert(within.length > 0, "no value wraps");
+  assert(Math.min(...between) >= Math.max(...within) + 4, "a value that wraps looks like two");
+  // A heading is as close to its own list as rows are to each other, and further from the one before.
+  const edges = (all: Element[]) => all.map((one) => one.getBoundingClientRect()).map(({ top, bottom }) => ({ top, bottom }));
+  const [title, list, through, last] = await box.locator("> *").evaluateAll(edges);
+  const [above, below] = await box.locator("dd").evaluateAll(edges);
+  const row = below!.top - above!.bottom;
+  for (const gap of [list!.top - title!.bottom, last!.top - through!.bottom]) assert(Math.abs(gap - row) < 1, "a heading isn't as close to its list as rows are");
+  assert(through!.top - list!.bottom >= row + 4, "a heading looks like part of the list before it");
+  if (shots) await page.waitForTimeout(800);
+  if (shots) await page.screenshot({ path: join(shots, "learns-phone.png") });
+  if (shots) await page.screenshot({ path: join(shots, "learns-phone-all.png"), fullPage: true });
+  // Someone without access learns that, and the app nothing.
+  await page.goto(asks(auth, "wiki"));
+  await page.waitForSelector("text=Choose an account");
+  assert.equal(await box.textContent(), "This account has no access to Team handbook.");
+  if (shots) await page.waitForTimeout(800);
+  if (shots) await page.screenshot({ path: join(shots, "no-access-phone.png") });
+  await page.setViewportSize({ width: 760, height: 720 });
   await page.goto(`${auth}/login`);
   await page.waitForSelector("text=No app is waiting");
 
@@ -461,6 +700,69 @@ try {
   await there.goto(account2);
   await there.waitForSelector("text=Use your passkey");
   await there.close();
+
+  // One browser at two servers is one device, once its owner's passkey has said so at both. It says which server's word that is.
+  await page.click("text=Join auth2.demo.localhost:28081");
+  await page.click("dialog button.primary");
+  await page.waitForSelector("text=The account that you came from isn't signed in here");
+  assert(problems.pop()?.includes("409"));
+  await page.goto(asks(auth2, "lab"));
+  await page.waitForSelector("button:has-text('Use your passkey'):not([aria-disabled='true'])");
+  await page.route(prompts, never); // someone who's signed in can go on without another
+  await page.click("text=Use your passkey");
+  await page.waitForSelector("button:enabled:has-text('Continue to Test bench')");
+  await page.waitForSelector("text=Continue as Ada Lovelace");
+  await page.unroute(prompts);
+  await page.goto(account);
+  await page.click("text=Join auth2.demo.localhost:28081");
+  await page.click("dialog button.primary");
+  await page.waitForSelector("text=Is this one device?");
+  await page.reload(); // which asks the same again
+  await page.waitForSelector("text=Your portal at account.demo.localhost:28080 asks");
+  await page.waitForSelector(".chosen:has-text('Ada Lovelace')");
+  const joining = page.url();
+  await tryPrompts(joining, "Yes, join them", "a:text-is('No')", true);
+  await page.goto(joining);
+  // A passkey that's refused uses up its prompt, and the next try gets another.
+  await page.route("**/api/device", async (route) => {
+    const sent = route.request().postDataJSON() as { answer: { response: { signature: string } } };
+    sent.answer.response.signature = "AAAA";
+    await route.continue({ postData: JSON.stringify(sent) });
+  }, { times: 1 });
+  await page.click("text=Yes, join them");
+  await page.waitForSelector("text=That passkey wasn't accepted");
+  assert(problems.pop()?.includes("403"));
+  if (shots) await page.screenshot({ path: join(shots, "join.png") });
+  await page.click("text=Yes, join them");
+  await page.waitForSelector("text=Joined.");
+  // The portal hears of it from the other server, which may take a moment.
+  for (let tries = 0; !(await page.isVisible("text=One device at 2 places")); tries++) {
+    assert(tries < 20, "the other server's end never came");
+    await page.waitForTimeout(500);
+    await page.reload();
+    await page.waitForSelector("h2:text-is('Devices')");
+  }
+  const one = page.locator("section:has(h2:text-is('Devices')) > ul > li:has-text('One device at 2 places')");
+  await one.locator("text=Only auth2.demo.localhost:28081 says that it's this device").waitFor();
+  assert.equal(await one.locator(".places > li").count(), 2);
+  assert.equal(new URL(page.url()).hash, "");
+  if (shots) {
+    await page.waitForTimeout(800);
+    await one.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(shots, "joined.png") });
+    await page.setViewportSize({ width: 360, height: 720 });
+    await fits("a joined device");
+    await one.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(shots, "joined-phone.png") });
+    await page.setViewportSize({ width: 760, height: 720 });
+  }
+  // The answer works once, and nothing that someone was sent does.
+  await page.goto(`${account}/#device=x`);
+  await page.reload();
+  await page.waitForSelector("text=Nothing was joined");
+  assert(problems.pop()?.includes("409"));
+  await one.locator(".places > li:has-text('auth2.demo.localhost:28081') >> text=End").click();
+  await one.waitFor({ state: "detached" });
   other.kill();
   await page.waitForSelector("li:has-text('auth2.demo.localhost') >> text=Unreachable", { timeout: 40_000 });
 
@@ -472,17 +774,148 @@ try {
   await idle.clock.fastForward("14:00");
   await idle.waitForTimeout(500);
   assert(await idle.isVisible("text=Sign out"), "signed out too early");
+  // It's hidden without the server, and can be signed in to again without the end of the old sign-in.
+  const [ask, end] = [hold(), hold()];
+  await idle.route(prompts, ask.route);
+  await idle.route("**/api/sign-out", end.route);
   const ended = idle.waitForResponse(`${account}/api/sign-out`);
   await idle.clock.fastForward("01:10");
   await idle.waitForSelector("text=nothing happened here");
+  assert(!await idle.isVisible("text=Sign out"));
+  await idle.waitForSelector("text=Use a signed line");
+  await idle.waitForSelector("button:has-text('Use your passkey')[aria-disabled='true']");
+  ask.go();
+  await idle.waitForSelector("button:has-text('Use your passkey'):not([aria-disabled='true'])");
+  end.go();
   assert((await ended).ok(), "the server wasn't told");
+  if (shots) await idle.screenshot({ path: join(shots, "idle.png") });
   await idle.goto(`${auth}/`);
   await idle.waitForSelector("text=Ada Lovelace");
   await idle.close();
   // The other page finds out from the server.
   await page.waitForSelector("text=nothing happened here", { timeout: 15_000 });
+  await page.waitForSelector("text=Use your passkey");
+  if (shots) await page.screenshot({ path: join(shots, "signed-out.png") });
   problems.splice(0, problems.length, ...problems.filter((text) => !text.includes("401")));
   await page.click("text=Use your passkey");
+  await page.waitForSelector("text=Sign out");
+
+  // Once the page has left the portal, no answer to what it asked before brings that back, or is use from later than when it was asked. The server keeps the session here, or it would refuse.
+  const stays = "**/api/sign-out";
+  let signOuts = 0;
+  await page.route(stays, (route) => {
+    signOuts++;
+    return route.fulfill({ json: {} });
+  });
+  /** Has an answer that was held come now, and leaves the page time for it. */
+  const arrives = async (path: string, go: () => void) => {
+    const answer = page.waitForResponse(path);
+    go();
+    await (await answer).finished();
+    await page.waitForTimeout(500);
+  };
+  /** Does that, and fails if it changes anything on the sign-in page. If asked is a time, the answer must be use, but from no later than that. */
+  const comesLate = async (what: string, path: string, go: () => void, asked?: number) => {
+    const before = await lastUse();
+    await arrives(path, go);
+    assert(await page.isVisible("text=Use a signed line"), `${what} brings the portal back`);
+    assert.equal(await page.locator("dialog").count(), 0, `${what} opens a dialog`);
+    assert.equal(await page.textContent(".status"), "", `${what} says something`);
+    const used = await lastUse();
+    if (asked === undefined) assert.equal(used, before, `${what} is use`);
+    else assert(Number(used) > Number(before) && Number(used) <= asked, `${what} isn't use from when it began`);
+  };
+  /** Has the portal find that something changed, and reload itself. Returns what lets the answer go. */
+  const reloads = async (answer?: (route: Route) => Promise<void>) => {
+    const { go, route } = hold(answer);
+    await page.route("**/api/portal?alone=true", route, { times: 1 });
+    await page.route("**/api/status", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json() as object, version: "another" } });
+    }, { times: 1 });
+    const asked = page.waitForRequest("**/api/portal?alone=true");
+    await page.reload();
+    await asked;
+    await page.waitForSelector("text=Sign out");
+    return go;
+  };
+  // One that comes after something newer was drawn doesn't take its place.
+  const outrun = await reloads();
+  const mark = () => page.evaluate(() => void (document.querySelector("main > *")!.id = "newer"));
+  await mark();
+  await page.route("**/api/devices/end", (route) => route.fulfill({ json: {} }), { times: 1 });
+  await page.click("button:text-is('End') >> nth=0");
+  await page.waitForSelector("#newer", { state: "detached" });
+  await mark();
+  await arrives("**/api/portal?alone=true", outrun);
+  assert.equal(await page.locator("#newer").count(), 1, "an older answer takes the place of a newer one");
+  const reloaded = await reloads();
+  await page.click("text=Sign out");
+  await page.waitForSelector("text=Use a signed line");
+  await comesLate("the portal's own reload", "**/api/portal?alone=true", reloaded);
+  // If that says that nobody is signed in, a dialog that was opened meanwhile goes too.
+  const nobody = await reloads((route) => route.fulfill({ json: {} }));
+  await page.click("button:text-is('Rename') >> nth=0");
+  await page.waitForSelector("dialog");
+  await comesLate("the end of the session", "**/api/portal?alone=true", nobody);
+  // The idle time ends what someone began before it, whether the timer has noticed or not, also if another tab was used since.
+  const done = (route: Route) => route.fulfill({ json: {} });
+  const fails = (route: Route) => route.fulfill({ status: 500, json: { detail: "Not now." } });
+  for (const [label, path, answer, elsewhere] of [
+    ["End", "**/api/devices/end", done, false], ["End", "**/api/devices/end", done, true], ["End", "**/api/devices/end", fails, true], ["Rename", "**/api/confirm/ask", undefined, true],
+  ] as const) {
+    for (const noticed of [true, false]) {
+      const { go, route } = hold(answer);
+      await page.route(path, route, { times: 1 });
+      await page.reload();
+      const asked = page.waitForRequest(path);
+      await page.click(`button:text-is('${label}') >> nth=0`);
+      await asked;
+      const now = await page.evaluate(() => Date.now());
+      if (elsewhere) await page.evaluate((now) => void (localStorage["used"] = String(now)), now);
+      if (noticed) {
+        await page.clock.fastForward("15:10");
+        await page.waitForSelector("text=nothing happened here");
+        assert(!await page.evaluate(() => document.body.classList.contains("waiting")), "the sign-in page waits for the portal");
+      } else await later(16);
+      await comesLate(`"${label}"${answer === fails ? ", which failed," : ""}${noticed ? "" : " before the timer"}`, path, go, elsewhere ? undefined : now);
+      if (answer === fails) assert(problems.pop()?.includes("500"));
+    }
+  }
+  // Nor does a sign-out take the place of the next sign-in.
+  const { go: signedOut, route: slowly } = hold(done);
+  await page.route(stays, slowly, { times: 1 });
+  await page.reload();
+  await page.click("text=Sign out");
+  await page.evaluate(() => {
+    localStorage["used"] = "0"; // and not by the clock, which would end the wait for the answer too
+    document.dispatchEvent(new Event("visibilitychange"));
+    localStorage["used"] = String(Date.now() + 3_600_000); // as by a clock that was wrong
+  });
+  await page.click("text=Use your passkey");
+  await page.waitForSelector("text=Sign out");
+  assert(await page.evaluate(() => Number(localStorage["used"]) <= Date.now()), "a time to come is use");
+  await arrives(stays, signedOut);
+  assert(await page.isVisible("text=Sign out"), "an earlier sign-out takes the place of the portal");
+  // Nor does what the page asks by itself show anything after that time, before the timer has noticed.
+  const { go: polled, route: poll } = hold();
+  await page.route("**/api/status", poll, { times: 1 });
+  const polls = page.waitForRequest("**/api/status");
+  await page.reload();
+  await polls;
+  await page.waitForSelector("text=Sign out");
+  await later(16);
+  await comesLate("the servers' state", "**/api/status", polled);
+  const unnoticed = await reloads();
+  signOuts = 0;
+  await later(16);
+  await comesLate("a reload after the idle time", "**/api/portal?alone=true", unnoticed);
+  await page.waitForSelector("text=nothing happened here");
+  await page.clock.fastForward("00:11");
+  await page.waitForTimeout(500);
+  assert.equal(signOuts, 1, "the page left the portal more than once");
+  await page.unroute(stays);
+  await page.reload();
   await page.waitForSelector("text=Sign out");
 
   // One browser is one device, however often it signs in, but the portal counts apart.
@@ -523,12 +956,13 @@ try {
     const response = await route.fetch();
     const { portal } = await response.json() as { portal: { sessions: { device?: object }[] } };
     const { device, ...alike } = { ...portal.sessions[0], current: false };
-    const sessions = [{ ...alike, id: "one" }, { ...alike, id: "two" }, { ...alike, id: "one", where }, { ...alike, id: "three", device }, { ...alike, id: "four", device, where }];
+    const sessions = [{ ...alike, id: "one" }, { ...alike, id: "two" }, { ...alike, id: "one", where }, { ...alike, id: "three", device }, { ...alike, id: "four", device: { ...device, one: "alone", said: true }, where }];
     await route.fulfill({ response, json: { portal: { ...portal, sessions } } });
   });
   await page.reload();
   await mine.nth(4).waitFor();
   assert.deepEqual([await mine.count(), await mine.locator("summary").count()], [5, 0]);
+  assert.equal(await mine.locator("text=says that it's this device").count(), 0, "one that's alone is no other");
   assert.equal(await mine.nth(0).locator(".who").textContent(), await mine.nth(1).locator(".who").textContent());
   for (const [row, path, named] of [[1, "sessions", "two"], [2, "sessions", "one"], [4, "devices", ""]] as const) {
     await page.route(`**/api/${path}/end`, (route) => route.fulfill({ json: {} }), { times: 1 });
@@ -591,12 +1025,12 @@ try {
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Continue as Ada Lovelace");
   await page.reload();
-  await page.click("li >> text=Ada Lovelace");
+  await page.click("li button >> text=Ada Lovelace");
   await arrived();
   await page.goto(`${auth}/`);
   await page.click("text=Sign out");
   await page.waitForSelector("text=Open an app to sign in");
-  assert.deepEqual(problems, []);
+  assert.deepEqual(await Promise.all(problems.map(async (problem) => `${problem} ${await answers.get(problem.split(" ").at(-1) ?? "") ?? ""}`.trim())), []);
 
   if (picture) {
     const image = (bytes: Buffer) => `<img src="data:image/png;base64,${bytes.toString("base64")}" width="760">`;

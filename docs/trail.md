@@ -72,6 +72,7 @@ Those with a CAEP or RISC name mean the same as [that event](https://openid.net/
 | `code_replayed`, `refresh_reused`, `proof_replayed` | Something that works once came again | |
 | `machine_refused`, `machine_unknown` | Someone named a machine and didn't prove to be it, or named none | |
 | `session_ended` | Someone asked for the end of a session, or of a device's or browser's | |
+| `device_joined` | Someone's passkey said that two devices are the [same browser](deployment.md#one-device-at-several-servers-beta). There's one at each end | |
 | `session_closed` | A session is gone before its time, whatever ended it | `session-revoked` |
 | `everything_ended` | `symbolon end-sessions` ran | |
 | `logout_taken`, `logout_missed` | An app was told that a session ended, or never took it | |
@@ -131,7 +132,7 @@ at most 1,700 entries a day with a stolen session, and 4,100 with a passkey. So 
 
 ## Beside an older version
 
-0.7.0-rc.1 and 0.6.1 know nothing of the trail, also when they share the database during a swap or after going back. It stays whole, and what they do is a gap in it. The database itself notes when one ran, and which sessions ended before their time: 1,000 for each person, and how many more.
+0.7.0-rc.2 and older versions know nothing of the trail, also when they share the database during a swap or after going back. It stays whole, and what they do is a gap in it. The database itself notes when one ran, and which sessions ended before their time: 1,000 for each person, and how many more.
 That gets in once this version runs again.
 
 | `older_version` | Means |

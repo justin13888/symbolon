@@ -1,11 +1,36 @@
-import { api, ok, Refused, type Schemas } from "./api";
+import { api, limited, ok as result, Refused, type Schemas } from "./api";
 import { accountForm, appLabel, type Around, type Record as Account } from "./editor";
 import { showHistory } from "./history";
 import { ask, button, fill, h, join, leave, run, say, showCard, showSections } from "./page";
-import { ahead, createPasskey, usePasskey, type Answered } from "./passkey";
+import { createPasskey, passkeyButton, usePasskey, type Answered } from "./passkey";
 import { avatar, signIn, signOut } from "./signin";
 
 type Session = Schemas["Session"];
+
+/** How often this page has left the portal for its sign-in page. */
+let left = 0;
+
+/** Leaves the portal if it's open and idle, which nothing else may have noticed yet. */
+let notice = () => {};
+
+/** Waits for what the portal began. Once the portal has been left, or is idle, that never ends, so nothing goes on from it. */
+function here<T>(begun: Promise<T>) {
+  const before = left;
+  return begun.finally(() => {
+    notice();
+    return before === left || new Promise(() => {});
+  });
+}
+
+/** Returns a call's answer while the portal is there, or throws what went wrong. An answered call is use from when it began, unless the page called by itself. Every tab is one session, so they share when that was. */
+function ok<T>(call: Parameters<typeof result<T>>[0], use = true) {
+  const began = Date.now();
+  return here(result(call).then((answer) => {
+    const last = Number(localStorage["used"]); // another tab's may be later, but not later than now
+    if (use) localStorage["used"] = String(last > began && last <= Date.now() ? last : began);
+    return answer;
+  }));
+}
 
 /** Fetches the prompt for a passkey that confirms exactly this action and target. */
 const confirmation = (action: Schemas["Confirmation"]["action"], target = "") =>
@@ -62,11 +87,14 @@ function servers() {
   return { card, update };
 }
 
-/** The portal's own sign-in page. */
-function signInPage(lead: string) {
-  const prompt = ahead(() => ok(api.POST("/api/sign-in/ask")));
-  const use = button("Use your passkey", "primary", async () => {
-    await signIn(prompt());
+/** The portal's own sign-in page, in place of the portal if that was open. */
+function signInPage(lead = "Passkeys, sessions and profile") {
+  watching?.abort();
+  left++;
+  for (const dialog of document.querySelectorAll("dialog")) dialog.close();
+  document.body.classList.remove("waiting"); // for what never ends now
+  const use = passkeyButton("Use your passkey", "primary", () => result(api.POST("/api/sign-in/ask", limited())), async (answered) => {
+    await signIn(answered);
     await portalPage();
   });
   use.autofocus = true;
@@ -77,62 +105,69 @@ function signInPage(lead: string) {
 /** After how long without use the page signs out. The server does the same by itself. */
 const idle = 15 * 60_000;
 
-// Use is any call but the page's own polling. Every tab of the portal is one session, so they share when that was.
-api.use({
-  onResponse({ request, response }) {
-    if (response.ok && !/\/api\/(status|portal\?alone=true)$/.test(request.url)) localStorage["used"] = String(Date.now());
-  },
-});
-
 let watching: AbortController | undefined;
 
-/** Polls the server while the portal is open, and signs out once it's idle, or once the server says it has. */
+/** Polls the server while the portal is open, and signs out once it's idle, or once the server says it has. Returns what aborts then, which may be at once. */
 function watch({ me, version }: Schemas["Portal"], update: (data?: Schemas["Status"]) => void) {
   const { signal } = (watching = new AbortController());
-  const leaveIdle = () => {
-    watching?.abort();
-    document.querySelector("dialog")?.close();
-    return signInPage("You were signed out, since nothing happened here for a while.");
+  /** Takes the portal off the page before asking the server anything, which may not answer. */
+  const leaveIdle = async (signedIn: boolean) => {
+    await signInPage("You were signed out, since nothing happened here for a while.");
+    if (signedIn) await signOut(me).catch(() => {}); // the server does the same by itself
+  };
+  notice = () => {
+    if (!signal.aborted && !(Date.now() - Number(localStorage["used"]) < idle)) void leaveIdle(true); // also if that's gone
   };
   const check = async () => {
-    // First, and without the server, which may not answer.
-    if (!(Date.now() - Number(localStorage["used"]) < idle)) { // also if that's gone
-      await leaveIdle();
-      await signOut(me);
-      return;
-    }
-    const { data, response } = await api.GET("/api/status", { signal });
+    notice();
     if (signal.aborted) return;
-    if (response.status === 401) return void (await leaveIdle());
+    const { data, response } = await here(api.GET("/api/status", { signal }));
+    if (signal.aborted) return;
+    if (response.status === 401) return leaveIdle(false);
     update(data);
-    if (data && data.version !== version && !document.querySelector("dialog") && !document.body.classList.contains("waiting")) await portalPage(true);
+    if (data && data.version !== version && !document.querySelector("dialog") && !document.body.classList.contains("waiting")) await portalPage(signal);
   };
   const run = () => void check().catch(() => signal.aborted || update());
-  run();
   const timer = setInterval(run, interval);
   signal.addEventListener("abort", () => clearInterval(timer));
   document.addEventListener("visibilitychange", run, { signal }); // timers sleep with the device
+  run(); // last, since it may abort
+  return signal;
 }
 
 /** The accounts and devices whose lists are unfolded, which drawing the page again mustn't fold. */
 const unfolded = new Set<string>();
 
-/** The portal, or its sign-in page. alone means that nobody asked for it, so that it isn't use. */
-export async function portalPage(alone = false) {
-  const { portal } = await ok(api.GET("/api/portal", alone ? { params: { query: { alone } } } : {}));
+/** The portal as one arrives there, which may be from the page of a server that has just joined this device. Beta. */
+export async function arrivePage() {
+  const back = new URLSearchParams(location.hash.slice(1));
+  const answer = back.get("device");
+  if (answer === null) return portalPage();
+  history.replaceState(null, "", location.pathname);
+  const { error } = await api.POST("/api/devices/joined", { body: { answer, value: back.get("value") ?? "" } });
+  if (!error) await join(); // meanwhile the other server says so too
+  await portalPage();
+  say(error ? (error.detail ?? "Nothing was joined. Start again.") : "Joined. If its sign-ins are still on their own, the other server hasn't confirmed it yet. Reload the page to look again.", Boolean(error));
+}
+
+/** The portal, or its sign-in page. If nobody asked for it, reload is the signal of the watch that did. */
+export async function portalPage(reload?: AbortSignal) {
+  const { portal } = await ok(api.GET("/api/portal", reload ? { params: { query: { alone: true } } } : {}), !reload);
+  if (reload?.aborted) return;
+  if (!portal) return signInPage();
   watching?.abort();
-  if (!portal) return signInPage("Passkeys, sessions and profile");
   const { me, people, changes } = portal;
   const { card, update } = servers();
   const waits = h("p", { className: "warning", hidden: true }, "This server waits until the list of all accounts is approved, with ", h("code", {}, "symbolon approve --baseline"),
     ". Until then, only blocking and removing passkeys work here.");
-  watch(portal, (data) => {
+  const signal = watch(portal, (data) => {
     if (data) waits.hidden = !data.waits;
     update(data);
   });
+  if (signal.aborted) return;
   const out = button("Sign out", "quiet", async () => {
-    await signOut(me);
-    await portalPage();
+    await here(signOut(me));
+    await signInPage();
   });
   await showSections("Your account", out,
     h("section", { className: "card profile" }, avatar(me.name),
@@ -140,15 +175,15 @@ export async function portalPage(alone = false) {
     ...(people ? [waits] : []),
     ...(changes.length ? [pending(changes, people)] : []),
     passkeys(portal.passkeys, changes.some(({ account, passkey }) => passkey !== undefined && (!people || people.some(({ id, self }) => self && id === account)))),
-    signIns(portal.sessions),
-    history(people),
+    signIns(portal.sessions, portal.joinable),
+    past(people),
     card,
     ...(people ? [section("Accounts", people.map((one) => person(one, changes, portal)),
       button("Add an account", "primary small", () => edit(undefined, portal)))] : []));
 }
 
 /** Offers what happened to one's own account, and to everyone's for an admin. */
-function history(people?: Schemas["Person"][]) {
+function past(people?: Schemas["Person"][]) {
   const made = section("History", [], button("Show yours", "quiet small", () => showHistory("Your history", {}, known(people))));
   made.lastElementChild?.replaceWith(h("p", { className: "note" }, "Every sign-in, app and change here, with where it came from."));
   if (people) made.append(button("Show everyone's", "quiet small", () => showHistory("Everyone's history", { all: true }, known(people))));
@@ -236,15 +271,45 @@ function passkeys(list: Schemas["Passkey"][], waits: boolean) {
 }
 
 /** Lists where one is signed in. */
-function signIns(sessions: Session[]) {
+function signIns(sessions: Session[], joinable: string[] = []) {
   const made = section("Devices", devices(sessions, endSession, endDevice));
   made.firstElementChild?.after(h("p", { className: "note" },
     "A device is one browser at one site, so the portal and the sign-in page each count. Cleared cookies, a private window or another browser profile make a new one."));
+  if (joinable.length) {
+    made.append(h("p", { className: "note" }, h("em", { className: "tag" }, "Beta"), " Show this browser's sign-ins on a server as this device's, too. You must be signed in there."),
+      h("div", { className: "joinable" }, ...joinable.map((name) => button(`Join ${name}`, "quiet small", () => joinDevice(name)))));
+  }
   return made;
 }
 
-/** Shows sessions by device. One without stays on its own, however alike two look. An admin sees the IDs of someone else's apps, and gives this server's. */
-function devices(sessions: Session[], end: (one: Session) => Promise<void>, endAll: (one: Session) => Promise<void>, apps?: Schemas["AppName"][]) {
+/** Joins this device with the one that this browser is at a server, confirmed with a passkey here and there. */
+async function joinDevice(server: string) {
+  const prompt = await confirmation("join-device", server);
+  const proof = await ask({ title: "Join this device?", text: `Goes to ${server}, where your passkey says yes again, and comes back. That must take less than a minute.`, accept: "Join" }, () => usePasskey(prompt));
+  if (proof) await leave((await ok(api.POST("/api/devices/join", { body: { server, ...proof } }))).next);
+}
+
+/** Shows what's one browser at several sites as one device, with what it is at each. What another server says of itself is marked so. */
+function devices(...given: Parameters<typeof places>) {
+  const all = new Map<string, ReturnType<typeof places>>();
+  for (const place of places(...given)) {
+    const key = place.last.device?.one ?? place.key;
+    all.set(key, [...(all.get(key) ?? []), place]);
+  }
+  return [...all.values()].map((same) => {
+    const [{ row, last }] = same as [(typeof same)[0]];
+    if (same.length === 1) return row;
+    const name = same.find(({ last }) => last.device?.name !== undefined)?.last.device?.name;
+    return h("li", {}, h("strong", {}, name ?? last.agent, h("em", { className: "tag" }, `One device at ${same.length} places`), h("em", { className: "tag" }, "Beta")),
+      h("ul", { className: "places" }, ...same.map(({ row, last }) => {
+        if (last.device?.said) row.querySelector(".who")?.append(h("small", {}, `Only ${last.where} says that it's this device`));
+        return row;
+      })));
+  });
+}
+
+/** Shows sessions by device at one site. One without stays on its own, however alike two look. An admin sees the IDs of someone else's apps, and gives this server's. */
+function places(sessions: Session[], end: (one: Session) => Promise<void>, endAll: (one: Session) => Promise<void>, apps?: Schemas["AppName"][]) {
   const groups = new Map<string, [Session, ...Session[]]>();
   for (const one of sessions) {
     const key = `${one.where} ${one.device?.id ?? one.id}`; // another server can give its own the ID of one elsewhere
@@ -257,7 +322,7 @@ function devices(sessions: Session[], end: (one: Session) => Promise<void>, endA
     const { device } = last;
     const passkeys = [...new Set(all.map(({ passkey }) => passkey))].filter(Boolean);
     const more = all.length > 1 && unfolding(key, count(all.length, "sign-in"), all.map((one) => session(one, () => end(one), apps)));
-    return h("li", {},
+    const row = h("li", {},
       h("div", { className: "row" },
         h("span", { className: "who" },
           h("strong", {}, device?.name ?? last.agent, all.some(({ current }) => current) && h("em", { className: "tag" }, "This device"),
@@ -269,6 +334,7 @@ function devices(sessions: Session[], end: (one: Session) => Promise<void>, endA
         device?.here && button("Rename", "quiet", () => renameDevice(device, last)),
         button("End", "quiet danger", () => (device ? endAll : end)(last))),
       more);
+    return { key, last, row };
   });
 }
 
@@ -469,11 +535,11 @@ export async function linePage() {
 /** The page that a link opens, where someone makes a passkey and waits for its approval. */
 export async function joinPage() {
   const invite = location.hash.slice(1);
-  const look = () => ok(api.POST("/api/invites/look", { body: { invite } }));
+  const look = () => ok(api.POST("/api/invites/look", { body: { invite } }), false);
   /** Shows how far it has got, and asks again while it waits. */
   const show = async ({ name, state, left, request }: Schemas["InviteState"]): Promise<void> => {
     if (state === "open") {
-      const creation = await ok(api.POST("/api/invites/begin", { body: { invite } }));
+      const creation = await ok(api.POST("/api/invites/begin", { body: { invite } }), false);
       const make = button("Create your passkey", "primary", async () => {
         const made = await ask({ title: "Create your passkey", text: "Name it after where you keep it. A password manager or key that has one of your passkeys may replace it.", accept: "Create", name: "" },
           async (label) => ({ ...(await createPasskey(creation)), name: label }));
