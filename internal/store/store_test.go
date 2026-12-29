@@ -373,12 +373,13 @@ func TestCodeRedeemedOnceByTwoProcesses(t *testing.T) {
 	}
 }
 
-// However often a session opens an app, only its newest grants for that app stay. Nothing else gives way to them.
+// However often a session opens an app, only so many of its grants for that app stay. Those that the app has no token of never end one that it
+// has, and nothing else gives way to either.
 func TestOldestGrantMakesRoom(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")
 	_, other := signIn(t, s, "1", "a")
-	id, _ := signIn(t, s, "1", "a")
+	id, _ := signIn(t, s, "1", "a") // which opens the app for openid
 	open := func(app, scope string) (code string) {
 		t.Helper()
 		request := must[string](t)(s.CreateRequest(ctx, browser, "data"))
@@ -386,35 +387,58 @@ func TestOldestGrantMakesRoom(t *testing.T) {
 		check(t, s.SaveCode(ctx, request, request), nil)
 		return request
 	}
+	exchange := func(scope string) (grant, access string) {
+		t.Helper()
+		_, _, g, err := s.Redeem(ctx, open("notes", scope), "notes")
+		check(t, err, nil)
+		return g.ID, must[string](t)(s.CreateToken(ctx, g.ID, "", time.Now().Add(hour)))
+	}
 	covers := func(want bool, scopes ...string) {
 		t.Helper()
 		if all, opened, err := s.Granted(ctx, id, "notes", scopes); err != nil || all != want || !opened {
 			t.Errorf("%q: got %v, %v, %v", scopes, all, opened, err)
 		}
 	}
-	phone, unused, used := open("phone", "openid"), open("notes", "email"), open("notes", "profile")
-	_, _, grant, err := s.Redeem(ctx, used, "notes")
+	phone := open("phone", "openid")
+	used, _ := exchange("profile")
+	refresh := must[string](t)(s.CreateRefresh(ctx, used, ""))
+	_, err := s.db.ExecContext(ctx, `DELETE FROM tokens WHERE "grant" = ?`, used) // as once it has expired
 	check(t, err, nil)
-	access, refresh := must[string](t)(s.CreateToken(ctx, grant.ID, "", time.Now().Add(hour))), must[string](t)(s.CreateRefresh(ctx, grant.ID, ""))
-	for range maxGrants - 2 { // which push out the one that signIn made
+	brief, access := exchange("groups") // has no refresh token
+
+	waiting := open("notes", "email")
+	for range maxGrants - 2 {
 		open("notes", "offline_access")
 	}
-	covers(true, "email", "profile", "offline_access")
-	covers(false, "openid")
+	covers(true, "openid", "email", "profile", "groups", "offline_access")
 	covers(false, "offline") // which is only part of one
 	covers(false, "email", "offline_access email")
+	open("notes", "offline_access")
+	covers(false, "openid")
+	covers(true, "email")
+	open("notes", "offline_access")
+	covers(false, "email")
+	_, _, _, err = s.Redeem(ctx, waiting, "notes")
+	check(t, err, ErrNotFound)
+	for range maxGrants {
+		open("notes", "offline_access")
+	}
+	covers(true, "profile", "groups")
 	must[*Access](t)(s.ByToken(ctx, access))
 	must[*Grant](t)(s.ByRefresh(ctx, refresh))
 
+	// Once its only token has expired, it's one of the others.
+	_, err = s.db.ExecContext(ctx, `UPDATE tokens SET expires = ? WHERE "grant" = ?`, now(), brief)
+	check(t, err, nil)
 	open("notes", "offline_access")
-	covers(false, "email")
-	_, _, _, err = s.Redeem(ctx, unused, "notes")
-	check(t, err, ErrNotFound)
-	must[*Access](t)(s.ByToken(ctx, access))
+	covers(false, "groups")
+
+	for range maxGrants {
+		must[*Grant](t)(s.ByRefresh(ctx, refresh))
+		exchange("offline_access")
+	}
 	last := open("notes", "offline_access")
 	covers(false, "profile")
-	_, err = s.ByToken(ctx, access)
-	check(t, err, ErrNotFound)
 	_, err = s.ByRefresh(ctx, refresh)
 	check(t, err, ErrNotFound)
 
@@ -424,7 +448,7 @@ func TestOldestGrantMakesRoom(t *testing.T) {
 	}
 	var held int
 	check(t, s.read.QueryRowContext(ctx, "SELECT count(*) FROM grants WHERE session = ? AND app = 'notes'", id).Scan(&held), nil)
-	if held != maxGrants {
+	if held != 2*maxGrants {
 		t.Errorf("%d grants", held)
 	}
 	_, err = s.db.ExecContext(ctx, "UPDATE grants SET expires = ?", now())

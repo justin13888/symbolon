@@ -65,7 +65,8 @@ func (s *Store) Request(ctx context.Context, browser, id string) (data string, g
 }
 
 // Continue signs a session in to the app that made the request. It works once per request, and once for all the requests that
-// came from the same pushed one, if any. Past maxGrants, the session's oldest grant for the app ends, with its code and tokens.
+// came from the same pushed one, if any. Of the session's grants for the app it keeps the newest maxGrants that hold a token, and as many of
+// the others. They're counted apart, so that openings whose code the app never exchanges can't end one that it uses.
 func (s *Store) Continue(ctx context.Context, browser, request, pushed string, session Session, app string, scopes []string, length time.Duration) error {
 	id, expires := rand.Text(), session.Created+length.Milliseconds()
 	return s.tx(ctx, func(tx *sql.Tx) error {
@@ -77,8 +78,9 @@ func (s *Store) Continue(ctx context.Context, browser, request, pushed string, s
 			id, session.ID, session.Person, app, strings.Join(scopes, " "), session.Created, expires); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM grants WHERE id IN
-			(SELECT id FROM grants WHERE session = ? AND app = ? ORDER BY rowid DESC LIMIT -1 OFFSET ?)`, session.ID, app, maxGrants); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM grants WHERE id IN (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY
+				refresh IS NOT NULL OR EXISTS (SELECT 1 FROM tokens WHERE "grant" = grants.id AND expires > ?) ORDER BY rowid DESC) AS place
+			FROM grants WHERE session = ? AND app = ?) WHERE place > ?)`, now(), session.ID, app, maxGrants); err != nil {
 			return err
 		}
 		if pushed != "" {

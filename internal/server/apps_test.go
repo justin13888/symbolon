@@ -536,7 +536,8 @@ func TestSilentAfterTheAppLostItsToken(t *testing.T) {
 	}
 }
 
-// An app that opens again and again keeps its newest answers, and is told that the oldest ended as it is of any other end.
+// Openings whose code the app never exchanges can't end the access that it uses. Those that it does exchange can, a hundred later, and it's told
+// so as of any other end.
 func TestOpenedTooOften(t *testing.T) {
 	s, adaKey, benKey := adaAndBen(t)
 	b := newBrowser(t, s.Server)
@@ -560,12 +561,17 @@ func TestOpenedTooOften(t *testing.T) {
 	renew := func() tokens {
 		return s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", refresh)
 	}
-	for range 99 {
+	for range 101 { // as when another site keeps sending the browser here
 		silent("openid")
 	}
 	oldest := renew()
 	if refresh = oldest.Refresh; refresh == "" {
-		t.Fatalf("the oldest of 100 has ended: %+v", oldest)
+		t.Fatalf("openings that the app never used ended its access: %+v", oldest)
+	}
+	for range 100 {
+		if got := s.token(t, testkit.Secret, "code", silent("openid").Get("code")); got.Access == "" {
+			t.Fatalf("a new code gets %+v", got)
+		}
 	}
 	last := silent("openid").Get("code")
 	if status, _ := s.userinfo(t, oldest.Access); status != http.StatusUnauthorized {

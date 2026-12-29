@@ -43,7 +43,8 @@ const (
 	MaxPasskeys = 20
 	// maxSessions is per person, so that nobody's sessions crowd out others in what the portal lists.
 	maxSessions = 100
-	// maxGrants is for one session and one app, so that what it did before never makes a later request cost much.
+	// maxGrants is for one session and one app, so that what it did before never makes a later request cost much. It counts those that hold
+	// a token and those that don't apart, so there may be twice as many.
 	maxGrants = 100
 )
 
