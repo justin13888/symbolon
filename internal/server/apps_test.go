@@ -536,6 +536,52 @@ func TestSilentAfterTheAppLostItsToken(t *testing.T) {
 	}
 }
 
+// An app that opens again and again keeps its newest answers, and is told that the oldest ended as it is of any other end.
+func TestOpenedTooOften(t *testing.T) {
+	s, adaKey, benKey := adaAndBen(t)
+	b := newBrowser(t, s.Server)
+	_, session := b.signIn(testkit.Issuer, benKey)
+	b.open(b.begin(), session)
+	time.Sleep(2 * time.Millisecond)
+	_, session = b.signIn(testkit.Issuer, adaKey)
+	// A scope counts once, however often the app names it.
+	answer, _, _ := s.tell(t, b.open(b.begin("scope", strings.Repeat("openid email offline_access ", 100)), session))
+	if answer["scope"] != "openid email offline_access" {
+		t.Errorf("the scopes are %q", answer["scope"])
+	}
+	silent := func(scope string) url.Values {
+		_, next, _ := b.get(testkit.Issuer + "/login?request=" + b.begin("prompt", "none", "scope", scope))
+		if next.Path == "/authorize/callback" {
+			_, next, _ = b.get(testkit.Issuer + next.RequestURI())
+		}
+		return next.Query()
+	}
+	refresh := answer["refresh_token"].(string)
+	renew := func() tokens {
+		return s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", refresh)
+	}
+	for range 99 {
+		silent("openid")
+	}
+	oldest := renew()
+	if refresh = oldest.Refresh; refresh == "" {
+		t.Fatalf("the oldest of 100 has ended: %+v", oldest)
+	}
+	last := silent("openid").Get("code")
+	if status, _ := s.userinfo(t, oldest.Access); status != http.StatusUnauthorized {
+		t.Errorf("the oldest access token gets %d", status)
+	}
+	if got := renew(); got.Error != "invalid_grant" {
+		t.Errorf("the oldest refresh token gets %+v", got)
+	}
+	if got := s.token(t, testkit.Secret, "code", last); got.Access == "" {
+		t.Errorf("the newest code gets %+v", got)
+	}
+	if got := silent("openid email").Get("error"); got != "login_required" { // and not Ben, whose page showed it
+		t.Errorf("for what only the oldest was shown: %q", got)
+	}
+}
+
 // A fault mustn't let someone else answer, nor pass for a missing sign-in in the log.
 func TestSilentWhenTheDatabaseFails(t *testing.T) {
 	for name, tt := range map[string]struct {

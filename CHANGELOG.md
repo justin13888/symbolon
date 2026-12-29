@@ -65,6 +65,8 @@ Going back to 0.7.0-rc.1 is always possible, but it lets in no machine that has 
   While that newest sign-in lasts, someone else who continues on the page with an older one doesn't take its place. The app hears of them without a page only if it names them, or once they open it with a new use of their passkey.
   Once the app has revoked all that it got from a sign-in, or lost it because a code or a replaced refresh token was used again, that sign-in still says whose turn it is, but can't answer.
   An app that always asks for more this way than on the page needs that page again once the sign-in that showed it has ended, has lost its tokens like that, or is no longer among those five. Asking for all of it at first avoids that, except when the tokens are lost.
+- **An app keeps the newest 100 of the times that one sign-in opened it,** and [the oldest ends](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#known-limits), with its code and tokens, when there's one more. Renewing doesn't
+  count. What a page showed only then no longer counts for `prompt=none` either. A scope that a request names twice counts once.
 - **Every redirect on the public hosts is a 303,** as FAPI 2.0 and RFC 9700 advise, and no longer a 302. Browsers do the same with both. A script that compares the number needs the new one.
 - **Releases** need an approval, and an image is signed only if a second build gives the same binary. Their notes say how many lines there are to audit.
 - **The OpenID Foundation's test suite** ran on this version, and anyone can [repeat that with one command](https://github.com/justin13888/symbolon/blob/master/docs/conformance.md#running-it).

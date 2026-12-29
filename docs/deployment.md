@@ -628,6 +628,9 @@ standard library has SLH-DSA: as of 1.27 it has only ML-DSA. It then comes as a 
 - **Machines' tokens are bearer tokens if the machine has a secret** in place of keys, also if it sends a DPoP proof. Whoever steals one can use it for up to 10 minutes. A machine with keys only gets tokens that are bound to a key.
 - **The addresses of a machine count when its token is made,** not when an app asks about it. After a change of that list, tokens from before go on until they end. A block ends them at once.
 - **A machine gets no more than 100 tokens at once,** or what `machine_tokens` says, on each server. One that asks for a token for each call should keep it for its 10 minutes, or revoke it at `/oauth/revoke`.
+- **An app keeps the newest 100 of the times that one sign-in opened it.** The next time, the oldest ends: its code and tokens, as if the app had revoked them, so its refresh token gets `invalid_grant`. The sign-in goes on, other apps and
+  sign-ins lose nothing, and the app still hears when it ends. Renewing isn't opening, so an app that keeps one refresh token for each browser never gets there. One that opens again each time should keep only what it got last.
+  What a page showed only then no longer counts for `prompt=none`. Older versions keep them all, and the next opening at this one ends those past 100.
 - **Continuing on the page doesn't change whom `prompt=none` is about.** Without `id_token_hint`, that's the person of the newest sign-in in that browser that opened the app, for as long as it can be used there, even if the app has revoked its token.
   When someone else continues with an older sign-in, the page signs them in to the app, but its next `prompt=none` may get the person of the newest one instead, or `login_required`.
   So an app should name the person it has with `id_token_hint`, or at least refuse an answer with another `sub`. Opening it with a new use of a passkey makes that sign-in the newest.

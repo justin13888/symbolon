@@ -373,6 +373,72 @@ func TestCodeRedeemedOnceByTwoProcesses(t *testing.T) {
 	}
 }
 
+// However often a session opens an app, only its newest grants for that app stay. Nothing else gives way to them.
+func TestOldestGrantMakesRoom(t *testing.T) {
+	s, ctx := openSeeded(t), t.Context()
+	addPasskeys(t, s, "1", "a")
+	_, other := signIn(t, s, "1", "a")
+	id, _ := signIn(t, s, "1", "a")
+	open := func(app, scope string) (code string) {
+		t.Helper()
+		request := must[string](t)(s.CreateRequest(ctx, browser, "data"))
+		check(t, s.Continue(ctx, browser, request, "", Session{ID: id, Person: "1", Created: 1}, app, []string{scope}, 1<<62), nil) // all began at once
+		check(t, s.SaveCode(ctx, request, request), nil)
+		return request
+	}
+	covers := func(want bool, scopes ...string) {
+		t.Helper()
+		if all, opened, err := s.Granted(ctx, id, "notes", scopes); err != nil || all != want || !opened {
+			t.Errorf("%q: got %v, %v, %v", scopes, all, opened, err)
+		}
+	}
+	phone, unused, used := open("phone", "openid"), open("notes", "email"), open("notes", "profile")
+	_, _, grant, err := s.Redeem(ctx, used, "notes")
+	check(t, err, nil)
+	access, refresh := must[string](t)(s.CreateToken(ctx, grant.ID, "", time.Now().Add(hour))), must[string](t)(s.CreateRefresh(ctx, grant.ID, ""))
+	for range maxGrants - 2 { // which push out the one that signIn made
+		open("notes", "offline_access")
+	}
+	covers(true, "email", "profile", "offline_access")
+	covers(false, "openid")
+	covers(false, "offline") // which is only part of one
+	covers(false, "email", "offline_access email")
+	must[*Access](t)(s.ByToken(ctx, access))
+	must[*Grant](t)(s.ByRefresh(ctx, refresh))
+
+	open("notes", "offline_access")
+	covers(false, "email")
+	_, _, _, err = s.Redeem(ctx, unused, "notes")
+	check(t, err, ErrNotFound)
+	must[*Access](t)(s.ByToken(ctx, access))
+	last := open("notes", "offline_access")
+	covers(false, "profile")
+	_, err = s.ByToken(ctx, access)
+	check(t, err, ErrNotFound)
+	_, err = s.ByRefresh(ctx, refresh)
+	check(t, err, ErrNotFound)
+
+	for code, app := range map[string]string{phone: "phone", last: "notes", other: "notes"} {
+		_, _, _, err := s.Redeem(ctx, code, app)
+		check(t, err, nil)
+	}
+	var held int
+	check(t, s.read.QueryRowContext(ctx, "SELECT count(*) FROM grants WHERE session = ? AND app = 'notes'", id).Scan(&held), nil)
+	if held != maxGrants {
+		t.Errorf("%d grants", held)
+	}
+	_, err = s.db.ExecContext(ctx, "UPDATE grants SET expires = ?", now())
+	check(t, err, nil)
+	covers(false, "offline_access") // but it did open the app
+	// Both apps still hear when the session ends.
+	check(t, s.EndSession(ctx, "1", id), nil)
+	for _, app := range []string{"notes", "phone"} {
+		if l := must[*Logout](t)(s.DueLogout(ctx, app)); l == nil || l.Session != id {
+			t.Errorf("%s is told %+v", app, l)
+		}
+	}
+}
+
 func TestRequestBelongsToItsBrowser(t *testing.T) {
 	s, ctx := openSeeded(t), t.Context()
 	addPasskeys(t, s, "1", "a")

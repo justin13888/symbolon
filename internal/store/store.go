@@ -43,6 +43,8 @@ const (
 	MaxPasskeys = 20
 	// maxSessions is per person, so that nobody's sessions crowd out others in what the portal lists.
 	maxSessions = 100
+	// maxGrants is for one session and one app, so that what it did before never makes a later request cost much.
+	maxGrants = 100
 )
 
 // migrations are applied in order. The first makes a new database, with as many steps as oldest. Only ever append, and only ever add to the
