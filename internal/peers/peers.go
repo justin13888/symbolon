@@ -237,15 +237,15 @@ func New(c *config.Config, s *store.Store, events *telemetry.Recorder) *Peers {
 // Changed talks to every peer soon.
 func (p *Peers) Changed() {
 	for _, one := range p.links {
-		one.wake()
+		wake(one.changed)
 	}
 }
 
-// wake talks to the peer soon.
-func (o *peer) wake() {
+// wake has whoever reads from due do that soon.
+func wake(due chan struct{}) {
 	select {
-	case o.changed <- struct{}{}:
-	default: // that's already due
+	case due <- struct{}{}:
+	default: // it's already due
 	}
 }
 
@@ -268,13 +268,7 @@ func (p *Peers) Run(ctx context.Context) {
 			ticker := time.NewTicker(interval)
 			defer ticker.Stop()
 			for {
-				if err := p.Talk(ctx, one.Name()); err != nil && ctx.Err() == nil {
-					event := telemetry.PeerFailed
-					if resultOf(err) == Outdated {
-						event = telemetry.PeerOutdated
-					}
-					p.events.Record(ctx, event, "peer", one.Name(), "error", err)
-				}
+				p.report(ctx, one, p.Talk(ctx, one.Name()))
 				select {
 				case <-ctx.Done():
 					return
@@ -285,6 +279,17 @@ func (p *Peers) Run(ctx context.Context) {
 		})
 	}
 	wait.Wait()
+}
+
+// report notes that a peer couldn't be told something.
+func (p *Peers) report(ctx context.Context, one *peer, err error) {
+	if err != nil && ctx.Err() == nil {
+		event := telemetry.PeerFailed
+		if resultOf(err) == Outdated {
+			event = telemetry.PeerOutdated
+		}
+		p.events.Record(ctx, event, "peer", one.Name(), "error", err)
+	}
 }
 
 // Talk exchanges facts with one peer, once it has proven itself, and keeps what it says of its sessions. It returns an error for one
@@ -316,16 +321,11 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 		return err
 	}
 	ask := message{Hash: known.Hash(), End: ends}
-	link, err := dial(ctx, one.Address, one.Key)
+	link, header, err := p.call(ctx, one)
 	if err != nil {
 		return err
 	}
 	defer link.conn.Close() //nolint:errcheck // the answer is complete, or already an error
-	proof, err := p.config.Link.Key.Sign(callerPurpose, link.bound)
-	if err != nil {
-		return err
-	}
-	header := http.Header{callerHeader: {p.config.Issuer}, proofHeader: {base64.StdEncoding.EncodeToString(proof)}}
 	exchange := func() (answer message, err error) {
 		ask.Says = p.says(p.config.Portal != nil)
 		raw, err := encode(ask)
@@ -370,6 +370,19 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 		return errOutdated
 	}
 	return nil
+}
+
+// call connects to a peer, once that has proven itself, and returns what proves this server on that link. The caller closes it.
+func (p *Peers) call(ctx context.Context, one *peer) (*link, http.Header, error) {
+	link, err := dial(ctx, one.Address, one.Key)
+	if err != nil {
+		return nil, nil, err
+	}
+	proof, err := p.config.Link.Key.Sign(callerPurpose, link.bound)
+	if err != nil {
+		return nil, nil, errors.Join(err, link.conn.Close())
+	}
+	return link, http.Header{callerHeader: {p.config.Issuer}, proofHeader: {base64.StdEncoding.EncodeToString(proof)}}, nil
 }
 
 // says is what this server says of itself. portal means that whoever would compare devices has one, which the beta is for.
@@ -455,7 +468,7 @@ func (p *Peers) learn(ctx context.Context, from *peer, m message) error {
 	if known, _, _, err = p.store.Facts(ctx); err == nil && known.Hash() != before {
 		for _, other := range p.links { // they may not know each other
 			if other != from {
-				other.wake()
+				wake(other.changed)
 			}
 		}
 	}
@@ -499,7 +512,7 @@ func (p *Peers) Status(ctx context.Context) ([]Status, error) {
 		tried, result, barred := one.tried, one.result, one.barred
 		one.mu.Unlock()
 		if time.Since(time.UnixMilli(tried)) > recent {
-			one.wake()
+			wake(one.changed)
 		}
 		said, err := p.store.Peer(ctx, one.Name())
 		if err != nil {
@@ -558,7 +571,7 @@ func (p *Peers) Server() (*http.Server, error) {
 	secure, err := listenConfig()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /facts", p.prove)
-	mux.HandleFunc("POST /facts", p.receive)
+	mux.HandleFunc("POST /facts", func(w http.ResponseWriter, r *http.Request) { p.receive(w, r, p.learnFrom) })
 	var plain http.Protocols // HTTP/2 would let one connection send many requests at once
 	plain.SetHTTP1(true)
 	return &http.Server{
@@ -586,8 +599,8 @@ func (p *Peers) prove(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// receive learns what a peer says, and answers with this server's sessions and what the peer may lack.
-func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
+// receive reads a peer's message, and answers with what do makes of it. If that's errMessage, the peer is at fault.
+func (p *Peers) receive(w http.ResponseWriter, r *http.Request, do func(ctx context.Context, from *peer, body []byte) ([]byte, error)) {
 	ctx := r.Context()
 	from, err := p.caller(r) // before the body, so that a stranger can't make this server hold it
 	if err != nil {
@@ -615,23 +628,17 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "busy", http.StatusServiceUnavailable)
 		return
 	}
-	var said message
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSize))
+	var raw []byte
+	body, unread := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSize))
 	began := time.Now()
 	defer func() { time.AfterFunc(min(rest*time.Since(began), maxRest), func() { <-from.serving }) }()
-	if err == nil {
-		said, err = decode(body)
+	if err = unread; err == nil {
+		raw, err = do(ctx, from, body)
 	}
-	if err != nil {
+	if unread != nil || errors.Is(err, errMessage) {
 		p.events.Record(ctx, telemetry.PeerRefused, "peer", from.Name(), "error", err)
 		http.Error(w, "can't read that", http.StatusBadRequest)
 		return
-	}
-	var raw []byte
-	answer, err := p.answer(ctx, from, said)
-	if err == nil {
-		answer.Says = p.says(from.Portal != "")
-		raw, err = encode(answer)
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "answering a peer", "peer", from.Name(), "error", err)
@@ -644,7 +651,21 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// answer is what receive does once it has read everything.
+// learnFrom learns the facts that a peer sends, and answers with this server's sessions and what the peer may lack.
+func (p *Peers) learnFrom(ctx context.Context, from *peer, body []byte) ([]byte, error) {
+	said, err := decode(body)
+	if err != nil {
+		return nil, err
+	}
+	answer, err := p.answer(ctx, from, said)
+	if err != nil {
+		return nil, err
+	}
+	answer.Says = p.says(from.Portal != "")
+	return encode(answer)
+}
+
+// answer is what learnFrom does once it has read everything.
 func (p *Peers) answer(ctx context.Context, from *peer, said message) (message, error) {
 	if from.Portal != "" {
 		for some := range slices.Chunk(said.End, 1000) { // all at once would take several times the message
