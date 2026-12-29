@@ -1,10 +1,26 @@
-import { api, limited, ok, Refused, type Schemas } from "./api";
+import { api, limited, ok as result, Refused, type Schemas } from "./api";
 import { accountForm, appLabel, type Around, type Record as Account } from "./editor";
 import { ask, button, fill, h, join, leave, run, say, showCard, showSections } from "./page";
 import { createPasskey, passkeyButton, usePasskey, type Answered } from "./passkey";
 import { avatar, signIn, signOut } from "./signin";
 
 type Session = Schemas["Session"];
+
+/** How often this page has left the portal for its sign-in page. */
+let left = 0;
+
+/** Waits for what the portal began. Once the portal has been left, that never ends, so nothing goes on from it. */
+function here<T>(begun: Promise<T>) {
+  const before = left;
+  return begun.finally(() => before === left || new Promise(() => {}));
+}
+
+/** Returns a call's answer while the portal is there, or throws what went wrong. It's use, unless the page called by itself. Every tab is one session, so they share when that was. */
+async function ok<T>(call: Parameters<typeof result<T>>[0], use = true) {
+  const answer = await here(result(call));
+  if (use) localStorage["used"] = String(Date.now());
+  return answer;
+}
 
 /** Fetches the prompt for a passkey that confirms exactly this action and target. */
 const confirmation = (action: Schemas["Confirmation"]["action"], target = "") =>
@@ -64,7 +80,9 @@ function servers() {
 /** The portal's own sign-in page, in place of the portal if that was open. */
 function signInPage(lead = "Passkeys, sessions and profile") {
   watching?.abort();
-  const use = passkeyButton("Use your passkey", "primary", () => ok(api.POST("/api/sign-in/ask", limited())), async (answered) => {
+  left++;
+  document.body.classList.remove("waiting"); // for what never ends now
+  const use = passkeyButton("Use your passkey", "primary", () => result(api.POST("/api/sign-in/ask", limited())), async (answered) => {
     await signIn(answered);
     await portalPage();
   });
@@ -76,16 +94,9 @@ function signInPage(lead = "Passkeys, sessions and profile") {
 /** After how long without use the page signs out. The server does the same by itself. */
 const idle = 15 * 60_000;
 
-// Use is any call but those that the page makes by itself. Every tab of the portal is one session, so they share when that was.
-api.use({
-  onResponse({ request, response }) {
-    if (response.ok && !/\/api\/(status|sign-in\/ask|portal\?alone=true)$/.test(request.url)) localStorage["used"] = String(Date.now());
-  },
-});
-
 let watching: AbortController | undefined;
 
-/** Polls the server while the portal is open, and signs out once it's idle, or once the server says it has. */
+/** Polls the server while the portal is open, and signs out once it's idle, or once the server says it has. Returns what aborts then, which may be at once. */
 function watch({ me, version }: Schemas["Portal"], update: (data?: Schemas["Status"]) => void) {
   const { signal } = (watching = new AbortController());
   /** Takes the portal off the page before asking the server anything, which may not answer. */
@@ -100,13 +111,14 @@ function watch({ me, version }: Schemas["Portal"], update: (data?: Schemas["Stat
     if (signal.aborted) return;
     if (response.status === 401) return leaveIdle(false);
     update(data);
-    if (data && data.version !== version && !document.querySelector("dialog") && !document.body.classList.contains("waiting")) await portalPage(true);
+    if (data && data.version !== version && !document.querySelector("dialog") && !document.body.classList.contains("waiting")) await portalPage(signal);
   };
   const run = () => void check().catch(() => signal.aborted || update());
-  run();
   const timer = setInterval(run, interval);
   signal.addEventListener("abort", () => clearInterval(timer));
   document.addEventListener("visibilitychange", run, { signal }); // timers sleep with the device
+  run(); // last, since it may abort
+  return signal;
 }
 
 /** The accounts and devices whose lists are unfolded, which drawing the page again mustn't fold. */
@@ -124,21 +136,23 @@ export async function arrivePage() {
   say(error ? (error.detail ?? "Nothing was joined. Start again.") : "Joined. If its sign-ins are still on their own, the other server hasn't confirmed it yet. Reload the page to look again.", Boolean(error));
 }
 
-/** The portal, or its sign-in page. alone means that nobody asked for it, so that it isn't use. */
-export async function portalPage(alone = false) {
-  const { portal } = await ok(api.GET("/api/portal", alone ? { params: { query: { alone } } } : {}));
+/** The portal, or its sign-in page. If nobody asked for it, reload is the signal of the watch that did. */
+export async function portalPage(reload?: AbortSignal) {
+  const { portal } = await ok(api.GET("/api/portal", reload ? { params: { query: { alone: true } } } : {}), !reload);
+  if (reload?.aborted) return;
   if (!portal) return signInPage();
   watching?.abort();
   const { me, people, changes } = portal;
   const { card, update } = servers();
   const waits = h("p", { className: "warning", hidden: true }, "This server waits until the list of all accounts is approved, with ", h("code", {}, "symbolon approve --baseline"),
     ". Until then, only blocking and removing passkeys work here.");
-  watch(portal, (data) => {
+  const signal = watch(portal, (data) => {
     if (data) waits.hidden = !data.waits;
     update(data);
   });
+  if (signal.aborted) return;
   const out = button("Sign out", "quiet", async () => {
-    await signOut(me);
+    await here(signOut(me));
     await signInPage();
   });
   await showSections("Your account", out,

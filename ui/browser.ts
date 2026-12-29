@@ -201,11 +201,11 @@ try {
     await page.waitForTimeout(1000);
     await route.fulfill({ response: await route.fetch({ headers: { ...route.request().headers(), cookie } }) });
   };
-  /** Makes a route wait until it's let go. */
-  const hold = () => {
+  /** Makes a route wait until it's let go. The server answers then, or answer does. */
+  const hold = (answer = (route: Route) => route.continue()) => {
     let go = () => {};
     const gone = new Promise<void>((done) => (go = done));
-    return { go, route: (route: Route) => gone.then(() => route.continue()) };
+    return { go, route: (route: Route) => gone.then(() => answer(route)) };
   };
   const never = () => {};
   /** Has the device's passkeys work, or fail as if they were cancelled. */
@@ -793,6 +793,84 @@ try {
   if (shots) await page.screenshot({ path: join(shots, "signed-out.png") });
   problems.splice(0, problems.length, ...problems.filter((text) => !text.includes("401")));
   await page.click("text=Use your passkey");
+  await page.waitForSelector("text=Sign out");
+
+  // Once the page has left the portal, no answer to what it asked before brings that back, or is use. The server keeps the session here, or it would refuse.
+  const stays = "**/api/sign-out";
+  let signOuts = 0;
+  await page.route(stays, (route) => {
+    signOuts++;
+    return route.fulfill({ json: {} });
+  });
+  const lastUse = () => page.evaluate(() => localStorage["used"] as string);
+  /** Has an answer that was held come now, and fails if it changes anything on the sign-in page. */
+  const comesLate = async (what: string, path: string, go: () => void) => {
+    const before = await lastUse();
+    const answer = page.waitForResponse(path);
+    go();
+    await (await answer).finished();
+    await page.waitForTimeout(500);
+    assert(await page.isVisible("text=Use a signed line"), `${what} brings the portal back`);
+    assert.equal(await page.locator("dialog").count(), 0, `${what} opens a dialog`);
+    assert.equal(await lastUse(), before, `${what} is use`);
+  };
+  /** Has the portal find that something changed, and reload itself. Returns what lets the answer go. */
+  const reloads = async () => {
+    const { go, route } = hold();
+    await page.route("**/api/portal?alone=true", route, { times: 1 });
+    await page.route("**/api/status", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json() as object, version: "another" } });
+    }, { times: 1 });
+    const asked = page.waitForRequest("**/api/portal?alone=true");
+    await page.reload();
+    await asked;
+    await page.waitForSelector("text=Sign out");
+    return go;
+  };
+  // One that comes after something newer was drawn doesn't take its place.
+  const outrun = await reloads();
+  const mark = () => page.evaluate(() => void (document.querySelector("main > *")!.id = "newer"));
+  await mark();
+  await page.route("**/api/devices/end", (route) => route.fulfill({ json: {} }), { times: 1 });
+  await page.click("button:text-is('End') >> nth=0");
+  await page.waitForSelector("#newer", { state: "detached" });
+  await mark();
+  const older = page.waitForResponse("**/api/portal?alone=true");
+  outrun();
+  await (await older).finished();
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator("#newer").count(), 1, "an older answer takes the place of a newer one");
+  const reloaded = await reloads();
+  await page.click("text=Sign out");
+  await page.waitForSelector("text=Use a signed line");
+  await comesLate("the portal's own reload", "**/api/portal?alone=true", reloaded);
+  for (const [label, path, answer] of [["End", "**/api/devices/end", (route: Route) => route.fulfill({ json: {} })], ["Rename", "**/api/confirm/ask", undefined]] as const) {
+    const { go, route } = hold(answer);
+    await page.route(path, route, { times: 1 });
+    await page.reload();
+    const asked = page.waitForRequest(path);
+    await page.click(`button:text-is('${label}') >> nth=0`);
+    await asked;
+    await page.clock.fastForward("15:10");
+    await page.waitForSelector("text=nothing happened here");
+    assert(!await page.evaluate(() => document.body.classList.contains("waiting")), "the sign-in page waits for the portal");
+    await comesLate(`"${label}"`, path, go);
+  }
+  // Nor does one that comes after that time, but before the timer has noticed.
+  const unnoticed = await reloads();
+  signOuts = 0;
+  await page.evaluate(() => {
+    const { now } = Date;
+    Date.now = () => now() + 16 * 60_000;
+  });
+  await comesLate("a reload after the idle time", "**/api/portal?alone=true", unnoticed);
+  await page.waitForSelector("text=nothing happened here");
+  await page.clock.fastForward("00:11");
+  await page.waitForTimeout(500);
+  assert.equal(signOuts, 1, "the page left the portal more than once");
+  await page.unroute(stays);
+  await page.reload();
   await page.waitForSelector("text=Sign out");
 
   // One browser is one device, however often it signs in, but the portal counts apart.
