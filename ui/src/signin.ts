@@ -1,6 +1,6 @@
-import { api, ok, Refused, type Schemas } from "./api";
+import { api, limited, ok, Refused, type Schemas } from "./api";
 import { button, h, join, leave, showCard } from "./page";
-import { ahead, type Answered } from "./passkey";
+import { passkeyButton, type Answered } from "./passkey";
 
 type Account = Schemas["Account"];
 
@@ -12,7 +12,7 @@ export async function signIn(answered: Answered, request?: string): Promise<stri
 }
 
 /** Signs a person out of this browser. */
-export const signOut = ({ session }: Account) => ok(api.POST("/api/sign-out", { body: { session } }));
+export const signOut = ({ session }: Account) => ok(api.POST("/api/sign-out", { body: { session }, ...limited() }));
 
 /** Shows a person's initial. */
 export const avatar = (name: string) => h("span", { className: "avatar", ariaHidden: "true" }, [...name][0]?.toUpperCase() ?? "");
@@ -78,25 +78,24 @@ export async function loginPage() {
   /** Shows the request. used is the session a passkey just started, if any. */
   async function show(used?: string) {
     const request = await ok(api.GET("/api/requests/{id}", path));
-    const prompt = await ahead(() => ok(api.POST("/api/requests/{id}/ask", path)));
-    /** Uses a passkey, then asks to go on as its owner. */
-    const usePasskeyThenShow = () => prompt(async (answered) => show(await signIn(answered, id)));
+    /** Makes a button that uses a passkey, then asks to go on as its owner. */
+    const signInButton = (label: string, look: string) =>
+      passkeyButton(label, look, () => ok(api.POST("/api/requests/{id}/ask", { ...path, ...limited() })), async (answered) => show(await signIn(answered, id)));
     const { app, accounts } = request;
     const to = h("p", { className: "lead" }, used ? "to " : "to continue to ", h("strong", {}, app));
-    const another = button("Use another account", "quiet", usePasskeyThenShow);
     const chosen = accounts.find(({ session }) => session === used);
     if (used && !chosen) throw new Refused(`${app} asked for another account.`);
     if (chosen) {
       const go = button(`Continue to ${app}`, "primary", () => proceed(chosen));
       go.autofocus = true;
       await showCard(`Continue as ${chosen.name}`, "joined", to, h("p", { className: "chosen" }, avatar(chosen.name), who(chosen)),
-        learned(request, chosen), go, another, cancel);
+        learned(request, chosen), go, signInButton("Use another account", "quiet"), cancel);
     } else if (accounts.length) {
       const rows = accounts.map((account) => h("li", {}, button("", "", () => proceed(account),
         avatar(account.name), who(account), h("span", { className: "arrow", ariaHidden: "true" }, "→")), learned(request, account)));
-      await showCard("Choose an account", "", to, h("ul", { className: "accounts" }, ...rows), another, cancel);
+      await showCard("Choose an account", "", to, h("ul", { className: "accounts" }, ...rows), signInButton("Use another account", "quiet"), cancel);
     } else {
-      const use = button("Use your passkey", "primary", usePasskeyThenShow);
+      const use = signInButton("Use your passkey", "primary");
       use.autofocus = true;
       await showCard("Sign in", "", to, use, h("small", {}, "You see who learns what before you continue."), cancel);
     }
@@ -108,14 +107,14 @@ export async function loginPage() {
 export async function devicePage() {
   const sent = new URLSearchParams(location.hash.slice(1)); // it stays there, for a reload
   const body = { from: sent.get("from") ?? "", person: sent.get("person") ?? "", value: sent.get("value") ?? "" };
-  const question = () => ok(api.POST("/api/device/ask", { body }));
-  const { portal, account } = await question();
-  const prompt = await ahead(question);
-  const yes = button("Yes, join them", "primary", () => prompt(async (answered) => {
+  const ask = () => ok(api.POST("/api/device/ask", { body, ...limited() }));
+  const first = await ask();
+  const { portal, account } = first;
+  const yes = passkeyButton("Yes, join them", "primary", ask, async (answered) => {
     const { next } = await ok(api.POST("/api/device", { body: { ...body, ...answered } }));
     await join();
     await leave(next);
-  }));
+  }, first);
   await showCard("Is this one device?", "", h("p", { className: "lead" }, "Your portal at ", h("strong", {}, portal), " asks to show this browser's sign-ins here as those of the device you came from."),
     h("p", { className: "chosen" }, avatar(account.name), who(account)),
     h("p", {}, "Say yes only if you pressed “Join” there just now, in this browser. If someone sent you here, say no."), yes, h("a", { className: "quiet", href: "/" }, "No"));

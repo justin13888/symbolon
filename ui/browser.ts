@@ -140,6 +140,7 @@ try {
   // Safari offers its own passkeys only to a call made while the click or key press is still being handled.
   await page.addInitScript(() => {
     const { credentials } = navigator;
+    if (!credentials) return; // about:blank has none
     const watch = <T extends unknown[], R>(method: string, call: (...args: T) => R) => (...args: T) => {
       if (!["click", "submit"].includes(window.event?.type ?? "")) console.error(`credentials.${method} outside a click`);
       return call(...args);
@@ -147,6 +148,17 @@ try {
     credentials.create = watch("create", credentials.create.bind(credentials));
     credentials.get = watch("get", credentials.get.bind(credentials));
   });
+  // No request takes too long until the test says so. A short limit would also end those that a busy machine answers late.
+  await context.addInitScript(() => {
+    const limits: AbortController[] = [];
+    AbortSignal.timeout = () => {
+      const limit = new AbortController();
+      limits.push(limit);
+      return limit.signal;
+    };
+    Object.assign(window, { expire: () => limits.splice(0).forEach((limit) => limit.abort(new DOMException("", "TimeoutError"))) });
+  });
+  const expire = () => page.evaluate("expire()");
   // Each problem ends with its address, and answers has what the server said there.
   const answers = new Map<string, Promise<string>>();
   page.on("response", (response) => response.status() >= 400 && answers.set(response.url(), response.text().catch(String)));
@@ -182,12 +194,123 @@ try {
   const asks = (issuer: string, id: string) =>
     `${issuer}/authorize?${new URLSearchParams({ client_id: id, redirect_uri: app, response_type: "code", scope: "openid profile email offline_access", state: "s" })}`;
   const request = asks(auth, "notes");
-  const prompts = "**/api/requests/*/ask";
+  const prompts = "**/api/**/ask";
   /** Has a prompt come late, and the server see the cookie that the browser had when it asked, as on a busy machine. */
   const late = async (route: Route) => {
     const cookie = (await context.cookies(auth)).map(({ name, value }) => `${name}=${value}`).join("; ");
     await page.waitForTimeout(1000);
     await route.fulfill({ response: await route.fetch({ headers: { ...route.request().headers(), cookie } }) });
+  };
+  /** Makes a route wait until it's let go. */
+  const hold = () => {
+    let go = () => {};
+    const gone = new Promise<void>((done) => (go = done));
+    return { go, route: (route: Route) => gone.then(() => route.continue()) };
+  };
+  const never = () => {};
+  /** Has the device's passkeys work, or fail as if they were cancelled. */
+  const passkeysWork = (isUserVerified: boolean) => devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified });
+  const later = () => page.evaluate(() => {
+    const { now } = Date;
+    Date.now = () => now() + 5 * 60_000;
+  });
+  /**
+   * Puts a page through all that a prompt may do, on a phone. label is its button for a passkey, which here is always
+   * cancelled. Nothing else may wait for a prompt, such as other, unless needed says that the page can't be drawn without one.
+   */
+  const tryPrompts = async (url: string, label: string, other: string, needed = false) => {
+    const use = page.locator(`button:has-text("${label}")`);
+    const ready = use.and(page.locator(":enabled:not([aria-disabled='true'])"));
+    const loading = use.and(page.locator("[aria-disabled='true']:has(:text-is('loading…'):visible)"));
+    const rest = page.locator(`${other}:not(:disabled)`);
+    const says = (text: string) => page.waitForSelector(`.status:has-text("${text}")`);
+    /** Opens the page and waits until it asks. */
+    const open = async () => {
+      await page.goto("about:blank"); // or an address that differs in nothing would load nothing
+      const asked = page.waitForRequest(prompts);
+      await page.goto(url);
+      await asked;
+    };
+    /** Presses the button, which goes straight to the browser. */
+    const cancelled = async () => {
+      await ready.click();
+      await says("No passkey was used");
+    };
+    /** Presses it when there's no prompt to use, then once there is. */
+    const again = async () => {
+      await ready.click();
+      await says("Press the button again");
+      await cancelled();
+    };
+    const places = () => page.locator("main, main > *:not(.status)").evaluateAll((all) => all.map((one) => JSON.stringify(one.getBoundingClientRect())));
+    const without = (answer: (route: Route) => unknown, text: string) => async () => {
+      await page.route(prompts, answer);
+      await open();
+      if (needed) {
+        if (answer === never) await expire();
+        return void await page.waitForSelector(`.lead:has-text("${text}")`);
+      }
+      await rest.waitFor();
+      if (answer === never) await expire();
+      await ready.click();
+      await rest.waitFor();
+      if (answer === never) await expire();
+      await says(text);
+      await page.unroute(prompts);
+      await again();
+    };
+    const cases: Record<string, () => Promise<void>> = {
+      late: async () => {
+        const { go, route } = hold();
+        await page.route(prompts, never); // a second one
+        await page.route(prompts, route, { times: 1 });
+        await open();
+        if (needed) go();
+        else {
+          await rest.waitFor();
+          await loading.waitFor();
+          if (shots) await page.screenshot({ path: join(shots, `late-${label}.png`) });
+          const before = await places();
+          await use.click({ force: true }); // which does nothing yet
+          await page.mouse.move(0, 0); // or the button rises to it once it's ready
+          go();
+          await ready.waitFor();
+          assert.deepEqual(await places(), before, "the page jumps");
+        }
+        await fits(label);
+        await cancelled();
+      },
+      failing: without((route) => route.abort(), "The server didn't answer"),
+      refused: without((route) => route.fulfill({ status: 429, json: { detail: "Not now." } }), "Not now."),
+      unanswered: without(never, "The server didn't answer"),
+      "unanswered after a cancelled passkey": async () => {
+        await open();
+        await ready.waitFor();
+        await page.route(prompts, never);
+        await cancelled();
+        await loading.waitFor();
+        await rest.waitFor();
+        await expire();
+        await ready.click();
+        await expire();
+        await says("The server didn't answer");
+      },
+      "too old": async () => {
+        await open();
+        await ready.waitFor();
+        await later();
+        await again();
+      },
+    };
+    await page.setViewportSize({ width: 360, height: 720 });
+    await passkeysWork(false);
+    for (const [name, attempt] of Object.entries(cases)) {
+      await attempt().catch((error: unknown) => assert.fail(`${url}, a prompt that's ${name}: ${String(error)}`));
+      await page.unrouteAll();
+    }
+    await passkeysWork(true);
+    await page.setViewportSize({ width: 760, height: 720 });
+    problems.splice(0, problems.length, ...problems.filter((text) => !/ERR_FAILED|429/.test(text)));
   };
   const arrived = (at = page) => at.waitForURL((url) => url.href.startsWith(app) && url.searchParams.has("code"));
 
@@ -221,10 +344,19 @@ try {
   await page.waitForSelector("text=Go to your account"); // once the page has asked again
   await page.click("text=Go to your account");
   await page.waitForURL(`${account}/`);
-  await devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified: false });
+  await tryPrompts(account, "Use your passkey", "a:text-is('Use a signed line')");
+  await page.goto(account);
   await page.click("text=Use your passkey");
-  await page.waitForSelector("text=No passkey was used");
-  await devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified: true });
+  // "Sign out" waits a while for the server to say that it's so, and for no prompt.
+  await page.route("**/api/sign-out", never, { times: 1 });
+  await page.click("text=Sign out");
+  await expire();
+  await page.waitForSelector("text=The server didn't answer");
+  await page.route(prompts, never);
+  await page.click("text=Sign out");
+  await page.waitForSelector("text=Use a signed line");
+  await page.unroute(prompts);
+  await page.reload();
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Add a second passkey");
 
@@ -460,6 +592,7 @@ try {
   if (shots) await page.screenshot({ path: join(shots, "sign-in.png") });
   await page.click("text=Cancel");
   await page.waitForURL((url) => url.href.startsWith(app) && url.searchParams.get("error") === "access_denied" && url.searchParams.get("state") === "s");
+  await tryPrompts(request, "Use your passkey", "button:text-is('Cancel')");
   await page.goto(request);
   await page.waitForSelector("text=Use your passkey");
   await page.route(prompts, late);
@@ -473,6 +606,7 @@ try {
   if (shots) await page.screenshot({ path: join(shots, "continue.png"), fullPage: true });
   await page.click("text=Continue to Notes");
   await arrived();
+  await tryPrompts(request, "Use another account", "li button");
   await page.goto(request);
   await page.waitForSelector("text=Choose an account");
   assert.equal(await page.locator("li .learned").textContent(), learned); // since the next click goes on at once
@@ -554,8 +688,12 @@ try {
   await page.waitForSelector("text=The account that you came from isn't signed in here");
   assert(problems.pop()?.includes("409"));
   await page.goto(asks(auth2, "lab"));
+  await page.waitForSelector("button:has-text('Use your passkey'):not([aria-disabled='true'])");
+  await page.route(prompts, never); // someone who's signed in can go on without another
   await page.click("text=Use your passkey");
+  await page.waitForSelector("button:enabled:has-text('Continue to Test bench')");
   await page.waitForSelector("text=Continue as Ada Lovelace");
+  await page.unroute(prompts);
   await page.goto(account);
   await page.click("text=Join auth2.demo.localhost:28081");
   await page.click("dialog button.primary");
@@ -563,6 +701,10 @@ try {
   await page.reload(); // which asks the same again
   await page.waitForSelector("text=Your portal at account.demo.localhost:28080 asks");
   await page.waitForSelector(".chosen:has-text('Ada Lovelace')");
+  const joining = page.url();
+  await tryPrompts(joining, "Yes, join them", "a:text-is('No')", true);
+  await page.goto("about:blank");
+  await page.goto(joining);
   // A passkey that's refused uses up its prompt, and the next try gets another.
   await page.route("**/api/device", async (route) => {
     const sent = route.request().postDataJSON() as { answer: { response: { signature: string } } };
@@ -614,10 +756,19 @@ try {
   await idle.clock.fastForward("14:00");
   await idle.waitForTimeout(500);
   assert(await idle.isVisible("text=Sign out"), "signed out too early");
-  await idle.route("**/api/sign-in/ask", () => {}); // it doesn't wait for an answer to that
+  // It's hidden without the server, and can be signed in to again without the end of the old sign-in.
+  const [ask, end] = [hold(), hold()];
+  await idle.route(prompts, ask.route);
+  await idle.route("**/api/sign-out", end.route);
   const ended = idle.waitForResponse(`${account}/api/sign-out`);
   await idle.clock.fastForward("01:10");
   await idle.waitForSelector("text=nothing happened here");
+  assert(!await idle.isVisible("text=Sign out"));
+  await idle.waitForSelector("text=Use a signed line");
+  await idle.waitForSelector("button:has-text('Use your passkey')[aria-disabled='true']");
+  ask.go();
+  await idle.waitForSelector("button:has-text('Use your passkey'):not([aria-disabled='true'])");
+  end.go();
   assert((await ended).ok(), "the server wasn't told");
   if (shots) await idle.screenshot({ path: join(shots, "idle.png") });
   await idle.goto(`${auth}/`);
@@ -632,23 +783,9 @@ try {
   await page.waitForSelector("text=Sign out");
 
   // One browser is one device, however often it signs in, but the portal counts apart.
-  // No click waits for a prompt: not for a late one, not after a passkey failed, and not once the prompt is too old.
-  await page.route(prompts, late);
   await page.goto(`${request}&prompt=login`);
-  await devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified: false });
-  await page.click("text=Use your passkey");
-  await page.waitForSelector("text=No passkey was used");
-  await devices.send("WebAuthn.setUserVerified", { authenticatorId: device, isUserVerified: true });
-  await page.evaluate(() => {
-    const { now } = Date;
-    Date.now = () => now() + 5 * 60_000;
-  });
-  await page.click("text=Use your passkey");
-  await page.waitForSelector("text=The page had to catch up");
-  if (shots) await page.screenshot({ path: join(shots, "too-old.png") });
   await page.click("text=Use your passkey");
   await page.waitForSelector("text=Continue as Ada Lovelace");
-  await page.unroute(prompts);
   await page.click("text=Continue to Notes");
   await arrived();
   await page.goto(account);

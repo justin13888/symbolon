@@ -101,10 +101,15 @@ button, a.quiet, a.primary {
   transition: background .15s, transform .15s, border-color .15s, box-shadow .15s;
 }
 button:active { transform: scale(.985); }
-button:disabled { opacity: .55; cursor: progress; }
+button:disabled, [aria-disabled="true"] { opacity: .55; cursor: progress; }
+/* Says that it's loading beside its label, with room for that at all times, so that nothing moves. */
+.ahead { display: grid; grid-template-columns: 1fr auto 1fr; column-gap: .2rem; align-items: center; padding-inline: .5rem; }
+.ahead :first-child { grid-column: 2; }
+.ahead :last-child { justify-self: end; white-space: nowrap; font-size: .75rem; font-weight: 400; }
+.ahead:not([aria-disabled="true"]) :last-child { visibility: hidden; }
 :focus-visible { outline: 3px solid color-mix(in oklab, var(--accent), transparent 35%); outline-offset: 2px; }
 .primary { background: var(--accent); color: var(--on-accent); font-weight: 600; }
-.primary:hover:not(:disabled) { box-shadow: 0 10px 24px -10px var(--accent); transform: translateY(-1px); }
+.primary:hover:not(:disabled, [aria-disabled="true"]) { box-shadow: 0 10px 24px -10px var(--accent); transform: translateY(-1px); }
 .quiet { color: var(--link); }
 a.quiet, a.primary { text-decoration: none; }
 .quiet:hover:not(:disabled) { background: color-mix(in oklab, var(--accent), transparent 86%); }

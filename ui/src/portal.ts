@@ -1,7 +1,7 @@
-import { api, ok, Refused, type Schemas } from "./api";
+import { api, limited, ok, Refused, type Schemas } from "./api";
 import { accountForm, appLabel, type Around, type Record as Account } from "./editor";
 import { ask, button, fill, h, join, leave, run, say, showCard, showSections } from "./page";
-import { ahead, createPasskey, usePasskey, type Answered } from "./passkey";
+import { createPasskey, passkeyButton, usePasskey, type Answered } from "./passkey";
 import { avatar, signIn, signOut } from "./signin";
 
 type Session = Schemas["Session"];
@@ -61,13 +61,13 @@ function servers() {
   return { card, update };
 }
 
-/** The portal's own sign-in page. */
-async function signInPage(lead: string) {
-  const prompt = await ahead(() => ok(api.POST("/api/sign-in/ask")));
-  const use = button("Use your passkey", "primary", () => prompt(async (answered) => {
+/** The portal's own sign-in page, in place of the portal if that was open. */
+function signInPage(lead = "Passkeys, sessions and profile") {
+  watching?.abort();
+  const use = passkeyButton("Use your passkey", "primary", () => ok(api.POST("/api/sign-in/ask", limited())), async (answered) => {
     await signIn(answered);
     await portalPage();
-  }));
+  });
   use.autofocus = true;
   return showCard("Your account", "", h("p", { className: "lead" }, lead), use,
     h("a", { className: "quiet", href: "/line" }, "Use a signed line"));
@@ -90,12 +90,9 @@ function watch({ me, version }: Schemas["Portal"], update: (data?: Schemas["Stat
   const { signal } = (watching = new AbortController());
   /** Takes the portal off the page before asking the server anything, which may not answer. */
   const leaveIdle = async (signedIn: boolean) => {
-    watching?.abort();
     document.querySelector("dialog")?.close();
-    const lead = "You were signed out, since nothing happened here for a while.";
-    await showCard("Your account", "", h("p", { className: "lead" }, lead));
+    await signInPage("You were signed out, since nothing happened here for a while.");
     if (signedIn) await signOut(me).catch(() => {}); // the server does the same by itself
-    await signInPage(lead);
   };
   const check = async () => {
     if (!(Date.now() - Number(localStorage["used"]) < idle)) return leaveIdle(true); // also if that's gone
@@ -130,8 +127,8 @@ export async function arrivePage() {
 /** The portal, or its sign-in page. alone means that nobody asked for it, so that it isn't use. */
 export async function portalPage(alone = false) {
   const { portal } = await ok(api.GET("/api/portal", alone ? { params: { query: { alone } } } : {}));
+  if (!portal) return signInPage();
   watching?.abort();
-  if (!portal) return signInPage("Passkeys, sessions and profile");
   const { me, people, changes } = portal;
   const { card, update } = servers();
   const waits = h("p", { className: "warning", hidden: true }, "This server waits until the list of all accounts is approved, with ", h("code", {}, "symbolon approve --baseline"),
@@ -142,7 +139,7 @@ export async function portalPage(alone = false) {
   });
   const out = button("Sign out", "quiet", async () => {
     await signOut(me);
-    await portalPage();
+    await signInPage();
   });
   await showSections("Your account", out,
     h("section", { className: "card profile" }, avatar(me.name),
