@@ -147,7 +147,13 @@ try {
     credentials.create = watch("create", credentials.create.bind(credentials));
     credentials.get = watch("get", credentials.get.bind(credentials));
   });
-  page.on("console", (message) => message.type() === "error" && !message.location().url.startsWith(app) && problems.push(message.text()));
+  // Each problem ends with its address, and answers has what the server said there.
+  const answers = new Map<string, Promise<string>>();
+  page.on("response", (response) => response.status() >= 400 && answers.set(response.url(), response.text().catch(String)));
+  page.on("console", (message) => {
+    const { url } = message.location();
+    if (message.type() === "error" && !url.startsWith(app)) problems.push(`${message.text()} ${url}`);
+  });
   const devices = await context.newCDPSession(page);
   await devices.send("WebAuthn.enable");
   const internal = {
@@ -689,7 +695,7 @@ try {
   await page.goto(`${auth}/`);
   await page.click("text=Sign out");
   await page.waitForSelector("text=Open an app to sign in");
-  assert.deepEqual(problems, []);
+  assert.deepEqual(await Promise.all(problems.map(async (problem) => `${problem} ${await answers.get(problem.split(" ").at(-1) ?? "") ?? ""}`.trim())), []);
 
   if (picture) {
     const image = (bytes: Buffer) => `<img src="data:image/png;base64,${bytes.toString("base64")}" width="760">`;
