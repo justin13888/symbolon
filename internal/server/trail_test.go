@@ -603,6 +603,47 @@ func TestTrailOfALineBroughtAgain(t *testing.T) {
 	}
 }
 
+// An account is changed, changed back and changed again, so the trail must end with what it is now. A line that changes nothing, since the server
+// has it already, isn't taken for a change, however often it's brought.
+func TestTrailOfTheSameChangeAgain(t *testing.T) {
+	s := start(t)
+	saves := func(name string) string {
+		t.Helper()
+		ben := testkit.Accounts()[1]
+		ben.Name = name
+		line := testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &ben}).Text
+		if status := newBrowser(t, s.Server).paste(line); status != http.StatusOK {
+			t.Fatalf("the line: %d", status)
+		}
+		return line
+	}
+	changes := func(from int64, event string) (all []string) {
+		t.Helper()
+		for _, e := range s.trail(t, from) {
+			if e.Event == event && e.Was+e.Is != "" && e.Times == 0 {
+				all = append(all, e.Was+" to "+e.Is)
+			}
+		}
+		return all
+	}
+	from := s.next(t)
+	again := []string{saves("Benjamin"), saves("Ben"), saves("Benjamin")}[2]
+	want := []string{`name: "Ben" to name: "Benjamin"`, `name: "Benjamin" to name: "Ben"`, `name: "Ben" to name: "Benjamin"`}
+	for _, event := range []string{"line_used", "account_saved"} {
+		if got := changes(from, event); !slices.Equal(got, want) {
+			t.Errorf("%s: %q", event, got)
+		}
+	}
+	s.use(t, facts.Line{Purpose: facts.RemoveAccount, Who: "2"})
+	from = s.next(t)
+	for range 40 {
+		newBrowser(t, s.Server).paste(again)
+	}
+	if got := changes(from, "line_used"); len(got) > 0 {
+		t.Errorf("%d changes, and there was none", len(got))
+	}
+}
+
 // What a machine is refused once it has proved itself has its name, also if what it signed was used before.
 func TestTrailOfARefusedMachine(t *testing.T) {
 	s := signs(t)

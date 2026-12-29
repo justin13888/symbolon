@@ -128,7 +128,7 @@ signs in someone without a page counts as the app too, also if it needn't push i
 
 - another server
 - whoever has a link that works
-- whoever brings a signed line, since anyone can. Each change that the approver signed is always listed all the same, and only the very same one again, on the same day, is counted
+- whoever brings a signed line, since anyone can. Each time that one changes an account is always listed all the same, also if the same change was made before. If a server has the line already, that changes nothing
 - whoever has a copy of something that was used before, or that lacks its key: a code, a token, a proof, or what an app or machine proves itself with
 
 A copy that still works counts as the one it was made by, since nothing tells them apart.

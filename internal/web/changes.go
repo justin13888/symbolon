@@ -83,11 +83,13 @@ func (s *Server) note(ctx context.Context, l *facts.Line) error {
 		target = store.PasskeyHash(l.Passkey.ID)
 	}
 	if l.Replaces() {
-		old, err := s.Store.Account(ctx, l.About())
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
+		known, held, _, err := s.Store.Facts(ctx)
+		if err != nil {
 			return err
 		}
-		was, is = approve.Differ(old, l.Account)
+		if !slices.ContainsFunc(known.Lines, func(k facts.Line) bool { return k.ID == l.ID }) { // or it changes nothing, and anyone can bring it again
+			was, is = approve.Differ(held.Find(l.About()), l.Account)
+		}
 	}
 	telemetry.Note(ctx, "change", store.PasskeyHash([]byte(l.Content())), "target", target, "was", was, "is", is)
 	return nil

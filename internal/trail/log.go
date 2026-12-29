@@ -139,7 +139,7 @@ type part struct {
 // parts returns what may be new about an entry, from the most to the least that it has in common with its repeats, and for how long that's
 // remembered.
 func (l *Log) parts(e Entry) ([]part, time.Duration) {
-	at := e.Time.Truncate(time.Hour)
+	id, at := e.ID, e.Time.Truncate(time.Hour)
 	e.ID, e.Cause, e.Time, e.Times = "", "", time.Time{}, 0
 	if e.stranger() {
 		listed := made
@@ -162,7 +162,9 @@ func (l *Log) parts(e Entry) ([]part, time.Duration) {
 		}
 	}
 	if e.signed() { // only the approver makes those, however often one is brought
-		known.Change, known.Was, known.Is = e.Change, e.Was, e.Is
+		if known.Change, known.Was, known.Is = e.Change, e.Was, e.Is; e.Was+e.Is != "" { // so it did change something, also if the same did before
+			known.ID = id
+		}
 	}
 	session := known
 	session.Session, session.Device, session.SID = e.Session, e.Device, e.SID
