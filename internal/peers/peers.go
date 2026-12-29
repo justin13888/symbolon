@@ -438,7 +438,7 @@ func tell(known facts.Set) message {
 // has another line key and so no other kind. Refusals count anyway, so that such a one can still say whom to keep out. An honest
 // newer server may have lines that this one can't read, so it passes over those, and keeps what the line key signed.
 func (p *Peers) learn(ctx context.Context, from *peer, m message) error {
-	known, _, _, err := p.store.Facts(ctx)
+	known, held, _, err := p.store.Facts(ctx)
 	if err != nil {
 		return err
 	}
@@ -484,9 +484,11 @@ func (p *Peers) learn(ctx context.Context, from *peer, m message) error {
 		m.Refusals[i].Rest = false // it stands for what that server didn't keep, and this one makes its own
 	}
 	before := known.Hash()
-	if err := p.store.Learn(ctx, fresh, m.Refusals); err != nil {
+	learned, err := p.store.Take(ctx, fresh, m.Refusals)
+	if err != nil {
 		return err
 	}
+	p.trace(ctx, from, learned, held.Passkeys, slices.Concat(known.Lines, learned.Lines))
 	if len(later) > 0 {
 		if err := p.store.Keep(ctx, later); err != nil {
 			return err
@@ -500,6 +502,40 @@ func (p *Peers) learn(ctx context.Context, from *peer, m message) error {
 		}
 	}
 	return err
+}
+
+// trace has the trail say what this server learned from a peer. Each has the peer's name, so it can't pass for what happened here, and the limits
+// of whoever acts for someone else, since a hostile one makes up blocks. What an account was and is, only the server where it was changed says.
+// A removal names the passkey's ID and key, so it takes those that were known to say which that is, as others do.
+func (p *Peers) trace(ctx context.Context, from *peer, learned facts.Set, passkeys []facts.Passkey, lines []facts.Line) {
+	names := map[string]string{}
+	if len(learned.Refusals) > 0 {
+		for _, l := range lines {
+			if l.Passkey != nil {
+				passkeys = append(passkeys, *l.Passkey)
+			}
+			if l.Baseline != nil {
+				passkeys = append(passkeys, l.Baseline.Passkeys...)
+			}
+		}
+		for _, one := range passkeys {
+			names[one.Key()] = store.PasskeyHash(one.ID)
+		}
+	}
+	for _, r := range learned.Refusals {
+		event := telemetry.PersonBlocked
+		if r.Kind == facts.RemovedPasskey {
+			event = telemetry.PasskeyRemoved
+		}
+		p.events.Trace(ctx, event, "peer", from.Name(), "person", r.Account, "target", names[r.ID])
+	}
+	for _, l := range learned.Lines {
+		target := ""
+		if l.Passkey != nil {
+			target = store.PasskeyHash(l.Passkey.ID)
+		}
+		p.events.Trace(ctx, telemetry.LineUsed, "peer", from.Name(), "person", l.About(), "purpose", l.Purpose, "change", store.PasskeyHash([]byte(l.Content())), "target", target)
+	}
 }
 
 // Status is what the portal and the metrics say about a peer.

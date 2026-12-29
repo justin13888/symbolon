@@ -21,6 +21,7 @@ import (
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/hybrid"
+	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
 	"github.com/justin13888/symbolon/internal/testkit"
 	"github.com/justin13888/symbolon/internal/trail"
@@ -284,6 +285,80 @@ func TestHalfATrailHoldsUpNoFact(t *testing.T) {
 	if _, others := away.alarms(); others["peer_refused"] > 0 || len(turn) == 0 {
 		t.Errorf("it noted %v, and %d are read", others, len(turn))
 	}
+}
+
+// TestLearnedIsTraced has a server learn a change, a removal, a block and a baseline from another one. Its trail says each once, and from whom. What
+// was done at the server itself, or that it refuses, isn't there.
+func TestLearnedIsTraced(t *testing.T) {
+	all, ctx := tap(t, 3), t.Context()
+	home, away := all[0], all[1]
+	first := testkit.Seed(t)
+	check(t, home.store.Learn(ctx, first, nil))
+	enter(t, home.Peers, addPasskey("1", "one"))
+	talk := func(from, to *tapped) []string {
+		t.Helper()
+		check(t, from.Talk(ctx, to.config.Name()))
+		var got []string
+		for _, e := range away.events.Trail.Take(true) {
+			if e.Peer != home.config.Name() || e.ID == "" || e.Was+e.Is != "" {
+				t.Errorf("got %+v", e)
+			}
+			got = append(got, strings.Join(strings.Fields(strings.Join([]string{e.Event, e.Person, e.Purpose, e.Target, e.Change}, " ")), " "))
+		}
+		slices.Sort(got)
+		return got
+	}
+	learns := func(what string, got []string, want ...string) {
+		t.Helper()
+		if slices.Sort(want); !slices.Equal(got, want) {
+			t.Errorf("%s: got %q, not %q", what, got, want)
+		}
+	}
+	seed := []string{"line_used 1 add-passkey " + store.PasskeyHash([]byte("one")) + " " + change(t, addPasskey("1", "one"))}
+	for _, l := range first {
+		seed = append(seed, "line_used "+l.About()+" set-account "+store.PasskeyHash([]byte(l.Content())))
+	}
+	learns("all there was", talk(away, home), seed...)
+
+	ben := testkit.Accounts()[1]
+	ben.Name = "Benjamin"
+	saved := facts.Line{Purpose: facts.SetAccount, Account: &ben}
+	enter(t, home.Peers, saved)
+	check(t, home.store.Block(ctx, "2"))
+	for _, id := range []string{"two", "three"} { // the last two can't be removed
+		enter(t, home.Peers, addPasskey("1", id))
+	}
+	check(t, home.store.RemovePasskey(ctx, "1", []byte("one")))
+	learns("when it's told", talk(home, away), "line_used 2 set-account "+change(t, saved), "person_blocked 2", "passkey_removed 1 "+store.PasskeyHash([]byte("one")),
+		"line_used 1 add-passkey "+store.PasskeyHash([]byte("two"))+" "+change(t, addPasskey("1", "two")),
+		"line_used 1 add-passkey "+store.PasskeyHash([]byte("three"))+" "+change(t, addPasskey("1", "three")))
+	learns("again", talk(home, away))
+	learns("the other way round", talk(away, home))
+
+	// What it did itself comes back to it, and so does what was replaced long ago.
+	check(t, away.store.Block(ctx, "1"))
+	learns("its own", talk(away, home))
+	check(t, away.learn(ctx, away.links[0], message{Lines: []string{first[1].Text}}))
+	learns("an old line", talk(away, home))
+	key, err := hybrid.GenerateKey()
+	check(t, err)
+	check(t, away.learn(ctx, away.links[0], message{Lines: []string{testkit.SignWith(t, key, addPasskey("1", "x")).Text}, Refusals: []facts.Refusal{
+		{Kind: facts.Block, Account: "nobody", ID: testkit.BlockID("x")}, {Kind: facts.Block, Account: "CALL THIS NUMBER", ID: testkit.BlockID("x")},
+	}}))
+	for _, e := range away.events.Trail.Take(true) {
+		if e.Event != "peer_refused" {
+			t.Errorf("what it refuses: got %+v", e)
+		}
+	}
+	list := facts.Line{Purpose: facts.Baseline, Baseline: &facts.List{Accounts: testkit.Accounts()}}
+	enter(t, home.Peers, list)
+	learns("a baseline", talk(home, away), "line_used baseline "+change(t, list))
+}
+
+// change returns what the trail calls a line's change.
+func change(t *testing.T, l facts.Line) string {
+	t.Helper()
+	return store.PasskeyHash([]byte(testkit.Sign(t, l).Content()))
 }
 
 // signed returns a message as a server with the key sends it.

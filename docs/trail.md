@@ -79,12 +79,14 @@ configuration can check the signatures too. The first 16 of these pairs stay for
 
 ### Look at every server
 
-A trail has only what happened at its own server, and so has the history in the portal. So one trail can't show that nobody approved a change:
+A trail has what happened at its own server, and what that server learned from the others, and so has the history in the portal. With `peer`, a `line_used` is a change or `baseline` that this server heard of from there, and a `person_blocked` or `passkey_removed` is a block or removal. `change` and `target` are the same in every trail.
+Any server passes on what it heard, so `peer` needn't be where it was done, and `time` is when it was learned. **Who did it, from where, and what was there before is only in the trail of the server where it was done.** And one trail doesn't show:
 
-- **A signed line** is in the trail of each server where it was entered, as `line_used`. What it did follows, such as `account_saved`, `account_removed` or `person_unblocked`, unless that server was waiting for a baseline: then it's missing, though blocks were lifted at once. A `start-over` only has `passkey_added`, but also ends the person's other passkeys and lifts their blocks.
-- **A baseline** can add, change or remove any account or passkey, and give effect to lines from while the server waited. But for the sessions that this ended, it only leaves a `line_used` with `purpose` `baseline`. That has no `person`, `was` or `is`, and no `change_asked` has its `change`.
-- **A block or a removed passkey** is only in the trail of the server where someone did it, as `person_blocked` or `passkey_removed`.
-- **A server that learns any of these from another server** does the same, but has no entry that says so. It only has a `session_closed` for each session that this ended, without the reason.
+- **What a line did.** `account_saved`, `account_removed` or `person_unblocked` follow only where it was entered, unless that server was waiting for a baseline: then they're missing, though blocks were lifted at once. A `start-over` only has `passkey_added`, but also ends the person's other passkeys and lifts their blocks.
+- **What a baseline did.** It can add, change or remove any account or passkey, and give effect to lines from while the server waited. But for the sessions that this ended, it only leaves a `line_used` with `purpose` `baseline`. That has no `person`, `was` or `is`, and no `change_asked` has its `change`.
+- **More than a few at once.** After 10 a day for the same person from the same server, only their number is there, so a hostile one [can hide which they were](#what-a-flood-can-hide). A change that a later one replaced before this server heard isn't there at all.
+- **What this server can't read,** since it's from a later version.
+- **What it learned while it was 0.7.0-rc.2 or older,** before an upgrade or [beside this version](#beside-an-older-version). It isn't learned again.
 
 Run `symbolon audit` for each server, or with [`--server`](#between-servers) where there are copies, and look for the same `change`, `target` or `person`, and for any baseline, which `--account` leaves out. If there's nothing, it may still have happened:
 
@@ -107,7 +109,7 @@ Run `symbolon audit` for each server, or with [`--server`](#between-servers) whe
 | `app`, `sid`, `request`, `redirect` | The app, what it calls the session, its sign-in request, and where that leads |
 | `secret`, `key` | The short name of a machine's, as in the logs |
 | `client`, `agent` | The address it came from, or with `times` maybe only its IPv6 network, and what the program there calls itself. For a token, that's the app's own server |
-| `peer` | Another server, or the one at the other end of a join |
+| `peer` | Another server: the one that [this was learned from](#look-at-every-server), that it's about or that asked for it, or the one at the other end of a join |
 | `purpose`, `reason` | What a passkey, line or link was for, and why something was refused, as in [`symbolon_app_refusals_total`](deployment.md#what-is-really-used), or ended: `idle` |
 | `target` | The session, device, passkey or person that it was done to, or the server of a join. One that was only asked for isn't there, since it can be made up |
 | `change`, `was`, `is` | Names the change of an account, and what differs before and after. An `account_saved` or `account_removed` with neither `was` nor `is` changed nothing here: the server had the line already, maybe from another server, or the account was like that, or gone, already. `person_unblocked` and `passkey_added` never have them, and may also be of a line brought again, which changes nothing |
@@ -145,15 +147,16 @@ that proved itself, whoever brings a signed `line` or a `link` that works, a `st
 | `logout_taken`, `logout_missed` | An app was told that a session ended, or never took it | | app |
 | `change_asked` | A change of an account, a passkey or a link was asked for | | session, admin, link |
 | `change_canceled` | It was withdrawn | | session, admin |
-| `line_used` | A signed line was entered | | line |
+| `line_used` | A signed line was entered, or with `peer` [learned from that server](#look-at-every-server) | | line, server |
 | `line_refused` | One wasn't, since it was used before, or isn't for now or here | | line, stranger |
 | `line_malformed`, `approver_refused` | What came is no signed line, or someone who isn't the approver asked as if | | stranger |
 | `account_saved` | An account was approved | `token-claims-change` | line |
 | `account_removed` | | `account-purged` | line |
-| `person_blocked` | | `account-disabled` | admin |
+| `person_blocked` | With `peer`, that server said so | `account-disabled` | admin, server |
 | `person_unblocked` | | `account-enabled` | line |
 | `passkey_added` | | `credential-change` | line |
-| `passkey_removed`, `passkey_renamed` | | `credential-change` | passkey |
+| `passkey_removed` | With `peer`, that server said so | `credential-change` | passkey, server |
+| `passkey_renamed` | | `credential-change` | passkey |
 | `device_renamed` | The names of devices are for their owner alone, so they aren't here | | passkey |
 | `peer_refused` | As in [Monitoring](deployment.md#monitoring) | | server, stranger |
 | `peer_failed`, `peer_outdated` | The same | | server |
@@ -189,7 +192,7 @@ the room of another:
 **A limit belongs to whoever causes the event.** What an app does with someone's token, or whoever has that token, uses up limits of that app with that person: 10 in place of 30, and 50 in place of 500, for all of its events together. An app that
 signs in someone without a page counts as the app too, also if it needn't push its requests and something else sent the browser. And what an app that proved itself does about nobody, such as asking about a token that has ended, uses up limits of that app alone. These have limits of their own too, just as small:
 
-- another server
+- another server, also for [what's learned from it](#look-at-every-server)
 - whoever has a link that works
 - whoever brings a signed line, since anyone can. Each time that one saves an account differently or removes it is always listed all the same, also if the same change was made before. An unblock like one before it that day may only be counted, also if it's newly signed. If a server has the line already, that changes nothing
 - whoever has a copy of something that was used before, or that lacks its key: a code, a token, a proof, or what an app or machine proves itself with
@@ -212,6 +215,7 @@ A flood hides only what the same person or the same app with that person does, o
 | Whoever has a passkey | Which session and device did what that person had already done that day. Another app, account, passkey, network or browser still shows | About 125 sign-ins that day, each with an app and signing out. 500 of their entries are there |
 | An app, or whoever has a token of its | When, from where, with which program and by which request that app did the same thing again for the same person, or for nobody. Not what another app did, nor what the person did themselves | 10 times that day |
 | | Which of the person's sessions that app did it for | 50 sessions that day |
+| Another server | Which changes, blocks or removals of a person it told this one of, after the first of each kind that day. Not what's learned from a third, nor what was done here | 10 times that day |
 | Whoever has a signed line, or a copy of something that was used or lacks its key | When, from where and with which program such a one was brought again. Not what was approved, nor what the app, the machine or the person did | 10 times that day |
 
 **Nobody can fill it quickly.** If someone does all that they can every day, room for 500,000 lasts for:

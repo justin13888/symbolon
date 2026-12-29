@@ -154,11 +154,28 @@ func (s *Store) Trust(ctx context.Context, key facts.Key, audience string) error
 	return s.Learn(ctx, nil, nil) // notices what something else wrote
 }
 
-// Learn adds what another server knows. The caller has checked the lines.
+// Learn is Take for a caller that needn't know what was new.
 func (s *Store) Learn(ctx context.Context, lines []facts.Line, refusals []facts.Refusal) error {
-	return s.change(ctx, func(_ *sql.Tx, set *facts.Set, held facts.State) ([]facts.Refusal, error) {
-		return set.Learn(lines, refusals, held), nil
+	_, err := s.Take(ctx, lines, refusals)
+	return err
+}
+
+// Take adds what another server knows, and returns what was new here and counts. The caller has checked the lines.
+func (s *Store) Take(ctx context.Context, lines []facts.Line, refusals []facts.Refusal) (fresh facts.Set, err error) {
+	err = s.change(ctx, func(_ *sql.Tx, set *facts.Set, held facts.State) ([]facts.Refusal, error) {
+		had := map[string]bool{}
+		for _, l := range set.Lines {
+			had[l.ID] = true
+		}
+		fresh.Refusals = set.Learn(lines, refusals, held)
+		for _, l := range set.Lines { // which has none that a later one replaced
+			if !had[l.ID] {
+				fresh.Lines = append(fresh.Lines, l)
+			}
+		}
+		return fresh.Refusals, nil
 	})
+	return fresh, err
 }
 
 // Keep stores lines of later versions that another server knows, as far as there's room. The caller has checked their signatures.

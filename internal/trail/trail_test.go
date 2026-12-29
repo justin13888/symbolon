@@ -429,7 +429,12 @@ func caused(who, event, person string) Entry {
 	case "machine":
 		e.Person, e.Session, e.App, e.Secret = "3", "", "0", "secret"
 	case "server":
-		if e.Session, e.Peer = "", who; event != "session_ended" {
+		e.Session, e.Peer = "", who
+		switch event {
+		case "line_used":
+			e.Change = "change"
+		case "person_blocked", "passkey_removed", "session_ended":
+		default:
 			e.Person = ""
 		}
 	case "line":
@@ -543,6 +548,33 @@ func TestApprovedShows(t *testing.T) {
 	}
 }
 
+// A server tells this one of ever more blocks and changes, of the same person and with the change's own name. After a few they're only counted, and what is
+// done here, or learned from another one, is listed all the same.
+func TestLearnedIsBounded(t *testing.T) {
+	var l Log
+	listed := 0
+	for i := range 10 * made {
+		for _, event := range []string{"person_blocked", "line_used"} {
+			e := caused("server 1", event, "1")
+			e.Change = fmt.Sprint(i)
+			if l.Add(e) == e.ID {
+				listed++
+			}
+		}
+	}
+	if listed < 2 || listed > few+2 {
+		t.Errorf("%d are listed", listed)
+	}
+	for _, who := range []string{"line", "server 2"} {
+		if e := caused(who, "line_used", "1"); l.Add(e) != e.ID {
+			t.Errorf("what's by a %s is only counted", who)
+		}
+	}
+	if e := caused("admin", "person_blocked", "1"); l.Add(e) != e.ID {
+		t.Error("a block that's made here is only counted")
+	}
+}
+
 // Whoever has a session or the passkey can also have each app that they open do all that it can, and what a copy of its tokens can. That's five
 // apps here.
 var (
@@ -597,6 +629,7 @@ var kinds = map[string]struct{ apps, purposes, reasons []string }{
 	"app token_used":              {apps: apps},
 	"app app_request_refused":     {reasons: provenReasons},
 	"copy app_request_refused":    {reasons: provenReasons},
+	"server line_used":            {purposes: []string{"set-account", "remove-account", "add-passkey", "start-over", "unblock", "baseline"}},
 	"machine app_opened":          {apps: apps},
 	"machine app_refused":         {apps: apps},
 	"machine app_request_refused": {apps: apps, reasons: provenReasons},
