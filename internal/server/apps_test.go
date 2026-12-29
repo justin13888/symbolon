@@ -498,6 +498,22 @@ func TestSilentAfterTheAppLostItsToken(t *testing.T) {
 				t.Fatal("the token still works")
 			}
 		},
+		"its refresh token is used twice": func(t *testing.T, code string) {
+			first := s.token(t, testkit.Secret, "code", code)
+			refresh := func() tokens {
+				return s.token(t, testkit.Secret, "grant_type", "refresh_token", "refresh_token", first.Refresh)
+			}
+			second := refresh()
+			if status, _ := s.userinfo(t, second.Access); status != http.StatusOK {
+				t.Fatalf("the new token: %d", status)
+			}
+			if again := refresh(); again.Error != "invalid_grant" {
+				t.Fatalf("the refresh token again: %+v", again)
+			}
+			if status, _ := s.userinfo(t, second.Access); status == http.StatusOK {
+				t.Fatal("the new token still works")
+			}
+		},
 	} {
 		for name, tt := range map[string]struct {
 			older []opening
