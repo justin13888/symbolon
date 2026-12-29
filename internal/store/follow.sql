@@ -1,0 +1,35 @@
+-- What the other servers say of their audit trails. This server's own is in another table, so nothing that one of them sends can touch it.
+--
+-- `place` is the trail.End of what this server has of a peer's, `said` the newest message without entries, and `heard` when that came. `copied`
+-- is 1 while the peer sends its entries too. `newest` is the time of the last copy, and `size` what all of them take.
+CREATE TABLE followed (
+  peer   TEXT PRIMARY KEY,
+  place  TEXT NOT NULL,
+  said   TEXT NOT NULL,
+  heard  INTEGER NOT NULL,
+  copied INTEGER NOT NULL,
+  newest INTEGER NOT NULL DEFAULT 0,
+  size   INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+-- The entries, as they came. If a peer writes one again, both stay.
+CREATE TABLE copies (
+  id     INTEGER PRIMARY KEY,
+  peer   TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  hash   BLOB NOT NULL,
+  time   INTEGER NOT NULL,
+  text   TEXT NOT NULL,
+  UNIQUE (peer, number, hash)
+) STRICT;
+CREATE INDEX copies_time ON copies (time);
+CREATE TRIGGER copies_stay BEFORE UPDATE ON copies BEGIN
+  SELECT raise(ABORT, 'copies are only added');
+END;
+-- 200 is about what a row takes beside its text.
+CREATE TRIGGER copies_grow AFTER INSERT ON copies BEGIN
+  UPDATE followed SET size = size + length(NEW.text) + 200, newest = NEW.time WHERE peer = NEW.peer;
+END;
+CREATE TRIGGER copies_shrink AFTER DELETE ON copies BEGIN
+  UPDATE followed SET size = size - length(OLD.text) - 200 WHERE peer = OLD.peer;
+END;

@@ -31,7 +31,7 @@ func (s *site) trail(t *testing.T, from int64) (all []trail.Entry) {
 	t.Helper()
 	s.Server.write(t.Context(), true)
 	var c trail.Check
-	end, err := s.store.Trail(t.Context(), func(text string) error {
+	end, _, err := s.store.Trail(t.Context(), "", func(text string) error {
 		e, bad := c.Next(text)
 		if bad != "" {
 			t.Error(bad)
@@ -89,7 +89,7 @@ func (s *Server) causes(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.write(context.Background(), true)
-	_, _ = s.store.Trail(context.Background(), func(one string) error { // some tests break the database
+	_, _, _ = s.store.Trail(context.Background(), "", func(one string) error { // some tests break the database
 		var e trail.Entry
 		if err := json.Unmarshal([]byte(one), &e); err != nil || e.Times > 0 { // which has only what they have in common
 			return err
@@ -1044,7 +1044,7 @@ func TestTrailHoldsNoSecret(t *testing.T) {
 
 	s.Server.write(t.Context(), true)
 	seen, text := 0, ""
-	if _, err := s.store.Trail(t.Context(), func(one string) error {
+	if _, _, err := s.store.Trail(t.Context(), "", func(one string) error {
 		seen++
 		text += one
 		return nil
@@ -1354,7 +1354,7 @@ func TestTrailBesideTheRealThing(t *testing.T) {
 		}
 		defer db.Close() //nolint:errcheck // a test
 		var c trail.Check
-		end, err := db.Trail(t.Context(), func(text string) error {
+		end, _, err := db.Trail(t.Context(), "", func(text string) error {
 			e, bad := c.Next(text)
 			if all = append(all, e); bad != "" {
 				t.Error(bad)

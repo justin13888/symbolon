@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite" // the database driver
@@ -50,7 +51,7 @@ const (
 
 // migrations are applied in order. The first is the schema of 0.6 and makes a new database, with as many steps as oldest. Only ever append, and
 // only ever add to the schema. TestStepsAreUnchanged pins each. One that an older version can't live with also sets metaOldest.
-var migrations = steps("schema", "later", "says", "machines", "logouts", "devices", "machinekeys", "joins", "audit")
+var migrations = steps("schema", "later", "says", "machines", "logouts", "devices", "machinekeys", "joins", "audit", "follow")
 
 // files has each step, by name.
 //
@@ -81,6 +82,8 @@ type Store struct {
 	requests, prompts, machines turns
 
 	key string // names the line key, once Trust has set it
+
+	wrong atomic.Bool // what Inspect last said
 }
 
 // turns lets a few wait, and turns the rest away.

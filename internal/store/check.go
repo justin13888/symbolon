@@ -38,7 +38,7 @@ const metaOldest = "oldest"
 var releases = []struct {
 	steps int
 	name  string
-}{{7, "0.6"}, {14, "0.7.0-rc.2"}, {15, "0.7"}}
+}{{7, "0.6"}, {14, "0.7.0-rc.2"}, {16, "0.7"}}
 
 // look returns how many steps the database at path has had, or 0 for a new one. It writes nothing, and fails for a database that this
 // version must leave alone.

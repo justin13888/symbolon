@@ -115,7 +115,7 @@ func (c *audit) stored(do func(string) error) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	end, err := db.Trail(ctx, do)
+	end, _, err := db.Trail(ctx, "", do)
 	return end, errors.Join(err, db.Close())
 }
 

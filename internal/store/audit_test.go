@@ -29,7 +29,7 @@ func happened(count int, ago time.Duration) (all []trail.Entry) {
 func wrong(t *testing.T, s *Store) (all []trail.Entry, wrong []string) {
 	t.Helper()
 	var c trail.Check
-	end, err := s.Trail(t.Context(), func(text string) error {
+	end, _, err := s.Trail(t.Context(), "", func(text string) error {
 		e, bad := c.Next(text)
 		if all = append(all, e); bad != "" {
 			wrong = append(wrong, bad)
@@ -209,7 +209,7 @@ func TestOlderVersionIsNoted(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "test.db")
 	db := must[*sql.DB](t)(connect(path, "rwc"))
-	run(t, db, strings.Join(migrations[:len(migrations)-1], ";")+"; INSERT INTO meta (key, value) VALUES ('written', 'x'); PRAGMA user_version = 14")
+	run(t, db, strings.Join(migrations[:len(migrations)-2], ";")+"; INSERT INTO meta (key, value) VALUES ('written', 'x'); PRAGMA user_version = 14")
 	check(t, db.Close(), nil)
 	s = openAt(t, path)
 	noted("before the upgrade")

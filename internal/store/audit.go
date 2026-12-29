@@ -164,19 +164,28 @@ func (s *Store) Noted(ctx context.Context) (all []trail.Entry, err error) {
 	return all, err
 }
 
-// Trail gives each entry's text to do, from the oldest on, and returns the trail.End that they must have.
-func (s *Store) Trail(ctx context.Context, do func(text string) error) (end string, err error) {
+// Trail gives each entry's text to do, from the oldest on, and returns the trail.End that they must have. For a peer it does the same with what
+// this server has of that one's trail, as it came, and returns what the peer signed last too, with the signature in the next line.
+func (s *Store) Trail(ctx context.Context, peer string, do func(text string) error) (end, said string, err error) {
+	from := "SELECT text FROM trail WHERE ?1 = '' ORDER BY number"
+	if peer != "" {
+		from = "SELECT text FROM copies WHERE peer = ?1 ORDER BY id"
+	}
 	err = s.view(ctx, func(tx *sql.Tx) error {
-		if end, err = get(ctx, tx, metaTrail); err != nil {
+		at, err := follows(ctx, tx, peer)
+		if end, said = at.place, at.said; peer == "" && err == nil {
+			end, err = get(ctx, tx, metaTrail)
+		}
+		if err != nil {
 			return err
 		}
-		_, err := query(ctx, tx, func(rows *sql.Rows, _ *struct{}) error {
+		_, err = query(ctx, tx, func(rows *sql.Rows, _ *struct{}) error {
 			var text string
 			return errors.Join(rows.Scan(&text), do(text))
-		}, "SELECT text FROM trail ORDER BY number")
+		}, from, peer)
 		return err
 	})
-	return end, err
+	return end, said, err
 }
 
 // TrailSize returns how many entries the trail has.

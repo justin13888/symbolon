@@ -1,0 +1,165 @@
+package store
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"fmt"
+	"time"
+
+	"github.com/justin13888/symbolon/internal/trail"
+)
+
+// delay is how long after it happened an entry may be written, since what's counted waits for a day, and how far two clocks may differ.
+const delay = 25 * time.Hour
+
+// State returns what this server can say of its own trail to a peer that has it up to a number, with as many of the entries after that as fit in
+// so many bytes.
+func (s *Store) State(ctx context.Context, has, room int64) (m trail.Message, err error) {
+	err = s.view(ctx, func(tx *sql.Tx) error {
+		end, err := span(ctx, tx)
+		if err != nil {
+			return err
+		}
+		m.Wrong, m.Has, m.First, m.Last, m.End = s.wrong.Load(), has, end.first, end.last, trail.End(end.last, end.hash)
+		m.Hash = end.hash
+		if has != end.last { // it may be gone, but the next one still names it
+			if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(text ->> 'before'), '') FROM trail WHERE number = ? + 1", has).Scan(&m.Hash); err != nil {
+				return err
+			}
+		}
+		there, err := query(ctx, tx, scanText, "SELECT text FROM trail WHERE number = ?", has)
+		if err != nil {
+			return err
+		}
+		if len(there) > 0 {
+			m.Hash = trail.Hash(there[0])
+		}
+		var last int64
+		m.Texts, err = query(ctx, tx, func(rows *sql.Rows, text *string) error { return rows.Scan(&last, text) },
+			`SELECT number, text FROM (SELECT number, text, sum(length(text) + 1) OVER (ORDER BY number) AS size FROM trail
+				WHERE number > ?1 AND number <= (SELECT min(number) FROM trail WHERE number > ?1) + ?2) WHERE size <= ?3`, has, trail.MaxSent-1, room)
+		if len(m.Texts) > 0 {
+			m.End = trail.End(last, trail.Hash(m.Texts[len(m.Texts)-1]))
+		}
+		return err
+	})
+	return m, err
+}
+
+// followed is what's known of a peer's trail.
+type followed struct {
+	place, said         string
+	copied              bool
+	heard, newest, size int64
+}
+
+// follows returns that, or nothing yet.
+func follows(ctx context.Context, db queryer, peer string) (at followed, err error) {
+	_, err = query(ctx, db, func(rows *sql.Rows, _ *struct{}) error {
+		return rows.Scan(&at.place, &at.said, &at.heard, &at.copied, &at.newest, &at.size)
+	}, "SELECT place, said, heard, copied, newest, size FROM followed WHERE peer = ?", peer)
+	return at, err
+}
+
+// Followed returns the last number that this server has of a peer's trail, and when it last heard of that, or 0 if never.
+func (s *Store) Followed(ctx context.Context, peer string) (number, heard int64, err error) {
+	at, err := follows(ctx, s.read, peer)
+	number, _ = trail.Parse(at.place)
+	return number, at.heard, err
+}
+
+// Follow keeps what a peer said of its trail, once its signature was checked. It returns the End that this server had, and why the trail isn't the
+// same any more, as in docs/trail.md, or nothing. full means that entries were left out: those of one peer may take room bytes. What's older
+// than keep isn't stored either. Entries that no longer come count as withheld after patience, since a process that isn't told to send them may
+// run beside one that is.
+func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room int64, keep, patience time.Duration) (was, reason string, full bool, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		at, err := follows(ctx, tx, peer)
+		number, last := trail.Parse(at.place)
+		if err != nil || number != m.Has {
+			return err // two processes sent at once, so this one says nothing new
+		}
+		end, _ := trail.Parse(m.End)
+		silent := time.Duration(now()-at.heard) * time.Millisecond
+		withheld := at.copied && len(m.Texts) == 0 && end > number
+		if withheld && last == m.Hash && silent < patience {
+			return nil
+		}
+		before, _ := trail.ReadMessage(at.said) // or none
+		again := number > 0 && last != m.Hash && (!m.Expired() || end <= number)
+		kept := time.Duration(min(m.Keep, cmp.Or(before.Keep, m.Keep))) * time.Second
+		switch {
+		case again && end < number:
+			reason = "went_back"
+		case again && m.Hash != "":
+			reason = "rewritten"
+		case again, number > 0 && m.Expired() && m.First-1 > before.Last && silent < kept-delay: // nothing that came since can have expired
+			reason = "missing"
+		case number > 0 && m.Expired():
+			reason = Expired
+		case !m.Whole || m.Wrong && !before.Wrong:
+			reason = "broken"
+		case withheld:
+			reason = "withheld"
+		}
+		was = at.place
+		at.place, at.copied = m.End, len(m.Texts) > 0 || at.copied && !withheld
+		if again && at.copied { // it sends everything again, so that what's different is there too
+			at.place, m.Texts = "", nil
+		}
+		at.said, at.heard = m.Signed+"\n"+m.Signature, now()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO followed (peer, place, said, heard, copied) VALUES (?1, ?2, ?3, ?4, ?5)
+			ON CONFLICT (peer) DO UPDATE SET place = ?2, said = ?3, heard = ?4, copied = ?5`, peer, at.place, at.said, at.heard, at.copied); err != nil {
+			return err
+		}
+		for i, text := range m.Texts {
+			at.newest = max(at.newest, min(m.Entries[i].Time.UnixMilli(), now())) // so that they expire in order
+			if at.newest < now()-keep.Milliseconds() {
+				continue
+			}
+			size := int64(len(text)) + 200 // as the triggers count it
+			if full = at.size+size > room; full {
+				break
+			}
+			added, err := tx.ExecContext(ctx, "INSERT INTO copies (peer, number, hash, time, text) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+				peer, m.Entries[i].Number, hash(text), at.newest, text)
+			if err != nil {
+				return err
+			}
+			count, _ := added.RowsAffected() // SQLite always knows
+			at.size += count * size
+		}
+		return nil
+	})
+	return was, reason, full, err
+}
+
+// Expired is the reason for entries that are gone, which is no alarm: this server was away for longer than the peer keeps them, or so that says.
+const Expired = "expired"
+
+// Forget deletes copies from before the time, a thousand at once, so that nothing else waits long.
+func (s *Store) Forget(ctx context.Context, before time.Time) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM copies WHERE id IN (SELECT id FROM copies WHERE time < ? ORDER BY time, id LIMIT 1000)", before.UnixMilli())
+	return err
+}
+
+// Inspect checks this server's own trail, which takes seconds if that's long. Once it has found anything wrong, State says so to the others.
+func (s *Store) Inspect(ctx context.Context) error {
+	var c trail.Check
+	var wrong []string
+	end, _, err := s.Trail(ctx, "", func(text string) error {
+		if _, bad := c.Next(text); bad != "" {
+			wrong = append(wrong[:0], bad)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	wrong = append(wrong, c.Finish(end)...)
+	if s.wrong.Store(len(wrong) > 0); len(wrong) > 0 {
+		return fmt.Errorf("this server's audit trail isn't what was written: %s", wrong[0])
+	}
+	return nil
+}
