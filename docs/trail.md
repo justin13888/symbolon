@@ -28,18 +28,24 @@ checked if it was printed without a filter: its last line says where it must end
 | An unlocked device was stolen | End its sessions, then `--device` and `--since` the theft. Apps that go on by themselves show as `token_renewed` and `token_used`, whose `last` is there once the session has ended, or within a day |
 | A cookie was copied | `--session`: one session then has two addresses in `client`, or two browsers in `agent` |
 | Someone tries to get in | `sign_in_failed` has the `reason`, and `app_refused` who has no access to the app. A `passkey_asked` with nothing after it was abandoned |
-| Someone changed things with a stolen session | `--session`, for the `change` of each `change_asked`. Where the signed line for it was entered, `line_used` has the same `change`, and no session. If this trail has none, [look at the other servers](#look-at-every-server) before you say that nobody approved it |
+| Someone changed things with a stolen session | `--session`, for each `change_asked`. Its approval is a `line_used` without a session, with the same `change`, or for a new passkey the same `target`. A link, with `purpose` `invite`, needs none. The passkey made with it does, and is another `change_asked` for that `person`, without a session. If this trail has no approval, [look at every server](#look-at-every-server) before you say that there was none |
 | An app's log shows something odd | `--session` with its `sid`. `app_opened` there has the session, the device and the passkey |
 
 ### Look at every server
 
 A trail has only what happened at its own server, and so has the history in the portal. So one trail can't show that nobody approved a change:
 
-- **A signed line** is in the trail of each server where it was entered, as `line_used`. What it did is there too, such as `account_saved`, `account_removed` or `person_unblocked`, unless that server was waiting for a baseline.
+- **A signed line** is in the trail of each server where it was entered, as `line_used`. What it did follows, such as `account_saved`, `account_removed` or `person_unblocked`, unless that server was waiting for a baseline: then it's missing, though blocks were lifted at once. A `start-over` only has `passkey_added`, but also ends the person's other passkeys and lifts their blocks.
+- **A baseline** can add, change or remove any account or passkey, and give effect to lines from while the server waited. But for the sessions that this ended, it only leaves a `line_used` with `purpose` `baseline`. That has no `person`, `was` or `is`, and no `change_asked` has its `change`.
 - **A block or a removed passkey** is only in the trail of the server where someone did it, as `person_blocked` or `passkey_removed`.
 - **A server that learns any of these from another server** does the same, but has no entry that says so. It only has a `session_closed` for each session that this ended, without the reason.
 
-Run `symbolon audit` for each server, and look for the same `change` or `person`. If it's in none of them, it may still have happened in [a gap](#beside-an-older-version), or while a trail [took no more](#how-much-is-kept), or a server's owner wrote its trail again.
+Run `symbolon audit` for each server, and look for the same `change`, `target` or `person`, and for any baseline, which `--account` leaves out. If there's nothing, it may still have happened:
+
+- longer ago than the year that [entries stay](#how-much-is-kept), or while a full trail took no more
+- in the last second before a crash, or in a flood a few more: a `server_started` without a `server_stopped` before it
+- in [a gap](#beside-an-older-version), while an older version ran
+- by the hand of a server's owner, who can change its database and write its trail again
 
 ## What an entry has
 
