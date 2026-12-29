@@ -1,8 +1,8 @@
 -- What the other servers say of their audit trails. This server's own is in another table, so nothing that one of them sends can touch it.
 --
 -- `place` is the trail.End of what this server has of a peer's, `said` the newest message without entries, and `heard` when that came. `copied`
--- is 1 while the peer sends its entries too. `newest` is when the last entry
--- that it sent since it was at the start had happened, and `size` what the copies take.
+-- is 1 while the peer sends its entries too. `newest` is when the last entry that it sent since it was at the start had happened, and `size`
+-- what the copies take.
 CREATE TABLE followed (
   peer   TEXT PRIMARY KEY,
   place  TEXT NOT NULL,
@@ -12,6 +12,14 @@ CREATE TABLE followed (
   newest INTEGER NOT NULL DEFAULT 0,
   size   INTEGER NOT NULL DEFAULT 0
 ) STRICT;
+
+-- A peer had written no entry with this number or a later one before this time. So nobody can say too early that those have expired.
+CREATE TABLE marks (
+  peer   TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  time   INTEGER NOT NULL,
+  PRIMARY KEY (peer, number)
+) STRICT, WITHOUT ROWID;
 
 -- What a peer signed before and after each time that its trail wasn't the same any more, as in `said`. The two contradict each other.
 CREATE TABLE disputed (

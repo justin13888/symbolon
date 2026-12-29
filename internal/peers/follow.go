@@ -79,16 +79,16 @@ func (p *Peers) follow(ctx context.Context, from *peer, body []byte) ([]byte, er
 		return nil, errMessage
 	}
 	limits := p.config.Trail
-	was, reason, full, err := p.store.Follow(ctx, from.Name(), m, limits.Entries*maxCopy, time.Duration(limits.Keep), silence/2)
+	was, reasons, full, err := p.store.Follow(ctx, from.Name(), m, limits.Entries*maxCopy, time.Duration(limits.Keep), silence/2)
 	if err != nil {
 		return nil, err
 	}
 	if full {
 		p.events.Record(ctx, telemetry.PeerTrailFull, "peer", from.Name())
 	}
-	if reason != "" {
+	for _, reason := range reasons {
 		note := p.events.Record
-		if reason == store.Expired {
+		if reason == store.Expired || reason == store.KeepsLess {
 			note = p.events.Trace
 		}
 		note(ctx, telemetry.PeerTrailChanged, "peer", from.Name(), "reason", reason, "was", was, "is", m.End)

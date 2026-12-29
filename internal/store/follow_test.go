@@ -1,7 +1,9 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -51,13 +53,11 @@ func (f *follower) hear(t *testing.T, from *Store) (reasons []string) {
 	t.Helper()
 	for range 10 {
 		m := f.ask(t, from)
-		_, reason, full, err := f.Follow(t.Context(), "one", m, plenty, year, patience)
+		_, why, full, err := f.Follow(t.Context(), "one", m, plenty, year, patience)
 		if check(t, err, nil); full {
 			t.Error("it's full")
 		}
-		if reason != "" {
-			reasons = append(reasons, reason)
-		}
+		reasons = append(reasons, why...)
 		if has, _, _ := f.Followed(t.Context(), "one"); has == m.Last {
 			return reasons
 		}
@@ -90,7 +90,7 @@ func both(t *testing.T, do func(t *testing.T, f *follower)) {
 // later pretends that this server last heard of the other one so long ago.
 func (f *follower) later(t *testing.T, by time.Duration) {
 	t.Helper()
-	run(t, f.db, fmt.Sprintf("UPDATE followed SET heard = heard - %d", by.Milliseconds()))
+	run(t, f.db, fmt.Sprintf("UPDATE followed SET heard = heard - %d, newest = newest - %[1]d; UPDATE marks SET time = time - %[1]d", by.Milliseconds()))
 }
 
 // rewrite writes a trail that nothing is wrong with by itself, with so many entries. That's what a thief would do.
@@ -155,7 +155,7 @@ func TestOthersNoticeTampering(t *testing.T) {
 					if more > 0 && c.later != "" {
 						want = c.later
 					}
-					if got := f.hear(t, s); len(got) == 0 || got[0] != want {
+					if got := f.hear(t, s); !slices.Contains(got, want) {
 						t.Errorf("got %q, not %s", got, want)
 					}
 					if f.trusted && !slices.Equal(f.copies(t)[:5], []int64{1, 2, 3, 4, 5}) {
@@ -168,6 +168,74 @@ func TestOthersNoticeTampering(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// TestExpiredTooEarly has a server lose its oldest entries, and say that they expired. This one notices, also if it had followed them long
+// ago. Without copies it only knows that an entry was written after the message before it, which is a day here.
+func TestExpiredTooEarly(t *testing.T) {
+	const day = 24 * time.Hour
+	both(t, func(t *testing.T, f *follower) {
+		s, ctx := open(t), t.Context()
+		f.hear(t, s)
+		for range 400 { // days, each with an entry that's heard of
+			must[int](t)(s.Record(ctx, happened(1, 0), 10000))
+			if got := f.hear(t, s); len(got) > 0 {
+				t.Fatalf("nothing was changed: %q", got)
+			}
+			run(t, f.db, fmt.Sprintf("DROP TRIGGER IF EXISTS copies_stay; UPDATE copies SET time = time - %d", day.Milliseconds()))
+			f.later(t, day)
+		}
+		run(t, f.db, fmt.Sprintf("INSERT OR REPLACE INTO marks (peer, number, time) VALUES ('one', 36, %d)", now()+day.Milliseconds())) // by a clock that was ahead
+		for _, c := range []struct {
+			upTo int64
+			want []string
+		}{{36, nil}, {38, []string{"missing"}}, {39, []string{"missing"}}, {399, []string{"missing"}}} {
+			run(t, s.db, fmt.Sprintf("DELETE FROM trail WHERE number <= %d", c.upTo))
+			if got := f.hear(t, s); !slices.Equal(got, c.want) {
+				t.Errorf("up to %d: got %q, not %q", c.upTo, got, c.want)
+			}
+		}
+	})
+}
+
+// TestEntriesTellTheirAge has a server send entries from before this one first heard of its trail, and then lose them.
+func TestEntriesTellTheirAge(t *testing.T) {
+	for upTo, want := range map[int][]string{5: nil, 6: {"missing"}, 9: {"missing"}} {
+		s, f := open(t), &follower{open(t), true, year}
+		wrote(t, s, 5, 366*24*time.Hour, 100)
+		wrote(t, s, 5, 300*24*time.Hour, 100)
+		must[int](t)(s.Record(t.Context(), happened(5, 0), 100))
+		f.hear(t, s)
+		run(t, s.db, fmt.Sprintf("DELETE FROM trail WHERE number <= %d", upTo))
+		if got := f.hear(t, s); !slices.Equal(got, want) {
+			t.Errorf("up to %d: got %q", upTo, got)
+		}
+	}
+}
+
+// TestMarksAreBounded has a server say whatever fills this one's marks. An honest one that's never quiet needs a thousand for as long as it keeps.
+func TestMarksAreBounded(t *testing.T) {
+	const day = 24 * 3600 * 1000
+	s, at := open(t), now()-3*year.Milliseconds()
+	count := func(peer string) (all int, oldest int64) {
+		t.Helper()
+		check(t, s.db.QueryRowContext(t.Context(), "SELECT count(*), min(time) FROM marks WHERE peer = ?", peer).Scan(&all, &oldest), nil)
+		return all, oldest
+	}
+	check(t, s.tx(t.Context(), func(tx *sql.Tx) error {
+		for i := range int64(5000) {
+			if err := errors.Join(mark(t.Context(), tx, "honest", i, at+i*year.Milliseconds()/2500, int64(year.Seconds())), mark(t.Context(), tx, "hostile", i, at+i*day, -1)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}), nil)
+	if all, oldest := count("honest"); all > maxMarks || oldest > at+year.Milliseconds() {
+		t.Errorf("%d marks, the oldest %v after the first", all, time.Duration(oldest-at)*time.Millisecond)
+	}
+	if all, _ := count("hostile"); all > maxMarks {
+		t.Errorf("a hostile one has %d", all)
 	}
 }
 
@@ -206,11 +274,14 @@ func TestHonestTrailRaisesNoAlarm(t *testing.T) {
 	both(t, func(t *testing.T, f *follower) {
 		s, ctx := open(t), t.Context()
 		quiet(t, f, s, "an empty one")
+		f.later(t, year)
 		must[int](t)(s.Record(ctx, happened(20, 300*24*time.Hour), 10000))
 		quiet(t, f, s, "the first")
 		must[int](t)(s.Record(ctx, happened(20, 200*24*time.Hour), 10000))
 		must[int](t)(s.Record(ctx, happened(2500, 0), 10000)) // more than one message has
 		quiet(t, f, s, "many")
+		f.later(t, 250*24*time.Hour) // when this one had heard of the first 40
+		run(t, s.db, "DROP TRIGGER trail_stays; UPDATE trail SET time = time - 1000 * 3600 * 24 * 370 WHERE number < 21")
 		check(t, s.Shorten(ctx, "", time.Now().Add(-250*24*time.Hour)), nil)
 		quiet(t, f, s, "some that it had have expired")
 
@@ -222,12 +293,14 @@ func TestHonestTrailRaisesNoAlarm(t *testing.T) {
 		f.later(t, 390*24*time.Hour)
 		quiet(t, f, s, "it was away", Expired)
 
-		// The other one is told to keep less, while this one has all or lacks only what's new.
+		// The other one is told to keep less, and says so before anything goes.
 		run(t, s.db, "UPDATE trail SET time = time - 1000 * 3600 * 100")
+		f.later(t, 100*time.Hour)
 		must[int](t)(s.Record(ctx, happened(1, 0), 10000))
-		check(t, s.Shorten(ctx, "", time.Now().Add(-48*time.Hour)), nil)
 		f.keep = 48 * time.Hour
-		quiet(t, f, s, "it keeps less")
+		quiet(t, f, s, "it keeps less", KeepsLess)
+		check(t, s.Shorten(ctx, "", time.Now().Add(-48*time.Hour)), nil)
+		quiet(t, f, s, "so some are gone")
 		f.keep = year
 		quiet(t, f, s, "and more")
 
@@ -235,8 +308,8 @@ func TestHonestTrailRaisesNoAlarm(t *testing.T) {
 		must[int](t)(s.Record(ctx, happened(5, -time.Hour), 10000)) // by a clock that's ahead
 		m := f.ask(t, s)
 		for i := range 2 {
-			if was, reason, _, err := f.Follow(ctx, "one", m, plenty, year, patience); err != nil || reason != "" || (was == "") != (i == 1) {
-				t.Errorf("the same twice: %q, %v", reason, err)
+			if was, reasons, _, err := f.Follow(ctx, "one", m, plenty, year, patience); err != nil || len(reasons) > 0 || (was == "") != (i == 1) {
+				t.Errorf("the same twice: %q, %v", reasons, err)
 			}
 		}
 		quiet(t, f, s, "after that")
@@ -250,9 +323,9 @@ func TestExpiryAfterAnAlarm(t *testing.T) {
 	must[int](t)(s.Record(t.Context(), happened(5, 0), 100))
 	f.hear(t, s)
 	run(t, s.db, "DELETE FROM trail WHERE number = 10; DELETE FROM meta WHERE key = 'trail'")
-	_, reason, _, err := f.Follow(t.Context(), "one", f.ask(t, s), plenty, year, patience)
-	if check(t, err, nil); reason != "went_back" {
-		t.Fatalf("got %q", reason)
+	_, reasons, _, err := f.Follow(t.Context(), "one", f.ask(t, s), plenty, year, patience)
+	if check(t, err, nil); !slices.Equal(reasons, []string{"went_back"}) {
+		t.Fatalf("got %q", reasons)
 	}
 	check(t, s.Shorten(t.Context(), "", time.Now().Add(-year)), nil)
 	if got := f.hear(t, s); !slices.Equal(got, []string{Expired}) {
@@ -266,9 +339,9 @@ func TestBacklogExpires(t *testing.T) {
 		s, f := open(t), &follower{open(t), true, year}
 		wrote(t, s, 1500, age, 10000)
 		m := f.ask(t, s)
-		_, reason, _, err := f.Follow(t.Context(), "one", m, plenty, 2*year, patience)
-		if check(t, err, nil); reason != "" || len(m.Texts) != trail.MaxSent {
-			t.Fatalf("%d entries, and %q", len(m.Texts), reason)
+		_, reasons, _, err := f.Follow(t.Context(), "one", m, plenty, 2*year, patience)
+		if check(t, err, nil); len(reasons) > 0 || len(m.Texts) != trail.MaxSent {
+			t.Fatalf("%d entries, and %q", len(m.Texts), reasons)
 		}
 		must[int](t)(s.Record(t.Context(), happened(1, 0), 10000))
 		check(t, s.Shorten(t.Context(), "", time.Now().Add(-age+25*time.Hour)), nil)
@@ -296,6 +369,7 @@ func TestEveryStatement(t *testing.T) {
 		return trail.ReadMessage(strings.Join(append([]string{string(must[[]byte](t)(json.Marshal(s))), "signature"}, texts...), "\n"))
 	}
 	honest, alarms := 0, 0
+	var marked time.Duration // ago
 	try := func(had int, away, age time.Duration, s trail.Statement, sent []string, copies bool) {
 		m, err := message(s, sent...)
 		if err != nil {
@@ -309,13 +383,16 @@ func TestEveryStatement(t *testing.T) {
 		check(t, err, nil)
 		at.said = before.Signed + "\n" + before.Signature
 
-		// Whether an honest server can say this. Entries go once they're old enough, and nobody knows of those before the place how old they are.
+		// Whether an honest server can say this. Entries go once they're old enough, by whatever tells most of the newest that's gone.
 		first, last := int(s.First), int(s.Last)
-		written := age
-		if first-1 > had {
-			written = away
+		written := marked
+		if first > place {
+			written = min(written, age)
 		}
-		can := first >= oldest && last >= had && (first <= place+1 || written >= kept-time.Hour)
+		if first-1 > had {
+			written = min(written, away)
+		}
+		can := first >= oldest && last >= had && (first == oldest || written >= kept-time.Hour)
 		if first <= place+1 {
 			can = can && s.Hash == hash(ends[place])
 		} else {
@@ -329,9 +406,10 @@ func TestEveryStatement(t *testing.T) {
 		}
 		can = can && !s.Wrong
 		want := map[bool]string{true: "none", false: "an alarm"}[can]
-		reason := at.judge(m, now.UnixMilli())
-		if alarm := reason != "" && reason != Expired; alarm == can || can && (reason == Expired) != (first > place+1) {
-			t.Errorf("it had up to %d, %v ago, the newest from %v ago, copies: %v. %+v with %d entries: got %q, not %s", had, away, age, copies, s, len(sent), reason, want)
+		reasons := at.judge(m, now.Add(-marked).UnixMilli(), now.UnixMilli())
+		alarm := slices.ContainsFunc(reasons, func(r string) bool { return r != Expired && r != KeepsLess })
+		if alarm == can || can && slices.Contains(reasons, Expired) != (first > place+1) || slices.Contains(reasons, KeepsLess) != (s.Keep < before.Keep) {
+			t.Errorf("it had up to %d, %v ago, the newest from %v ago, a mark from %v ago, copies: %v. %+v with %d entries: got %q, not %s", had, away, age, marked, copies, s, len(sent), reasons, want)
 		}
 		if can {
 			honest++
@@ -339,7 +417,9 @@ func TestEveryStatement(t *testing.T) {
 			alarms++
 		}
 	}
-	for _, copies := range []bool{false, true} {
+	for i := range 4 {
+		copies := i < 2
+		marked = []time.Duration{40 * day, 25 * day}[i%2]
 		for _, had := range []int{place, 20} {
 			for _, away := range []time.Duration{time.Minute, 25 * day, kept - time.Hour/2} {
 				for _, age := range []time.Duration{away, 40 * day} {
@@ -394,9 +474,9 @@ func TestAlarmsAreNamed(t *testing.T) {
 	say := func(has int64, hash string, first, last int64, end string, wrong bool) string {
 		t.Helper()
 		text := string(must[[]byte](t)(json.Marshal(trail.Statement{Has: has, Hash: hash, First: first, Last: last, End: end, Wrong: wrong, Keep: 86400})))
-		_, reason, _, err := f.Follow(t.Context(), "one", must[trail.Message](t)(trail.ReadMessage(text+"\nsignature")), plenty, year, patience)
+		_, reasons, _, err := f.Follow(t.Context(), "one", must[trail.Message](t)(trail.ReadMessage(text+"\nsignature")), plenty, year, patience)
 		check(t, err, nil)
-		return reason
+		return strings.Join(reasons, " ")
 	}
 	a, b := trail.Hash("a"), trail.Hash("b")
 	for i, one := range []struct {
@@ -405,22 +485,20 @@ func TestAlarmsAreNamed(t *testing.T) {
 		{say(0, "", 1, 5, trail.End(5, a), false), ""},
 		{say(5, a, 1, 4, trail.End(4, b), false), "went_back"}, // D1: with the right hash
 		{say(4, b, 1, 4, trail.End(4, a), false), "rewritten"},
-		{say(4, "", 9, 9, trail.End(9, a), true), "missing"}, // and wrong
-		{say(9, a, 9, 9, trail.End(9, a), true), ""},         // known since that
+		{say(4, "", 9, 9, trail.End(9, a), true), "missing broken"},
+		{say(9, a, 9, 9, trail.End(9, a), true), ""}, // known since that
 		{say(9, a, 2, 9, trail.End(9, a), true), "went_back"},
-		{say(9, a, 9, 12, trail.End(3, a), true), "went_back"},
+		{say(9, a, 9, 12, trail.End(3, a), true), "went_back missing broken"},
 		{say(3, a, 9, 12, trail.End(12, a), true), ""},
 	} {
 		if one.got != one.want {
 			t.Errorf("message %d: got %q, not %q", i, one.got, one.want)
 		}
 	}
-	// What's both expired and broken is broken, and that's said again each day, since more may be wrong by then.
+	// That it's broken is said again each day, since more may be wrong by then.
 	f.later(t, 48*time.Hour)
-	for _, want := range []string{"broken", ""} {
-		if got := say(12, "", 20, 20, trail.End(20, a), true); want != "" && got != want {
-			t.Errorf("got %q, not %s", got, want)
-		}
+	if got := say(12, "", 20, 20, trail.End(20, a), true); got != "broken expired" {
+		t.Errorf("got %q", got)
 	}
 	if got := say(20, a, 20, 20, trail.End(20, a), true); got != "" {
 		t.Errorf("the same day: got %q", got)
@@ -444,9 +522,9 @@ func TestEntriesStopComing(t *testing.T) {
 		t.Helper()
 		must[int](t)(s.Record(ctx, happened(1, 0), 100))
 		f.trusted = trusted
-		_, reason, _, err := f.Follow(ctx, "one", f.ask(t, s), plenty, year, patience)
+		_, reasons, _, err := f.Follow(ctx, "one", f.ask(t, s), plenty, year, patience)
 		check(t, err, nil)
-		return reason
+		return strings.Join(reasons, " ")
 	}
 	for i, trusted := range []bool{false, true, false, false, true, false} {
 		if got := hear(trusted); got != "" {
@@ -468,7 +546,7 @@ func TestEntriesStopComing(t *testing.T) {
 	must[int](t)(s.Record(ctx, happened(3, 0), 100))
 	run(t, s.db, "DELETE FROM trail WHERE number < (SELECT max(number) FROM trail)")
 	f.later(t, 2*year)
-	if got := hear(false); got != "withheld" {
+	if got := hear(false); got != "expired withheld" {
 		t.Errorf("after an absence: got %q", got)
 	}
 }
@@ -521,11 +599,11 @@ func TestCopiesAreBounded(t *testing.T) {
 	s, ctx := open(t), t.Context()
 	must[int](t)(s.Record(ctx, happened(3, 0), 100))
 	own := must[trailEnds](t)(span(ctx, s.db))
-	follow := func(peer string, m trail.Message, keep time.Duration) (string, bool) {
+	follow := func(peer string, m trail.Message, keep time.Duration) bool {
 		t.Helper()
-		_, reason, full, err := s.Follow(ctx, peer, m, 5000, keep, patience)
+		_, _, full, err := s.Follow(ctx, peer, m, 5000, keep, patience)
 		check(t, err, nil)
-		return reason, full
+		return full
 	}
 	honest, hostile := open(t), open(t)
 	must[int](t)(honest.Record(ctx, happened(3, 0), 100))
@@ -541,7 +619,7 @@ func TestCopiesAreBounded(t *testing.T) {
 	for i := range 20 { // each time another trail
 		rewrite(t, hostile, 9, fmt.Sprint("event", i))
 		for range 2 {
-			_, full := follow("one", f.ask(t, hostile), year)
+			full := follow("one", f.ask(t, hostile), year)
 			filled = filled || full
 		}
 	}

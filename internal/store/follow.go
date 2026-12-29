@@ -69,45 +69,75 @@ func (s *Store) Followed(ctx context.Context, peer string) (number, heard int64,
 	return number, at.heard, err
 }
 
-// judge returns why a peer's trail isn't the one that this server followed, as in docs/trail.md, or nothing. An honest one only grows at its end,
-// and loses only its oldest entries, once each has had its time. So this holds, whatever else a statement says:
+// judge returns why a peer's trail isn't the one that this server followed, as in docs/trail.md: all that holds, so that none hides another. An
+// honest one only grows at its end, and loses only its oldest entries, once each has had its time. So this holds, whatever else a statement says:
 //
 //   - Neither its first, its last nor its End goes back.
 //   - The entry that this server has last is the same, until it expires.
-//   - One that expired unseen was written long enough ago. How long is what the peer said before it was gone, not what it says now.
+//   - Those that are gone were written long enough ago. Marks say when at the earliest, and how long is what the peer said before they were
+//     gone, not what it says now. marked is what they say of the newest that's gone.
 //   - What comes follows on from there, and the peer's own check finds nothing.
-func (at followed) judge(m trail.Message, now int64) string {
+func (at followed) judge(m trail.Message, marked, now int64) (reasons []string) {
 	number, hash := trail.Parse(at.place)
 	end, last := trail.Parse(m.End)
 	before, _ := trail.ReadMessage(at.said) // or none
-	gone, written := at.heard > 0 && m.First > max(number+1, before.First), at.newest
-	if m.First-1 > before.Last {
-		written = at.heard // or later, since the peer didn't have it then
+	if m.First > number {
+		marked = max(marked, at.newest)
 	}
-	young := (now-written)/1000 < max(before.Keep, int64(dayLong.Seconds()))-int64(clocks.Seconds())
-	if gone {
+	if m.First-1 > before.Last { // the peer didn't have it then
+		marked = max(marked, at.heard)
+	}
+	gone := m.First > before.First
+	young := gone && (now-marked)/1000 < max(before.Keep, int64(dayLong.Seconds()))-int64(clocks.Seconds())
+	unseen := gone && at.heard > 0 && m.First > number+1
+	if unseen {
 		hash = "" // nothing is left that has it
 	}
-	switch {
-	case m.First < before.First, m.Last < before.Last, end < number:
-		return "went_back"
-	case m.Hash != "" && m.Hash != hash, end == number && last != hash:
-		return "rewritten"
-	case m.Hash != hash, gone && young:
-		return "missing"
-	case !m.Whole, m.Wrong && (!before.Wrong || at.heard/dayLong.Milliseconds() != now/dayLong.Milliseconds()): // or one would hide the next
-		return "broken"
-	case gone:
-		return Expired
+	back := m.First < before.First || m.Last < before.Last || end < number
+	other := !back && (m.Hash != "" && m.Hash != hash || end == number && last != hash)
+	for _, one := range []struct {
+		reason string
+		holds  bool
+	}{
+		{"went_back", back},
+		{"rewritten", other},
+		{"missing", young || !back && !other && m.Hash != hash},
+		{"broken", !m.Whole || m.Wrong && (!before.Wrong || at.heard/dayLong.Milliseconds() != now/dayLong.Milliseconds())}, // or one would hide the next
+		{KeepsLess, m.Keep < before.Keep},
+		{Expired, unseen && !young},
+	} {
+		if one.holds {
+			reasons = append(reasons, one.reason)
+		}
 	}
-	return ""
+	return reasons
+}
+
+// written returns the time before which a peer hadn't written the entry with a number or any later one, or 0 if nothing says. It passes over
+// what a clock that was ahead has noted.
+func written(ctx context.Context, tx *sql.Tx, peer string, number int64) (time int64, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT coalesce((SELECT time FROM marks WHERE peer = ? AND number <= ? AND time <= ? ORDER BY number DESC LIMIT 1), 0)`,
+		peer, number, now()).Scan(&time)
+	return time, err
+}
+
+// mark notes such a time, unless that says less than a thousandth of keep more than what's there.
+func mark(ctx context.Context, tx *sql.Tx, peer string, number, time, keep int64) error {
+	if known, err := written(ctx, tx, peer, number); err != nil || time-known < max(keep, int64(dayLong.Seconds())) { // as milliseconds
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM marks WHERE peer = ?1 AND number >= ?2 AND time <= ?3;
+		INSERT INTO marks (peer, number, time) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING;
+		DELETE FROM marks WHERE peer = ?1 AND number < (SELECT number FROM marks WHERE peer = ?1 ORDER BY number DESC LIMIT 1 OFFSET ?4)`,
+		peer, number, time, maxMarks-1)
+	return err
 }
 
 // Follow keeps what a peer said of its trail, once its signature was checked. It returns the End that this server had, and why the trail isn't the
-// same any more, as in docs/trail.md, or nothing. full means that entries were left out: those of one peer may take room bytes. What's older
-// than keep isn't stored either. Entries that no longer come count as withheld after patience, since a process that isn't told to send them may
-// run beside one that is.
-func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room int64, keep, patience time.Duration) (was, reason string, full bool, err error) {
+// one it was, as in docs/trail.md. full means that entries were left out: those of one peer may take room bytes. What's older than keep isn't
+// stored either. Entries that no longer come count as withheld after patience, since a process that isn't told to send them may run beside one
+// that is.
+func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room int64, keep, patience time.Duration) (was string, reasons []string, full bool, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		at, err := follows(ctx, tx, peer)
 		number, _ := trail.Parse(at.place)
@@ -119,16 +149,20 @@ func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room i
 		if withheld && now()-at.heard < patience.Milliseconds() {
 			return nil // it counts then, and not as heard
 		}
-		was, reason = at.place, at.judge(m, now())
-		again := slices.Contains([]string{"went_back", "rewritten", "missing"}, reason)
+		marked, err := written(ctx, tx, peer, m.First-1)
+		if err != nil {
+			return err
+		}
+		was, reasons = at.place, at.judge(m, marked, now())
+		again := slices.ContainsFunc(reasons, func(r string) bool { return r == "went_back" || r == "rewritten" || r == "missing" })
 		if again { // the first of them stay, so that the peer can't push out what proves it with more
 			if _, err := tx.ExecContext(ctx, `INSERT INTO disputed (peer, time, was, now) SELECT ?1, ?2, ?3, ?4
 				WHERE (SELECT count(*) FROM disputed WHERE peer = ?1) < ?5`, peer, now(), at.said, m.Signed+"\n"+m.Signature, maxDisputed); err != nil {
 				return err
 			}
 		}
-		if withheld && (reason == "" || reason == Expired) {
-			reason = "withheld"
+		if withheld {
+			reasons = append(reasons, "withheld")
 		}
 		at.place, at.copied = m.End, len(m.Texts) > 0 || at.copied && !withheld
 		if again && at.copied { // it sends everything again, so that what's different is there too
@@ -139,9 +173,15 @@ func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room i
 			ON CONFLICT (peer) DO UPDATE SET place = ?2, said = ?3, heard = ?4, copied = ?5`, peer, at.place, at.said, at.heard, at.copied); err != nil {
 			return err
 		}
+		if err := mark(ctx, tx, peer, m.Last+1, at.heard, m.Keep); err != nil {
+			return err
+		}
 		for i, text := range m.Texts {
 			at.newest = max(at.newest, min(m.Entries[i].Time.UnixMilli(), now())) // so that they expire in order
-			size := int64(len(text)) + 200                                        // as the triggers count it
+			if err := mark(ctx, tx, peer, m.Entries[i].Number, at.newest, m.Keep); err != nil {
+				return err
+			}
+			size := int64(len(text)) + 200 // as the triggers count it
 			if old := at.newest < now()-keep.Milliseconds(); old || full || at.size+size > room {
 				full = full || !old
 				continue
@@ -157,11 +197,17 @@ func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room i
 		_, err = tx.ExecContext(ctx, "UPDATE followed SET newest = ? WHERE peer = ?", at.newest, peer) // also of those that were left out
 		return err
 	})
-	return was, reason, full, err
+	return was, reasons, full, err
 }
 
-// Expired is the reason for entries that are gone, which is no alarm: this server was away for longer than the peer keeps them, or so that says.
-const Expired = "expired"
+const (
+	// Expired is the reason for entries that are gone, which is no alarm: this server was away for longer than the peer keeps them.
+	Expired = "expired"
+	// KeepsLess is no alarm either: the peer now keeps entries for less long, so the others may see more of them go.
+	KeepsLess = "keeps_less"
+	// maxMarks bounds those of one peer. Half as many cover all that it keeps, unless it kept that for less long before.
+	maxMarks = 2000
+)
 
 // maxDisputed is how many pairs of statements that contradict each other are kept of a peer. Each has at most trail.MaxSigned twice.
 const maxDisputed = 16
