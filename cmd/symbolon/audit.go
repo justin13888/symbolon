@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,8 @@ import (
 
 // audit is the command that prints the audit trail, and checks that nothing in it was changed.
 type audit struct {
+	Server string `placeholder:"NAME" help:"In place of its own trail, what the server of --config has of another one's, such as auth2.example.com. Also says what that one signed last."`
+
 	Config string `xor:"from" required:"" type:"existingfile" placeholder:"FILE" help:"Configuration file of the server whose trail it is. The server may run meanwhile."`
 	Copy   string `xor:"from" required:"" type:"existingfile" placeholder:"FILE" help:"A copy that this command printed without a filter. It needs nothing else."`
 
@@ -60,7 +63,7 @@ func (c *audit) fits(e trail.Entry) bool {
 
 // filters reports whether anything is left out, so that what's printed is no copy to check.
 func (c *audit) filters() bool {
-	return cmp.Or(c.Account, c.Device, c.Passkey, c.Session, c.Address) != "" || !c.Since.IsZero() || !c.Until.IsZero()
+	return cmp.Or(c.Server, c.Account, c.Device, c.Passkey, c.Session, c.Address) != "" || !c.Since.IsZero() || !c.Until.IsZero()
 }
 
 // Run prints one entry in each line as it's stored, checks all of them, and fails if anything is wrong.
@@ -85,7 +88,9 @@ func (c *audit) Run() error {
 	}
 	read := c.stored
 	if c.Copy != "" {
-		read = c.copied
+		if read = c.copied; c.Server != "" {
+			return errors.New("--server needs --config")
+		}
 	}
 	end, err := read(next)
 	if err == nil && !c.filters() {
@@ -94,11 +99,19 @@ func (c *audit) Run() error {
 	if err := errors.Join(err, out.Flush()); err != nil {
 		return err
 	}
-	for _, bad := range chain.Finish(end) {
-		complain(bad)
+	if c.Server == "" {
+		for _, bad := range chain.Finish(end) {
+			complain(bad)
+		}
+	} else if chain.End() != "" && chain.End() != end {
+		complain("this isn't all that the server had, or it wrote its trail again and hasn't sent all of that yet")
 	}
 	if wrong > 0 {
 		return fmt.Errorf("the trail isn't what was written: %d things are wrong", wrong)
+	}
+	if c.Server != "" && chain.End() == "" {
+		fmt.Fprintln(os.Stderr, "there are no entries of its here")
+		return nil
 	}
 	fmt.Fprintln(os.Stderr, "whole and unchanged up to entry", cmp.Or(chain.End(), "0"))
 	return nil
@@ -115,8 +128,28 @@ func (c *audit) stored(do func(string) error) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	end, _, err := db.Trail(ctx, "", do)
+	end, said, err := db.Trail(ctx, c.Server, do)
+	if c.Server != "" && err == nil {
+		err = c.signed(loaded.Peers, said)
+	}
 	return end, errors.Join(err, db.Close())
+}
+
+// signed prints what another server said of its trail last, and fails if its key didn't sign that.
+func (c *audit) signed(peers []*config.Peer, said string) error {
+	text, signature, _ := strings.Cut(said, "\n")
+	if said == "" {
+		return fmt.Errorf("%s has said nothing of its trail here", c.Server)
+	}
+	raw, _ := base64.StdEncoding.DecodeString(signature) // or none, which is wrong
+	i := slices.IndexFunc(peers, func(p *config.Peer) bool { return p.Name() == c.Server })
+	if i < 0 {
+		fmt.Fprintln(os.Stderr, "not checked: the configuration has no key of", c.Server)
+	} else if err := peers[i].Key.Verify(trail.Purpose, []byte(text), raw); err != nil {
+		return fmt.Errorf("what %s said of its trail: %w", c.Server, err)
+	}
+	fmt.Fprintln(os.Stderr, c.Server, "signed:", text)
+	return nil
 }
 
 // copied is stored for a copy, whose last line says where it must end.

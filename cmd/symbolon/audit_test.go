@@ -1,6 +1,9 @@
 package main
 
 import (
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
 	"github.com/justin13888/symbolon/internal/trail"
@@ -89,4 +93,70 @@ func TestAudit(t *testing.T) {
 			t.Errorf("%s: it doesn't show", name)
 		}
 	}
+}
+
+// TestAuditOfAnotherServer reads what a server has of another one's trail, and shows when that isn't what the other one signed.
+func TestAuditOfAnotherServer(t *testing.T) {
+	all := testkit.Servers(t, 2)
+	home, of := all[0], all[1]
+	file := filepath.Join(filepath.Dir(home.Database), "0.toml")
+	db, err := store.Open(t.Context(), home.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close() //nolint:errcheck // a test
+	fails := func(when, want string, more ...string) {
+		t.Helper()
+		if out, err := try(t, append([]string{"audit", "--server", of.Name()}, more...)...); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, %s", when, err, out)
+		}
+	}
+	fails("before it said anything", "has said nothing", "--config", file)
+	var texts []string
+	before := ""
+	for i, person := range []string{"1", "2"} {
+		text, err := (&trail.Entry{Number: int64(i + 1), Before: before, ID: "x", Time: time.Now(), Event: "signed_in", Person: person}).Text()
+		if err != nil {
+			t.Fatal(err)
+		}
+		before = trail.Hash(text)
+		texts = append(texts, text)
+	}
+	follow := func(as *config.Config, has int64, hash string, texts ...string) {
+		t.Helper()
+		statement, err := json.Marshal(trail.Statement{Server: of.Name(), Has: has, Hash: hash, First: 1, Last: 2, End: trail.End(2, before)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		signature, err := as.Link.Key.Sign(trail.Purpose, statement)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := trail.ReadMessage(strings.Join(append([]string{string(statement), base64.StdEncoding.EncodeToString(signature)}, texts...), "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := db.Follow(t.Context(), of.Name(), m, 1<<20, time.Hour, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	follow(of, 0, "", texts...)
+	if got := symbolon(t, "audit", "--server", of.Name(), "--config", file); got != strings.Join(texts, "\n")+"\n" {
+		t.Errorf("got %s", got)
+	}
+	if got := symbolon(t, "audit", "--server", of.Name(), "--config", file, "--account", "2"); got != texts[1]+"\n" {
+		t.Errorf("got %s", got)
+	}
+	fails("with a copy", "needs --config", "--copy", file)
+	raw, err := sql.Open("sqlite", home.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close() //nolint:errcheck // a test
+	if _, err := raw.ExecContext(t.Context(), "DELETE FROM copies WHERE number = 2"); err != nil {
+		t.Fatal(err)
+	}
+	fails("one is gone", "isn't what was written", "--config", file)
+	follow(home, 2, before) // which a thief of the database could store, without the other one's key
+	fails("someone else signed", "what auth2.example.com said", "--config", file)
 }
