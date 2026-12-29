@@ -98,12 +98,20 @@ func encode(m message) ([]byte, error) {
 	return raw, err
 }
 
-// decode reads a message. It counts before it makes anything of what's there.
-func decode(raw []byte) (m message, err error) {
-	if bytes.Count(raw, []byte(",")) > maxCommas || json.Unmarshal(raw, &m) != nil || len(m.Hash) > maxHash {
+// decode reads a message. It counts before it makes anything of what's there, and makes nothing of more than maxSessions sessions: "{}," in a
+// message takes 240 bytes as one, and several times that while a list of them grows.
+func decode(raw []byte) (message, error) {
+	var read struct {
+		message
+		Sessions *[maxSessions]store.Session `json:"sessions"` // an array, since the decoder passes over what doesn't fit in one
+	}
+	if bytes.Count(raw, []byte(",")) > maxCommas || json.Unmarshal(raw, &read) != nil || len(read.Hash) > maxHash {
 		return message{}, errMessage
 	}
-	return m, nil
+	if read.Sessions != nil {
+		read.message.Sessions = slices.DeleteFunc(read.Sessions[:], func(one store.Session) bool { return one.ID == "" }) // the places left over
+	}
+	return read.message, nil
 }
 
 // errOutgrown means that this server has more to say than fits. A new baseline makes it less.
@@ -486,7 +494,7 @@ var (
 // one that AgentName knows, and an app is one that a signed account may use. What the beta doesn't use isn't kept either.
 func plausible(sessions []store.Session, known []accounts.Account, beta config.Beta) []store.Session {
 	var kept []store.Session
-	for _, one := range sessions[:min(len(sessions), maxSessions)] {
+	for _, one := range sessions {
 		i := slices.IndexFunc(known, func(a accounts.Account) bool { return a.ID == one.Person })
 		if i < 0 || one.ID == "" || len(one.ID) > maxID || !passkeyHash.MatchString(one.Passkey) ||
 			one.Created <= 0 || max(one.Created, one.Used) > time.Now().Add(time.Hour).UnixMilli() {

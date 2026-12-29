@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -504,6 +505,44 @@ func TestLaterLinesDontFillUp(t *testing.T) {
 		full.Later = known(t, home).Later
 		if raw, err := encode(full); err != nil || len(raw) > maxSize || bytes.Contains(raw, []byte("symbolon-line")) {
 			t.Errorf("%d bytes, %v", len(raw), err)
+		}
+	}
+}
+
+// allocated returns how many bytes do takes from the heap in all, also what it gives back, so that neither chance nor load matters.
+func allocated(do func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	do()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+// TestMessageTakesLittleMemory has a peer send as many as it can of each thing that takes more memory than bytes. A list of them is copied
+// while it grows, so it takes several times what's in it.
+func TestMessageTakesLittleMemory(t *testing.T) {
+	const most = 8 * maxSize
+	list := func(name, one string) string {
+		return `"` + name + `":[` + strings.Repeat(one+",", maxCommas-10) + one + `]`
+	}
+	for name, said := range map[string]string{
+		"sessions":             list("sessions", `{}`),
+		"sessions with apps":   list("sessions", `{"apps":[""]}`),
+		"apps":                 `"sessions":[{` + list("apps", `""`) + `}]`,
+		"refusals":             list("refusals", `{}`),
+		"refusals with text":   list("refusals", `{"kind":"0123456789abcdef"}`),
+		"lines":                list("lines", `""`),
+		"later lines":          list("later", `""`),
+		"sessions to end":      list("end", `""`),
+		"what it reads":        list("reads", `""`),
+		"a long text":          `"wait":"` + strings.Repeat("x", maxSize-20) + `"`,
+		"a long text of signs": `"wait":"` + strings.Repeat(`\n`, maxSize/2-20) + `"`,
+	} {
+		var err error
+		raw := []byte("{" + said + "}")
+		took := allocated(func() { _, err = decode(raw) })
+		if err != nil || len(raw) > maxSize || took > most {
+			t.Errorf("%s: %d bytes take %d, and may take %d: %v", name, len(raw), took, most, err)
 		}
 	}
 }
