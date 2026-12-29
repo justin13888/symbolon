@@ -1,9 +1,11 @@
 package store
 
 import (
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -315,5 +317,37 @@ func TestHistoryIsQuick(t *testing.T) {
 	}
 	if everyone, one := took(""), took("1"); one > 10*everyone {
 		t.Errorf("one person's takes %s, and everyone's %s", one, everyone)
+	}
+}
+
+// The room that trail.md and the example of a configuration say the trail takes, with entries that have as much as those of a sign-in.
+func TestTrailTakesItsRoom(t *testing.T) {
+	const count = 5000
+	s := openSeeded(t)
+	size := func() (pages int64) {
+		t.Helper()
+		check(t, s.read.QueryRowContext(t.Context(), "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size").Scan(&pages), nil)
+		return pages
+	}
+	before := size()
+	for range count / 1000 {
+		var some []trail.Entry
+		for range 1000 {
+			some = append(some, trail.Entry{
+				ID: rand.Text(), Time: time.Now(), Server: "auth.example.com", Event: "app_opened", Person: "1", Session: rand.Text(), Device: rand.Text(), Passkey: "0123456789abcdef",
+				App: "notes", SID: SID(rand.Text(), "notes"), Request: rand.Text(), Redirect: "https://notes.example.com/callback", Client: "198.51.100.7",
+				Agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+			})
+		}
+		must[int](t)(s.Record(t.Context(), some, 2*count))
+	}
+	each := (size() - before) / count
+	for file, want := range map[string]string{
+		"../../docs/trail.md":       fmt.Sprintf("There may be 500,000, which take about %d MB", (each*500_000/1e6+99)/100*100),
+		"../../config.example.toml": fmt.Sprintf("at about %d bytes each", (each+50)/100*100),
+	} {
+		if text := string(must[[]byte](t)(os.ReadFile(file))); !strings.Contains(text, want) {
+			t.Errorf("%s doesn't say %q: %d bytes each", file, want, each)
+		}
 	}
 }
