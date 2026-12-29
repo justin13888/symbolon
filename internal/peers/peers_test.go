@@ -763,13 +763,13 @@ func TestPeerRestsAfterEachMessage(t *testing.T) {
 	defer link.conn.Close() //nolint:errcheck // a test
 	proof := callerProof(t, second.Issuer, second.Link.Key, link.bound)
 	body := []byte(`{"told":true,"refusals":[` + strings.Repeat(`{},`, maxRefusals-1) + `{}]}`)
-	_, err = link.exchange(t.Context(), http.MethodPost, proof, body)
+	_, err = link.exchange(t.Context(), http.MethodPost, "/facts", proof, body)
 	check(t, err)
 	if len(home.links[0].serving) != 1 {
 		t.Error("the next message is taken at once")
 	}
 	began := time.Now()
-	_, err = link.exchange(t.Context(), http.MethodPost, proof, []byte("{}"))
+	_, err = link.exchange(t.Context(), http.MethodPost, "/facts", proof, []byte("{}"))
 	check(t, err)
 	if took := time.Since(began); took > maxRest+time.Second {
 		t.Errorf("the next message waited %v", took)
@@ -944,7 +944,7 @@ func TestVersionsAreForProvenServers(t *testing.T) {
 	check(t, err)
 	defer link.conn.Close() //nolint:errcheck // a test
 	stranger, _ := hybrid.GenerateKey()
-	if answer, err := link.exchange(t.Context(), http.MethodPost, callerProof(t, second.Issuer, stranger, link.bound), []byte("{}")); resultOf(err) != Refused || len(answer) > 0 {
+	if answer, err := link.exchange(t.Context(), http.MethodPost, "/facts", callerProof(t, second.Issuer, stranger, link.bound), []byte("{}")); resultOf(err) != Refused || len(answer) > 0 {
 		t.Errorf("a stranger gets %q, %v", answer, err)
 	}
 

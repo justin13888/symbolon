@@ -17,8 +17,52 @@ It prints one entry in each line, as JSON, oldest first. That's plain ASCII, so 
 **It always checks the whole trail,** whatever it prints. Each entry has the hash of the one before, so one that was changed, removed or put in between shows, and so do missing ones at the end. The command then says `WRONG:` and fails. A copy can be
 checked if it was printed without a filter: its last line says where it must end.
 
-**This doesn't stop whoever owns the server.** They can write a new trail from the start, hashes and all. So copy it elsewhere, often: an older copy shows what was changed since. That other servers notice by themselves
-[comes next](https://github.com/justin13888/symbolon/issues/23).
+**This doesn't stop whoever owns the server.** They can write a new trail from the start, hashes and all. An older copy shows what was changed since, and [the other servers notice](#between-servers).
+
+## Between servers
+
+Once a minute, each server tells the others how far its trail goes. It signs that with its link key, with the hash of the entry up to which the other one had followed it, so any change before that shows. **That says nothing about people,** only how busy a server is.
+
+**To also keep what happened,** name the servers that get a copy of every entry:
+
+```toml
+[trail]
+send_to = ["auth2.example.com"]
+```
+
+They get it within seconds, and hold it apart from their own trail, for as long as their own `keep` says. **A copy has all that an entry has,** so name only servers that you trust with it, and not a more exposed one. An exposed server should send its own to one that's trusted: what someone does after taking it over can be a lie, but what came before stays.
+Copies start with the oldest entry that there is if the other server never heard from this one, and otherwise when the setting is turned on.
+
+```sh
+symbolon audit --server auth.example.com --config config.toml   # at auth2: what it has of auth's, and what auth signed last
+```
+
+### What the others notice
+
+An alarm isn't proof of an attack: [restoring a backup](deployment.md#after-restoring-a-backup) looks the same as hiding what came after it.
+
+| Event | `reason` | Means |
+| --- | --- | --- |
+| `peer_trail_changed` | `rewritten` | The entry that it had followed is another one now |
+| | `went_back` | The trail is shorter than it was: the end was removed, or an older database put back |
+| | `missing` | Entries are gone that can't have expired yet |
+| | `broken` | Its own check, once an hour and at each start, found one that was changed or removed, or what it sent isn't what it signed |
+| | `withheld` | It no longer sends its entries. Expected once if you took a server out of `send_to` |
+| | `expired` | No alarm, and only here: entries expired before this server saw them, since it was away for long |
+| `peer_silent` | | It said something of its trail before, and nothing for 10 minutes. It's down, cut off, runs 0.7.0-rc.2 or older, or was told to say nothing |
+| `peer_trail_full` | | Its copies take all the room that they get, so new ones are left out |
+
+`was` and `is` are the number and hash of the last entry that this server had followed, and of the one that it was told of now. After a change, a server with copies gets everything again and keeps both.
+
+**If one of these isn't yours,** run `symbolon audit --server` at the server that noticed, and compare: an entry in both trails must be the same. Where only hashes are known, look for the one that was signed: it's in `before` of the entry with the next number.
+
+### What it can't do
+
+- **Whoever took a server over can have it lie from then on,** or stop its check. Only what others had before is safe, and the last seconds may be missing.
+- A server that isn't in `send_to` sees that something was changed, but not what. It believes that old entries expired if that's said.
+- If every server is taken over, nothing shows. Then only what's stored elsewhere helps: a scheduled `symbolon audit`, or one more symbolon that nobody signs in to, named in `send_to`.
+- Copies of one server take at most 1,000 bytes for each of the receiver's `entries`, so about 500 MB. One that sends lies can fill its own room, but nobody else's.
+- After a long absence, 1,000 entries a minute arrive.
 
 ## Following something stolen
 
@@ -40,12 +84,12 @@ A trail has only what happened at its own server, and so has the history in the 
 - **A block or a removed passkey** is only in the trail of the server where someone did it, as `person_blocked` or `passkey_removed`.
 - **A server that learns any of these from another server** does the same, but has no entry that says so. It only has a `session_closed` for each session that this ended, without the reason.
 
-Run `symbolon audit` for each server, and look for the same `change`, `target` or `person`, and for any baseline, which `--account` leaves out. If there's nothing, it may still have happened:
+Run `symbolon audit` for each server, or with [`--server`](#between-servers) where there are copies, and look for the same `change`, `target` or `person`, and for any baseline, which `--account` leaves out. If there's nothing, it may still have happened:
 
 - longer ago than the year that [entries stay](#how-much-is-kept), or while a full trail took no more
 - in the last second before a crash, or in a flood a few more: a `server_started` without a `server_stopped` before it
 - in [a gap](#beside-an-older-version), while an older version ran
-- by the hand of a server's owner, who can change its database and write its trail again
+- by the hand of a server's owner, who can change its database and write its trail again. Look for [`peer_trail_changed`](#what-the-others-notice) at the others
 
 ## What an entry has
 
@@ -111,6 +155,7 @@ that proved itself, whoever brings a signed `line` or a `link` that works, a `st
 | `device_renamed` | The names of devices are for their owner alone, so they aren't here | | passkey |
 | `peer_refused` | As in [Monitoring](deployment.md#monitoring) | | server, stranger |
 | `peer_failed`, `peer_outdated` | The same | | server |
+| `peer_trail_changed`, `peer_silent`, `peer_trail_full` | [What another server says of its trail](#what-the-others-notice) | | server |
 | `internal_error` | A fault of this server's. The log says which | | session, app, machine, line, stranger |
 | `server_started`, `server_stopped` | A start without a stop before it was a crash, which loses what waited to be written and what was only counted since | | itself |
 | `older_version` | [A version without a trail](#beside-an-older-version) had the database, started, or changed an account | | itself |
@@ -186,7 +231,7 @@ There's time to end the sessions, take the app out of the configuration, or rais
 ## Beside an older version
 
 0.7.0-rc.2 and older versions know nothing of the trail, also when they share the database during a swap or after going back. It stays whole, and what they do is a gap in it. The database itself notes when one ran, and which sessions ended before their time: 1,000 for each person, and how many more.
-That gets in once this version runs again.
+That gets in once this version runs again. If the servers [watch each other's trails](#between-servers), the others say `peer_silent` meanwhile, and catch up later.
 
 | `older_version` | Means |
 | --- | --- |

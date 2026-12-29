@@ -5,12 +5,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
 	"github.com/justin13888/symbolon/internal/testkit"
+	"github.com/justin13888/symbolon/internal/trail"
 )
 
 // FuzzMessage has a proven peer send anything, as a question and as an answer. It lets nobody in, changes no account and brings no
@@ -85,6 +87,50 @@ func FuzzMessage(f *testing.F) {
 		}
 		if len(held.Passkeys) > len(before.Passkeys) {
 			t.Fatalf("a passkey too many: %+v", held.Passkeys)
+		}
+	})
+}
+
+// FuzzTrail has a proven peer send anything about its trail, as if it had signed that. It stores at most what it may, in plain text, and nothing
+// anywhere else.
+func FuzzTrail(f *testing.F) {
+	c := testkit.Servers(f, 2)[0]
+	s, err := store.Open(f.Context(), c.Database)
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Cleanup(func() { _ = s.Close() })
+	first, err := (&trail.Entry{Number: 1, ID: "x", Time: time.Now(), Event: "signed_in"}).Text()
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(`{"server":"auth2.example.com","has":0,"first":1,"last":1,"keep":86400,"end":"` + trail.End(1, trail.Hash(first)) + `"}` + "\n\n" + first)
+	f.Add(`{"has":1,"hash":"` + trail.Hash(first) + `","first":1,"last":9,"end":"9 ` + trail.Hash("") + `","wrong":true}` + "\n")
+	f.Add(`{"has":0,"first":9223372036854775807,"last":-1,"keep":-9223372036854775808,"end":"0 "}` + "\n\n{}\n" + `{"number":3}`)
+	f.Fuzz(func(t *testing.T, raw string) {
+		m, err := trail.ReadMessage(raw)
+		if err != nil {
+			return
+		}
+		number, _, err := s.Followed(t.Context(), "auth2.example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Has = number // or most are for another place
+		if _, _, _, err := s.Follow(t.Context(), "auth2.example.com", m, 10000, time.Hour, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		size := 0
+		if _, _, err := s.Trail(t.Context(), "auth2.example.com", func(text string) error {
+			if size += len(text); strings.ContainsFunc(text, func(r rune) bool { return r < ' ' || r > '~' }) {
+				t.Errorf("it stores %q", text)
+			}
+			return nil
+		}); err != nil || size > 10000 {
+			t.Fatalf("%d bytes: %v", size, err)
+		}
+		if own, err := s.TrailSize(t.Context()); err != nil || own != 0 {
+			t.Fatalf("%d entries in its own trail: %v", own, err)
 		}
 	})
 }

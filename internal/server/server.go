@@ -185,10 +185,12 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 			gauges[telemetry.Series("symbolon_signing_key_info", "kid", key.ID, "alg", string(key.Algorithm))] = 1
 		}
 		for _, p := range links {
+			_, heard, _ := s.store.Followed(ctx, p.Name) // all of this was read just now, so that can be too
 			gauges[telemetry.Series("symbolon_peer_attempt_timestamp_seconds", "peer", p.Name)] = float64(p.Checked) / 1000
 			gauges[telemetry.Series("symbolon_peer_info", "peer", p.Name, "version", p.Version)] = 1
 			gauges[telemetry.Series("symbolon_peer_in_step", "peer", p.Name)] = flag(p.InStep)
 			gauges[telemetry.Series("symbolon_peer_waiting", "peer", p.Name)] = flag(p.Waits)
+			gauges[telemetry.Series("symbolon_peer_trail_timestamp_seconds", "peer", p.Name)] = float64(heard) / 1000
 			for _, result := range peers.Results {
 				gauges[telemetry.Series("symbolon_peer_result", "peer", p.Name, "result", string(result))] = flag(p.Result == result)
 			}
@@ -305,6 +307,7 @@ func (s *Server) write(ctx context.Context, last bool) {
 			log.Return(entries[took:], !errors.Is(failed, store.ErrTrailFull))
 		}
 		err = errors.Join(err, failed)
+		s.peers.Written()
 		if size, failed := s.store.TrailSize(ctx); failed == nil {
 			log.Crowded.Store(size > s.config.Trail.Entries/2)
 		}
@@ -330,9 +333,15 @@ func (s *Server) write(ctx context.Context, last bool) {
 // purge deletes what has expired, every minute. What's left of a part of the beta that's off goes at once, and again each minute, since a
 // server with it on may share the database during an upgrade.
 func (s *Server) purge(ctx context.Context) {
-	ticker := time.NewTicker(time.Minute)
+	ticker, inspected := time.NewTicker(time.Minute), time.Time{}
 	defer ticker.Stop()
 	for {
+		if time.Since(inspected) > time.Hour && len(s.config.Peers) > 0 { // who hear of it
+			inspected = time.Now()
+			if err := s.store.Inspect(ctx); err != nil && ctx.Err() == nil {
+				slog.ErrorContext(ctx, "checking the audit trail", "error", err)
+			}
+		}
 		if err := s.store.ForgetJoins(ctx, !s.config.Beta.DeviceJoin, s.config.Beta.DeviceHeader == ""); err != nil && ctx.Err() == nil {
 			slog.ErrorContext(ctx, "forgetting what a beta that's off left", "error", err)
 		}
@@ -340,7 +349,8 @@ func (s *Server) purge(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			err := errors.Join(s.store.Purge(ctx), s.store.Shorten(ctx, s.config.Name(), time.Now().Add(-time.Duration(s.config.Trail.Keep))))
+			expired := time.Now().Add(-time.Duration(s.config.Trail.Keep))
+			err := errors.Join(s.store.Purge(ctx), s.store.Shorten(ctx, s.config.Name(), expired), s.store.Forget(ctx, expired))
 			if err != nil && ctx.Err() == nil {
 				slog.ErrorContext(ctx, "purging", "error", err)
 			}

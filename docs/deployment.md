@@ -137,7 +137,7 @@ A server that starts asks the others first, for up to 10 seconds. Alert on a ser
 | **The proxy** | Use what passes through while they have it: cookies, codes, secrets. Not the keys |
 | **The domain or its DNS** | Get a certificate and be the proxy. A passkey used there can be passed on to the real server |
 | **Another name under `rp_id`** | No sign-in: only the server's own pages are accepted. It can get a browser to drop passkeys |
-| **A copy of the database** | Read names, emails, groups, attributes, who was signed in from which address, what people call their devices, and [what everyone did](trail.md) for a year. Nothing in it signs anyone in: cookies, codes, tokens and secrets are hashed, and session and request IDs work only with the browser's cookie |
+| **A copy of the database** | Read names, emails, groups, attributes, who was signed in from which address, what people call their devices, and [what everyone did](trail.md) for a year, also at servers that [send it copies](trail.md#between-servers). Nothing in it signs anyone in: cookies, codes, tokens and secrets are hashed, and session and request IDs work only with the browser's cookie |
 | **A way to write the database** | The same as with that server's host, but for its signing keys |
 | **An app's key or secret** | Act as the app: use a code or refresh token stolen from it, and check machine tokens for it. It signs nobody in |
 | **A machine's key** | Be that machine until the key is removed from its account, from the addresses that the account lists. It's never sent, so no server and no proxy has it |
@@ -163,7 +163,7 @@ A server that starts asks the others first, for up to 10 seconds. Alert on a ser
   clock is 10 minutes ahead. If the clock is behind, the line ends that much earlier.
 - **128 MiB of memory,** which is enough also under a flood from another server. symbolon sets Go's soft limit to 64 MiB for that; `GOMEMLIMIT` replaces it.
 - **A local disk.** SQLite isn't safe on a network file system. One server uses one file, except during a swap.
-- **Room for the audit trail,** about 400 MB with its [default limit](trail.md#how-much-is-kept), and as much again for each copy of the database that an upgrade makes.
+- **Room for the audit trail,** about 400 MB with its [default limit](trail.md#how-much-is-kept), up to 500 MB for each other server that [sends its own](trail.md#between-servers), and as much again for each copy of the database that an upgrade makes.
 - **Backups** of the database and the key files. Copy the database with a file system snapshot or SQLite's own backup, not
   file by file: the newest changes are in the `-wal` file beside it.
 
@@ -177,6 +177,7 @@ passkeys and accounts that were removed. Before anyone can reach it:
 2. Start it. If another server that you trust as much has the facts, it fetches all of them before it answers anyone, and it's done.
 3. If there's no other, start it where only you can reach it. Repeat every block, removal and other change since. An account's owner removes their
    own passkeys, so use `start-over` if one was stolen.
+   The others then say [`peer_trail_changed`](trail.md#what-the-others-notice) with `went_back` or `rewritten`.
 4. Wait until the lines signed since the backup have expired, at most 30 minutes: the server has forgotten which links were made with one, and which of the apps' proofs were used.
 
 **A backup from before an upgrade** has to be upgraded first: `end-sessions` says so, and changes nothing. Run it with the version that made the backup, or start this one where only you can reach it,
@@ -364,7 +365,7 @@ Go through [the steps](#up), with the servers in any order. 0.6.1 itself has nei
 wait. **0.6.1 can do neither:** it waits for a new `baseline` after a newer version gave an account a field that it doesn't know, and doesn't start on a database with a newer line. So upgrade every
 server to 0.7 before any goes further. 0.7 holds back what's new until then: [Versions that work together](#versions-that-work-together).
 
-**From 0.7.0-rc.2,** the same steps apply, in both directions and at any time. To go back, take `[trail]` out of the configuration, since no version before this one knows it: `symbolon check` says so too. For 0.6.1, take out `backchannel_logout_uri` and [`[beta]`](#one-device-at-several-servers-beta) too.
+**From 0.7.0-rc.2,** the same steps apply, in both directions and at any time. To go back, take `[trail]` out of the configuration, since no version before this one knows it: `symbolon check` says so too. The other servers say `peer_silent` until this version is back, and then get what they missed. For 0.6.1, take out `backchannel_logout_uri` and [`[beta]`](#one-device-at-several-servers-beta) too.
 Reload portal pages that are still open from 0.7.0-rc.2. Until then, while another server has 0.6.1, such a page can't save a machine with secrets: the answer is "Upgrade first", and doesn't say to reload.
 0.6.1 leaves [devices](#devices) and their names as they are, and neither shows nor makes any. Whoever is signed out while it runs alone is told to the apps once this
 one runs again, within 3 days.
@@ -527,6 +528,7 @@ Scrape `/metrics` on the internal port. `/healthz` there says whether the databa
 | `symbolon_peer_in_step{peer}` | 1 if that server had the same when it last answered, and both can read all of it |
 | `symbolon_peer_info{peer,version}` | The version that server says it runs. Empty for 0.6, or if it never answered |
 | `symbolon_peer_attempt_timestamp_seconds{peer}` | When this one last tried. If it stands still, this server is what's broken |
+| `symbolon_peer_trail_timestamp_seconds{peer}` | When it last said how far [its audit trail](trail.md#between-servers) goes, or 0 if never |
 | `symbolon_peer_result{peer,result}` | 1 for how that went, 0 for the rest |
 | `symbolon_waiting`, `symbolon_peer_waiting{peer}` | 1 if that server waits for `symbolon approve --baseline` |
 | `symbolon_clashes` | Accounts that can't be used, since another has the same username or email. Change one of each |
@@ -556,6 +558,9 @@ Alert on any increase of these events:
 | `internal_error` | A fault of symbolon's or of its disk |
 | `trail_full` | The [audit trail](trail.md#how-much-is-kept) takes no more until enough has expired. Raise its limit |
 | `trail_failed` | It couldn't be written. The log says why, and it's tried again each second |
+| `peer_trail_changed` | Another server's audit trail isn't what it was. If nobody restored a backup there, [take it for an attack](trail.md#what-the-others-notice) |
+| `peer_silent` | Another server says nothing of its audit trail any more. It counts each minute |
+| `peer_trail_full` | Another server's copies take [all their room](trail.md#what-it-cant-do). Raise `entries`, or ask why it has so many |
 
 Alert too when the audit trail grows faster than people can use it, since [someone may be filling it](trail.md#what-a-flood-can-hide): `delta(symbolon_trail_entries[1d]) - delta(symbolon_trail_entries[1d] offset 1w) > 1000`. In the first week, and if Prometheus keeps less than that, compare with what you expect.
 

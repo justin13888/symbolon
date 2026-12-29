@@ -23,36 +23,39 @@ type Event string
 
 // Every event the server reports.
 const (
-	SignedIn        Event = "signed_in"
-	SignInFailed    Event = "sign_in_failed"
-	AppOpened       Event = "app_opened"
-	AppRefused      Event = "app_refused"
-	CodeReplayed    Event = "code_replayed"
-	RefreshReused   Event = "refresh_reused"
-	ProofReplayed   Event = "proof_replayed"
-	PasskeyAdded    Event = "passkey_added"
-	PasskeyRemoved  Event = "passkey_removed"
-	SessionEnded    Event = "session_ended"
-	DeviceJoined    Event = "device_joined"
-	LogoutTaken     Event = "logout_taken"
-	LogoutMissed    Event = "logout_missed"
-	PersonBlocked   Event = "person_blocked"
-	PersonUnblocked Event = "person_unblocked"
-	AccountSaved    Event = "account_saved"
-	AccountRemoved  Event = "account_removed"
-	MachineRefused  Event = "machine_refused"
-	MachineUnknown  Event = "machine_unknown"
-	LineUsed        Event = "line_used"
-	LineRefused     Event = "line_refused"
-	LineMalformed   Event = "line_malformed"
-	ChangeAsked     Event = "change_asked"
-	ApproverRefused Event = "approver_refused"
-	PeerRefused     Event = "peer_refused"
-	PeerFailed      Event = "peer_failed"
-	PeerOutdated    Event = "peer_outdated"
-	InternalError   Event = "internal_error"
-	TrailFull       Event = trail.Full
-	TrailFailed     Event = "trail_failed"
+	SignedIn         Event = "signed_in"
+	SignInFailed     Event = "sign_in_failed"
+	AppOpened        Event = "app_opened"
+	AppRefused       Event = "app_refused"
+	CodeReplayed     Event = "code_replayed"
+	RefreshReused    Event = "refresh_reused"
+	ProofReplayed    Event = "proof_replayed"
+	PasskeyAdded     Event = "passkey_added"
+	PasskeyRemoved   Event = "passkey_removed"
+	SessionEnded     Event = "session_ended"
+	DeviceJoined     Event = "device_joined"
+	LogoutTaken      Event = "logout_taken"
+	LogoutMissed     Event = "logout_missed"
+	PersonBlocked    Event = "person_blocked"
+	PersonUnblocked  Event = "person_unblocked"
+	AccountSaved     Event = "account_saved"
+	AccountRemoved   Event = "account_removed"
+	MachineRefused   Event = "machine_refused"
+	MachineUnknown   Event = "machine_unknown"
+	LineUsed         Event = "line_used"
+	LineRefused      Event = "line_refused"
+	LineMalformed    Event = "line_malformed"
+	ChangeAsked      Event = "change_asked"
+	ApproverRefused  Event = "approver_refused"
+	PeerRefused      Event = "peer_refused"
+	PeerFailed       Event = "peer_failed"
+	PeerOutdated     Event = "peer_outdated"
+	PeerSilent       Event = "peer_silent"
+	PeerTrailFull    Event = "peer_trail_full"
+	PeerTrailChanged Event = "peer_trail_changed"
+	InternalError    Event = "internal_error"
+	TrailFull        Event = trail.Full
+	TrailFailed      Event = "trail_failed"
 )
 
 // What's in the trail only. Most of it is no reason for an alert, and some happens all the time.
@@ -75,7 +78,7 @@ const (
 // events are listed at zero from the start, so an alert sees the first one as an increase.
 var events = []Event{
 	SignedIn, SignInFailed, AppOpened, AppRefused, CodeReplayed, RefreshReused, ProofReplayed, PasskeyAdded, PasskeyRemoved, SessionEnded, DeviceJoined, LogoutTaken, LogoutMissed,
-	PersonBlocked, PersonUnblocked, AccountSaved, AccountRemoved, MachineRefused, MachineUnknown, LineUsed, LineRefused, LineMalformed, ChangeAsked, ApproverRefused, PeerRefused, PeerFailed, PeerOutdated, InternalError, TrailFull, TrailFailed,
+	PersonBlocked, PersonUnblocked, AccountSaved, AccountRemoved, MachineRefused, MachineUnknown, LineUsed, LineRefused, LineMalformed, ChangeAsked, ApproverRefused, PeerRefused, PeerFailed, PeerOutdated, PeerSilent, PeerTrailFull, PeerTrailChanged, InternalError, TrailFull, TrailFailed,
 }
 
 // Recorder counts events, and how often each way of doing something was used. The zero value is ready to use.

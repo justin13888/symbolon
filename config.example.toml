@@ -36,6 +36,8 @@ accent = "#4f86c6"
 keep = "8760h"
 # How many there may be, at about 700 bytes each. This many are a year of about 20 people. A full trail takes no more until some have expired, and never keeps anyone out.
 entries = 500000
+# Which of the [[peer]]s get a copy of every entry, with all that it says of people, so that it outlives this server. The others only learn how many there are, and notice if some are changed.
+send_to = []
 
 # Where people manage their passkeys, and admins the accounts. One portal is enough for all servers. If some are more
 # exposed, leave it out there: docs/peers.md says why.

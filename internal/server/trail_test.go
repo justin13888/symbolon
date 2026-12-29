@@ -1328,12 +1328,112 @@ func TestHistoryOfAWordsAccount(t *testing.T) {
 	}
 }
 
+// follows reads what a server has of another one's trail, checks that it's the start of that, whole, and returns how much it has.
+func (s *site) follows(t *testing.T, other *site) int {
+	t.Helper()
+	var has, is []string
+	for _, one := range []struct {
+		from *site
+		of   string
+		to   *[]string
+	}{{s, other.config.Name(), &has}, {other, "", &is}} {
+		if _, _, err := one.from.store.Trail(t.Context(), one.of, func(text string) error {
+			*one.to = append(*one.to, text)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(has) > len(is) || !slices.Equal(has, is[:len(has)]) {
+		t.Fatalf("it has %q, and that's no start of %q", has, is)
+	}
+	return len(has)
+}
+
+// TestTrailOutlivesItsServer has the other server away, on both sides of a restart. People sign in all the same, and this one is ready. Once it's back
+// it gets everything, in order. Then someone writes this one's trail again, and the other one still has what they did, and says so.
+func TestTrailOutlivesItsServer(t *testing.T) {
+	a, b := testkit.Configs(t)
+	a.Trail.SendTo = []string{b.Name()}
+	first, second := upgraded(t, a, b)
+	ready := func() {
+		t.Helper()
+		w := httptest.NewRecorder()
+		first.Internal.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
+		if w.Code != http.StatusOK {
+			t.Errorf("not ready: %d", w.Code)
+		}
+	}
+	address := a.Peers[0].Address
+	a.Peers[0].Address = "127.0.0.1:1" // where nobody answers
+	ctx, stop := context.WithCancel(t.Context())
+	var running sync.WaitGroup
+	running.Go(func() { first.peers.Run(ctx) })
+	first.seed(t)
+	browser, key := first.member(t, "ada@example.com")
+	signIn := func() string {
+		t.Helper()
+		began := time.Now()
+		status, session := browser.signIn(testkit.Issuer, key)
+		if took := time.Since(began); status != http.StatusOK || took > 5*time.Second {
+			t.Fatalf("signing in: %d, after %s", status, took)
+		}
+		return session
+	}
+	signIn()
+	first.trail(t, 0)
+	ready()
+	if second.follows(t, first) > 0 {
+		t.Fatal("it isn't away, so this tests nothing")
+	}
+	stop()
+	running.Wait()
+
+	a.Peers[0].Address = address
+	again := &site{run(t, a), a}
+	ctx, stop = context.WithCancel(t.Context())
+	running.Go(func() { again.peers.Run(ctx) })
+	defer func() { stop(); running.Wait() }()
+	arrives := func() {
+		t.Helper()
+		count := len(again.trail(t, 0))
+		wait(t, func() bool { return second.follows(t, again) == count })
+	}
+	arrives()
+	browser = newBrowser(t, again.Server)
+	thiefs := signIn()
+	arrives() // without waiting for the next minute
+	ready()
+	from := second.next(t)
+	if got := second.trail(t, 0); slices.ContainsFunc(got, func(e trail.Entry) bool { return e.Event == "peer_trail_changed" }) {
+		t.Errorf("an alarm: %s", listing(got))
+	}
+
+	again.write(t, "DELETE FROM trail; DELETE FROM meta WHERE key = 'trail'")
+	again.events.Trace(t.Context(), "server_started")
+	again.trail(t, 0)
+	wait(t, func() bool {
+		return slices.ContainsFunc(second.trail(t, from), func(e trail.Entry) bool {
+			return e.Event == "peer_trail_changed" && e.Peer == a.Name() && e.Reason == "went_back"
+		})
+	})
+	kept := false
+	if _, _, err := second.store.Trail(t.Context(), a.Name(), func(text string) error {
+		kept = kept || strings.Contains(text, thiefs)
+		return nil
+	}); err != nil || !kept {
+		t.Errorf("what the thief did is gone: %v", err)
+	}
+}
+
 // TestTrailBesideTheRealThing has the last release share a database with this version, then go on alone, and then this one again. The trail is
-// whole at the end, and says when the last release ran.
+// whole at the end, and says when the last release ran. The other server has a copy, and saw nothing wrong.
 func TestTrailBesideTheRealThing(t *testing.T) {
 	released, this := versions(t)
 	t.Parallel()
 	a, b := testkit.Configs(t)
+	copied := []string{b.Name()}
+	a.Trail.SendTo = copied
 	now := launch(t, [2]string{this, this}, a, b)
 	key := join(t, this, now, "1", "ada")
 	signIn := func(at *process) string {
@@ -1385,6 +1485,7 @@ func TestTrailBesideTheRealThing(t *testing.T) {
 		t.Errorf("an older version ran at %v", got)
 	}
 	began := time.Now().Truncate(time.Millisecond)
+	a.Trail.SendTo = nil // which the last release doesn't know
 	old := launch(t, [2]string{released, released}, a, b)
 	signIn(old[0])
 	has(signIn(now[0]))
@@ -1398,7 +1499,8 @@ func TestTrailBesideTheRealThing(t *testing.T) {
 	signIn(old[0])
 	old[0].stop()
 	old[1].stop()
-	launch(t, [2]string{this, this}, a, b)
+	a.Trail.SendTo = copied
+	last := launch(t, [2]string{this, this}, a, b)
 	wait(t, func() bool { return len(ran()) > beside })
 	for _, at := range ran() {
 		if at.Before(began) {
@@ -1413,5 +1515,32 @@ func TestTrailBesideTheRealThing(t *testing.T) {
 	}
 	if starts != 2 {
 		t.Errorf("this version started %d times", starts)
+	}
+
+	session := signIn(last[0])
+	db, err := store.OpenAsIs(t.Context(), b.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close() //nolint:errcheck // a test
+	of := func(peer string) string {
+		var all strings.Builder
+		if _, _, err := db.Trail(t.Context(), peer, func(text string) error {
+			all.WriteString(text + "\n")
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return all.String()
+	}
+	wait(t, func() bool { return strings.Contains(of(a.Name()), session) })
+	var c trail.Check
+	for text := range strings.Lines(of(a.Name())) {
+		if _, bad := c.Next(strings.TrimSuffix(text, "\n")); bad != "" {
+			t.Errorf("the copy: %s", bad)
+		}
+	}
+	if own := of(""); strings.Contains(own, "peer_trail_changed") {
+		t.Errorf("an alarm: %s", own)
 	}
 }

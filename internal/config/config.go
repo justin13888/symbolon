@@ -76,6 +76,8 @@ type Trail struct {
 	Keep Duration `toml:"keep"`
 	// Entries is how many there may be. Beyond it, none is added until enough have expired.
 	Entries int64 `toml:"entries"`
+	// SendTo names the peers that get a copy of it, with all that it says of people. The others only learn how long it is, and its hashes.
+	SendTo []string `toml:"send_to"`
 }
 
 // Beta turns on what isn't proven yet. It shows more, and never decides who gets in or stays out.
@@ -355,6 +357,11 @@ func (c *Config) checkServer() error {
 	}
 	if c.Trail.Entries < 1000 {
 		fail("trail.entries must be at least 1000")
+	}
+	for _, name := range c.Trail.SendTo {
+		if !slices.ContainsFunc(c.Peers, func(p *Peer) bool { return p.Name() == name }) {
+			fail("trail.send_to: %q must be the issuer of a [[peer]], without https://", name)
+		}
 	}
 	if c.Database == "" {
 		fail("database is required")

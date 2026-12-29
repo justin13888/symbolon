@@ -104,6 +104,9 @@ func launch(t *testing.T, binaries [2]string, configs ...*config.Config) (both [
 		if c.Beta.DeviceJoin {
 			text = "beta = { device_join = true }\n" + text
 		}
+		if len(c.Trail.SendTo) > 0 {
+			text += fmt.Sprintf("\n[trail]\nsend_to = [%q]\n", c.Trail.SendTo[0])
+		}
 		path := filepath.Join(t.TempDir(), "config.toml")
 		if err := os.WriteFile(path, fmt.Appendf(nil, "listen = %q\ninternal_listen = %q\n%s", p.public, p.internal, text), 0o600); err != nil {
 			t.Fatal(err)

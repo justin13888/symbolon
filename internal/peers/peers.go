@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/justin13888/symbolon/internal/accounts"
@@ -49,8 +50,8 @@ const (
 	maxHash = 2 * sha256.Size
 	// maxStrangers bounds the connections to this server that haven't proven a peer's key.
 	maxStrangers = 64
-	// maxEach bounds those of one peer. An honest one has one, or two during a swap, and those that broke off take time to end.
-	maxEach = 4
+	// maxEach bounds those of one peer. An honest one has two, or four during a swap, and those that broke off take time to end.
+	maxEach = 6
 	// rest is how many times as long as a message took its sender waits for the next, for at most maxRest. So one peer gets a fifth
 	// of a processor.
 	rest, maxRest = 4, 2 * time.Second
@@ -77,6 +78,8 @@ type message struct {
 	Sessions []store.Session `json:"sessions,omitempty"`
 	// Wait is the ID of its wait for a baseline, or empty. The approver needs it for a server without a portal.
 	Wait string `json:"wait,omitempty"`
+	// Follows is the last number that the one that was called has of the caller's trail. Nil means that its version keeps none.
+	Follows *int64 `json:"follows,omitempty"`
 	facts.Says
 }
 
@@ -216,7 +219,10 @@ type Peers struct {
 type peer struct {
 	*config.Peer
 	changed chan struct{}
+	written chan struct{} // as changed, for its audit trail alone
 	serving chan struct{}
+	// follows is the last number of this server's trail that it has, or nil if it's told no more before it says that again.
+	follows atomic.Pointer[int64]
 
 	mu     sync.Mutex
 	tried  int64
@@ -228,7 +234,7 @@ type peer struct {
 func New(c *config.Config, s *store.Store, events *telemetry.Recorder) *Peers {
 	p := &Peers{config: c, store: s, events: events, room: room{idle: idleTimeout, life: linkTimeout}}
 	for _, one := range c.Peers {
-		p.links = append(p.links, &peer{Peer: one, changed: make(chan struct{}, 1), serving: make(chan struct{}, 1)})
+		p.links = append(p.links, &peer{Peer: one, changed: make(chan struct{}, 1), written: make(chan struct{}, 1), serving: make(chan struct{}, 1)})
 	}
 	slices.SortFunc(p.links, func(a, b *peer) int { return strings.Compare(a.Name(), b.Name()) })
 	return p
@@ -265,15 +271,27 @@ func (p *Peers) Run(ctx context.Context) {
 	var wait sync.WaitGroup
 	for _, one := range p.links {
 		wait.Go(func() {
-			ticker := time.NewTicker(interval)
+			ticker, began := time.NewTicker(interval), time.Now()
 			defer ticker.Stop()
 			for {
 				p.report(ctx, one, p.Talk(ctx, one.Name()))
+				wake(one.written)
 				select {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
+					p.listen(ctx, one, began)
 				case <-one.changed:
+				}
+			}
+		})
+		wait.Go(func() { // apart, so that no fact waits for it
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-one.written:
+					p.report(ctx, one, p.tell(ctx, one))
 				}
 			}
 		})
@@ -312,6 +330,7 @@ func (p *Peers) Talk(ctx context.Context, name string) error {
 func (p *Peers) talk(ctx context.Context, one *peer) error {
 	ctx, cancel := context.WithTimeout(ctx, linkTimeout)
 	defer cancel()
+	one.follows.Store(nil)
 	known, held, _, err := p.store.Facts(ctx)
 	if err != nil {
 		return err
@@ -332,7 +351,7 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 		if err != nil {
 			return answer, err
 		}
-		body, err := link.exchange(ctx, http.MethodPost, header, raw)
+		body, err := link.exchange(ctx, http.MethodPost, "/facts", header, raw)
 		if err != nil {
 			return answer, err
 		}
@@ -359,6 +378,7 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 	if answer.Wait != "" && !facts.RandomID.MatchString(answer.Wait) {
 		return errors.New("the peer's wait has no ID that could be one")
 	}
+	one.follows.Store(answer.Follows)
 	said := answer.Kept()
 	if err := p.store.Heard(ctx, store.Peer{Name: one.Name(), Holds: answer.Hash, Sessions: plausible(answer.Sessions, held.Accounts, p.config.Beta), Wait: answer.Wait, Says: said}, ends); err != nil {
 		return err
@@ -572,6 +592,7 @@ func (p *Peers) Server() (*http.Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /facts", p.prove)
 	mux.HandleFunc("POST /facts", func(w http.ResponseWriter, r *http.Request) { p.receive(w, r, p.learnFrom) })
+	mux.HandleFunc("POST /trail", func(w http.ResponseWriter, r *http.Request) { p.receive(w, r, p.follow) })
 	var plain http.Protocols // HTTP/2 would let one connection send many requests at once
 	plain.SetHTTP1(true)
 	return &http.Server{
@@ -691,6 +712,11 @@ func (p *Peers) answer(ctx context.Context, from *peer, said message) (message, 
 	if answer.Hash != said.Hash && !said.Told {
 		answer = tell(known)
 	}
+	number, _, err := p.store.Followed(ctx, from.Name())
+	if err != nil {
+		return message{}, err
+	}
+	answer.Follows = &number
 	if answer.Wait = wait; from.Portal == "" {
 		return answer, nil
 	}

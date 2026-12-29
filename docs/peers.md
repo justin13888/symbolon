@@ -115,8 +115,8 @@ connection has.
 Once a minute, and after each change, a server sends each other one the hash of its facts, without unsigned ones about what it doesn't know. If the other's hash differs, both send all their facts. The answer also has the other's sessions, for the portal
 to show, and the request names those to end. Any server passes on what it learned from another, so one that's gone is no loss. **Connect every pair,** so that none in the middle can keep two others apart.
 
-**There's always room for the others.** A connection that hasn't proven a server's key is a stranger's. There are 64 of those at most, and a new one takes the place of the oldest. A server that has proven itself has 4 places
-of its own, which nobody else can use up, and is refused a fifth. Every connection ends after 20 seconds, or after 5 in which it's silent between requests.
+**There's always room for the others.** A connection that hasn't proven a server's key is a stranger's. There are 64 of those at most, and a new one takes the place of the oldest. A server that has proven itself has 6 places
+of its own, which nobody else can use up, and is refused a seventh. Every connection ends after 20 seconds, or after 5 in which it's silent between requests.
 
 A server that starts asks the others first, for at most 10 seconds, so that one that was off for weeks doesn't let in someone who was removed meanwhile. If none answers, it works alone.
 
@@ -129,6 +129,8 @@ new `baseline`** then, which drops every earlier line but an `unblock`.
 **It has at most 13,334 refusals,** which are blocks and removed passkeys. This version writes three fields of each, so the limit on commas leaves room for fewer. A message with more is refused, since one that's passed over in silence could be a block.
 
 A later version may add fields, but must stay within all four limits, since a server that can't read a message hears of no block in it.
+
+**On a connection of its own, a server tells the others how far its audit trail goes,** and sends the entries to those that it's told to: [between servers](trail.md#between-servers). No fact waits for that, and nothing of it changes who gets in. These are no facts, so nobody passes them on.
 
 **The portal lists every server by name, in lexical order,** its own among them: whether it answered, whether it has the same facts, and which one needs an upgrade.
 
@@ -209,6 +211,8 @@ blocked stays.
 | An attacker has, or does | Elsewhere they can | They can't, because |
 | --- | --- | --- |
 | **One server** | Block everyone and remove every passkey, on all servers, which ends their sessions. Read everything that's shared, and with a portal who is signed in where | Add or change an account or passkey elsewhere, or lift a block: it needs the line key, and each server checks. The rows below have the ways in that are left: a machine's secret, an admin who approves what isn't so, and a server that starts with nothing else to go by |
+| It changes its audit trail, or stops telling of it | Have it lie from then on | The others have [what it said before](trail.md#what-the-others-notice), and note the difference. A false alarm changes nothing but their trails, where it's counted after a few |
+| It wants to know what people do elsewhere | Learn how many entries each server's trail has, and their hashes | Only a server in `send_to` gets entries, and it can't ask for them. If yours is, it has [all that they say](trail.md#between-servers) |
 | It lies about the time | Nothing | Rules 2 and 5 use no server's clock |
 | It sends old facts again | Nothing | Rules 1 to 7 give the same result |
 | It gives a block or passkey the ID of another | Nothing | An ID counts only together with its account, and a passkey's with its public key |
@@ -228,7 +232,7 @@ blocked stays.
 | It sends someone a link to join devices, or passes one on (beta) | End a join that they have, if they say yes to it with their passkey: their device is then shown on its own, until they join it again | Both ends need the same person's passkey. The two match only for one start, in the browser and at the portal where it began, within a minute |
 | It's the server chosen for a `baseline` | Add an account or passkey, if an admin says yes to a difference that they shouldn't | What another server doesn't have, or has otherwise, is asked by itself |
 | It floods the others | Use the space for 16 blocks an account, hide a real one among them, and keep a fifth of a processor busy | "And more" keeps the account blocked until an admin lifts that too. A message has at most 2 MiB, 40,000 commas and 512 KiB of names, so it can't fill the memory. A server handles one call at a time from each other one, which then waits four times as long as that took, and checks no more signatures after one of our version that's wrong. It keeps 64 lines that only a later version can read, and none that the line key didn't sign |
-| It holds all the connections it can | Use its own 4 places, and otherwise what a stranger can (below) | Each server has places of its own, and a connection ends after 20 seconds |
+| It holds all the connections it can | Use its own 6 places, and otherwise what a stranger can (below) | Each server has places of its own, and a connection ends after 20 seconds |
 | It keeps a machine's secret that was sent to it | Use it at the other servers that the secret names, from an address that the account lists | Each server checks both, and only the line key can change them. A secret that names one server is worth nothing elsewhere. A machine with keys sends no secret, and what it signs names one server. One from before 0.7 names none, and works at all until its account is changed |
 | Its pages set cookies for the whole domain, since all share it | Fill someone's browser with so many that another server refuses it, until they delete them | No cookie of ours can be set or read that way. For an admin, a browser profile that never opens the exposed server helps |
 | Its pages use the shared `rp_id` | Have a person's device replace the passkey they have for all servers, if they agree to a prompt there, or hide it, in some browsers without one | The new one counts nowhere until it's approved. Two passkeys in different places are the way back |
