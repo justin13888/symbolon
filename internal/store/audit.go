@@ -55,7 +55,8 @@ func span(ctx context.Context, db queryer) (e trailEnds, err error) {
 	return e, err
 }
 
-// chain writes entries after the last one.
+// chain writes entries after the last one. Each expires by when it was written, which may be a day after it happened, so that others can tell what
+// can't have expired yet.
 func chain(ctx context.Context, tx *sql.Tx, end *trailEnds, entries ...trail.Entry) error {
 	for _, e := range entries {
 		e.Number, e.Before = end.last+1, end.hash
@@ -63,7 +64,7 @@ func chain(ctx context.Context, tx *sql.Tx, end *trailEnds, entries ...trail.Ent
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO trail (number, time, text) VALUES (?, ?, ?)", e.Number, e.Time.UnixMilli(), text); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO trail (number, time, text) VALUES (?, ?, ?)", e.Number, now(), text); err != nil {
 			return err
 		}
 		end.first, end.last, end.hash = cmp.Or(end.first, e.Number), e.Number, trail.Hash(text)

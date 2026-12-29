@@ -1,17 +1,17 @@
 package store
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/justin13888/symbolon/internal/trail"
 )
 
-// delay is how long after it happened an entry may be written, since what's counted waits for a day, and how far two clocks may differ.
-const delay = 25 * time.Hour
+// clocks is how far two servers' clocks may differ, and dayLong the least that one can be told to keep an entry.
+const clocks, dayLong = time.Hour, 24 * time.Hour
 
 // State returns what this server can say of its own trail to a peer that has it up to a number, with as many of the entries after that as fit in
 // so many bytes.
@@ -69,6 +69,40 @@ func (s *Store) Followed(ctx context.Context, peer string) (number, heard int64,
 	return number, at.heard, err
 }
 
+// judge returns why a peer's trail isn't the one that this server followed, as in docs/trail.md, or nothing. An honest one only grows at its end,
+// and loses only its oldest entries, once each has had its time. So this holds, whatever else a statement says:
+//
+//   - Neither its first, its last nor its End goes back.
+//   - The entry that this server has last is the same, until it expires.
+//   - One that expired unseen was written long enough ago. How long is what the peer said before it was gone, not what it says now.
+//   - What comes follows on from there, and the peer's own check finds nothing.
+func (at followed) judge(m trail.Message, now int64) string {
+	number, hash := trail.Parse(at.place)
+	end, last := trail.Parse(m.End)
+	before, _ := trail.ReadMessage(at.said) // or none
+	gone, written := at.heard > 0 && m.First > max(number+1, before.First), at.newest
+	if m.First-1 > before.Last {
+		written = at.heard // or later, since the peer didn't have it then
+	}
+	young := (now-written)/1000 < max(before.Keep, int64(dayLong.Seconds()))-int64(clocks.Seconds())
+	if gone {
+		hash = "" // nothing is left that has it
+	}
+	switch {
+	case m.First < before.First, m.Last < before.Last, end < number:
+		return "went_back"
+	case m.Hash != "" && m.Hash != hash, end == number && last != hash:
+		return "rewritten"
+	case m.Hash != hash, gone && young:
+		return "missing"
+	case !m.Whole, m.Wrong && (!before.Wrong || at.heard/dayLong.Milliseconds() != now/dayLong.Milliseconds()): // or one would hide the next
+		return "broken"
+	case gone:
+		return Expired
+	}
+	return ""
+}
+
 // Follow keeps what a peer said of its trail, once its signature was checked. It returns the End that this server had, and why the trail isn't the
 // same any more, as in docs/trail.md, or nothing. full means that entries were left out: those of one peer may take room bytes. What's older
 // than keep isn't stored either. Entries that no longer come count as withheld after patience, since a process that isn't told to send them may
@@ -76,37 +110,23 @@ func (s *Store) Followed(ctx context.Context, peer string) (number, heard int64,
 func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room int64, keep, patience time.Duration) (was, reason string, full bool, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		at, err := follows(ctx, tx, peer)
-		number, last := trail.Parse(at.place)
+		number, _ := trail.Parse(at.place)
 		if err != nil || number != m.Has {
 			return err // two processes sent at once, so this one says nothing new
 		}
 		end, _ := trail.Parse(m.End)
-		silent := time.Duration(now()-at.heard) * time.Millisecond
 		withheld := at.copied && len(m.Texts) == 0 && end > number
-		if withheld && last == m.Hash && silent < patience {
-			return nil
+		if withheld && now()-at.heard < patience.Milliseconds() {
+			return nil // it counts then, and not as heard
 		}
-		before, _ := trail.ReadMessage(at.said) // or none
-		again := number > 0 && last != m.Hash && (!m.Expired() || end <= number)
-		kept := time.Duration(min(m.Keep, cmp.Or(before.Keep, m.Keep))) * time.Second
-		switch {
-		case again && end < number:
-			reason = "went_back"
-		case again && m.Hash != "":
-			reason = "rewritten"
-		case again, number > 0 && m.Expired() && m.First-1 > before.Last && silent < kept-delay: // nothing that came since can have expired
-			reason = "missing"
-		case number > 0 && m.Expired():
-			reason = Expired
-		case !m.Whole || m.Wrong && !before.Wrong:
-			reason = "broken"
-		case withheld:
+		was, reason = at.place, at.judge(m, now())
+		again := slices.Contains([]string{"went_back", "rewritten", "missing"}, reason)
+		if withheld && (reason == "" || reason == Expired) {
 			reason = "withheld"
 		}
-		was = at.place
 		at.place, at.copied = m.End, len(m.Texts) > 0 || at.copied && !withheld
 		if again && at.copied { // it sends everything again, so that what's different is there too
-			at.place, m.Texts = "", nil
+			at.place, at.newest, m.Texts = "", 0, nil
 		}
 		at.said, at.heard = m.Signed+"\n"+m.Signature, now()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO followed (peer, place, said, heard, copied) VALUES (?1, ?2, ?3, ?4, ?5)
@@ -115,12 +135,10 @@ func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room i
 		}
 		for i, text := range m.Texts {
 			at.newest = max(at.newest, min(m.Entries[i].Time.UnixMilli(), now())) // so that they expire in order
-			if at.newest < now()-keep.Milliseconds() {
+			size := int64(len(text)) + 200                                        // as the triggers count it
+			if old := at.newest < now()-keep.Milliseconds(); old || full || at.size+size > room {
+				full = full || !old
 				continue
-			}
-			size := int64(len(text)) + 200 // as the triggers count it
-			if full = at.size+size > room; full {
-				break
 			}
 			added, err := tx.ExecContext(ctx, "INSERT INTO copies (peer, number, hash, time, text) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
 				peer, m.Entries[i].Number, hash(text), at.newest, text)
@@ -130,7 +148,8 @@ func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room i
 			count, _ := added.RowsAffected() // SQLite always knows
 			at.size += count * size
 		}
-		return nil
+		_, err = tx.ExecContext(ctx, "UPDATE followed SET newest = ? WHERE peer = ?", at.newest, peer) // also of those that were left out
+		return err
 	})
 	return was, reason, full, err
 }

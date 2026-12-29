@@ -23,8 +23,6 @@ const (
 	silence = 10 * time.Minute
 	// maxCopy is how many bytes each entry that there may be here adds to what the copies of one peer's may take.
 	maxCopy = 1000
-	// maxSigned leaves room for the statement and its signature in a message.
-	maxSigned = 16 << 10
 )
 
 // Written sends the peers that get this server's trail what's new in it soon.
@@ -46,7 +44,7 @@ func (p *Peers) tell(ctx context.Context, one *peer) error {
 		return nil
 	}
 	if slices.Contains(p.config.Trail.SendTo, one.Name()) {
-		room = maxSize - maxSigned
+		room = maxSize - trail.MaxSigned
 	}
 	m, err := p.store.State(ctx, *has, room)
 	if err != nil {

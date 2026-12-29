@@ -17,6 +17,8 @@ const (
 	MaxSent = 1000
 	// maxText bounds each, in bytes. The longest that a server writes has under 50,000.
 	maxText = 64 << 10
+	// MaxSigned bounds the statement with its signature, which is kept if it's disputed.
+	MaxSigned = 16 << 10
 )
 
 // Statement is what a server signs about its own trail for another one. It has nothing about people: each entry has a random ID, so nobody can
@@ -48,7 +50,8 @@ type Message struct {
 	Signed, Signature string
 	// Texts are the entries.
 	Texts []string
-	// Entries are what Texts say. Whole reports whether they follow what the other one has and lead up to End, so that the signature covers them.
+	// Entries are what Texts say. Whole reports whether they follow what the other one has and lead up to End, so that the signature covers them,
+	// and without any, whether End is the newest.
 	Entries []Entry
 	Whole   bool
 }
@@ -64,22 +67,24 @@ func ReadMessage(text string) (m Message, err error) {
 			return m, errors.New("a line that no server writes")
 		}
 	}
-	if len(lines) < 2 || json.Unmarshal([]byte(lines[0]), &m.Statement) != nil || !endForm.MatchString(m.End) {
+	if len(lines) < 2 || len(lines[0])+len(lines[1]) > MaxSigned || json.Unmarshal([]byte(lines[0]), &m.Statement) != nil || !endForm.MatchString(m.End) ||
+		m.First < 0 || m.First > m.Last {
 		return m, errors.New("the statement can't be read")
 	}
 	m.Signed, m.Signature, m.Texts, m.Whole = lines[0], lines[1], lines[2:], true
+	end, _ := Parse(m.End)
 	var c Check
 	if m.Has > 0 && !m.Expired() {
 		c.number, c.hash = m.Has, m.Hash
 	}
-	for _, line := range m.Texts {
+	for i, line := range m.Texts {
 		e, bad := c.Next(line)
 		if e.Number < 1 {
 			return m, errors.New("an entry can't be read")
 		}
-		m.Entries, m.Whole = append(m.Entries, e), m.Whole && bad == ""
+		m.Entries, m.Whole = append(m.Entries, e), m.Whole && bad == "" && (i > 0 || e.Number == max(m.Has+1, m.First))
 	}
-	m.Whole = m.Whole && (len(m.Texts) == 0 || c.End() == m.End)
+	m.Whole = m.Whole && (len(m.Texts) == 0 && end == m.Last || c.End() == m.End && end <= m.Last)
 	return m, nil
 }
 

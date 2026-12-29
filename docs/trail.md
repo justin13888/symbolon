@@ -44,9 +44,9 @@ An alarm isn't proof of an attack: [restoring a backup](deployment.md#after-rest
 | Event | `reason` | Means |
 | --- | --- | --- |
 | `peer_trail_changed` | `rewritten` | The entry that it had followed is another one now |
-| | `went_back` | The trail is shorter than it was: the end was removed, or an older database put back |
-| | `missing` | Entries are gone that can't have expired yet |
-| | `broken` | Its own check, once an hour and at each start, found one that was changed or removed, or what it sent isn't what it signed |
+| | `went_back` | The trail ends or begins earlier than it did: its end was removed, or an older database put back |
+| | `missing` | Entries are gone that can't have expired yet, by what it said of its `keep` before. Expected if you lower that while the servers can't reach each other |
+| | `broken` | Its own check, once an hour and at each start, found one that was changed or removed. That's said again each day until the check finds nothing, since more may be changed by then. Or what it sent doesn't fit together |
 | | `withheld` | It no longer sends its entries. Expected once if you took a server out of `send_to` |
 | | `expired` | No alarm, and only here: entries expired before this server saw them, since it was away for long |
 | `peer_silent` | | It said something of its trail before, and nothing for 10 minutes. It's down, cut off, runs 0.7.0-rc.2 or older, or was told to say nothing |
@@ -59,7 +59,7 @@ An alarm isn't proof of an attack: [restoring a backup](deployment.md#after-rest
 ### What it can't do
 
 - **Whoever took a server over can have it lie from then on,** or stop its check. Only what others had before is safe, and the last seconds may be missing.
-- A server that isn't in `send_to` sees that something was changed, but not what. It believes that old entries expired if that's said.
+- A server that isn't in `send_to` sees that something was changed, but not what. If they couldn't reach each other for as long as its `keep`, the other one believes that what it missed has expired.
 - If every server is taken over, nothing shows. Then only what's stored elsewhere helps: a scheduled `symbolon audit`, or one more symbolon that nobody signs in to, named in `send_to`.
 - Copies of one server take at most 1,000 bytes for each of the receiver's `entries`, so about 500 MB. One that sends lies can fill its own room, but nobody else's.
 - After a long absence, 1,000 entries a minute arrive.
@@ -163,7 +163,7 @@ that proved itself, whoever brings a signed `line` or a `link` that works, a `st
 
 ## How much is kept
 
-An entry stays for a year, and up to a day longer. What it says of a person goes with it, not with their account. There may be 500,000, which take about 400 MB. That's enough for about 20 people for a year, if each opens five apps every day on two devices, and the apps renew and ask all day long: such a
+An entry stays for a year after it was written, and up to a day longer. What it says of a person goes with it, not with their account. There may be 500,000, which take about 400 MB. That's enough for about 20 people for a year, if each opens five apps every day on two devices, and the apps renew and ask all day long: such a
 person makes about 60 entries a day. If strangers try things all year too, it's enough for half as many. A machine that gets a token every hour makes 9,000 a year. [`config.example.toml`](../config.example.toml) has the settings for both, under `[trail]`.
 
 **Once it's full, it takes no more until a hundredth has expired.** Nothing is deleted before its time, and everyone still signs in. The event `trail_full` says so: raise `entries`. `symbolon_trail_entries` shows it coming.

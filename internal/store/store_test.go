@@ -761,7 +761,7 @@ func TestStepsAreUnchanged(t *testing.T) {
 		"a28b06298885ef5675518eeb9ff20d08b4cf547c123d744d71e0812e26280a1b",
 		"d495afe97fc1f515a578ce1ab914c4c9129f53f3dd2320dd814fc4410349e064",
 		"f2c9409c802b1275958fcf1740c83ef7a81eced8a2d18aeeda1605cf0b638627",
-		"1c462d8a14f24627f5ca18cd3a93ca18101d4df039b7a2b7c57ad216cd9a7fd2",
+		"4de07a11977ebd19d4b9a7f83a657aa726b19792cbca26551f5c64d0c42ca6f9",
 	}
 	if len(pinned) != len(migrations) || releases[len(releases)-1].steps != latest {
 		t.Fatalf("%d steps, of which %d are pinned, and %d are in releases", len(migrations), len(pinned), releases[len(releases)-1].steps)
