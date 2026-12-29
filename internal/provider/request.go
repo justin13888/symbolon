@@ -109,7 +109,7 @@ func (p *Provider) check(app *config.App, sent url.Values, request *Request) err
 		request.MaxAge = new(uint)
 	}
 	for _, scope := range strings.Split(sent.Get("scope"), " ") {
-		if slices.Contains(append([]string{"phone", "address"}, telling...), scope) {
+		if slices.Contains(append([]string{"phone", "address"}, telling...), scope) && !slices.Contains(request.Scopes, scope) {
 			request.Scopes = append(request.Scopes, scope)
 		}
 	}

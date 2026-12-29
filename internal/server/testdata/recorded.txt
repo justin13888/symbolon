@@ -96,7 +96,7 @@ GET /authorize scope=openid phone address openid
   303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
-  stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","phone","address","openid"],"silent":false,"state":"state"}
+  stored: {"app":"notes","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","redirect_uri":"https://notes.example.com/callback","scopes":["openid","phone","address"],"silent":false,"state":"state"}
 
 GET /authorize scope=OPENID
   303
@@ -651,7 +651,7 @@ GET /authorize
   303
   Content-Type: text/html; charset=utf-8
   Location: /login?request=<26 random letters>
-  stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","phone","address","openid"],"silent":false,"state":"state"}
+  stored: {"app":"mail","challenge":"bLRYBPalK1NsU4_TD3JrHRmfVjgoduNjiXgeScRbcr8","max_age":null,"nonce":"nonce","person":"","pushed":"<hash>","redirect_uri":"https://mail.example.com/callback","scopes":["openid","phone","address"],"silent":false,"state":"state"}
 
 POST /oauth/par scope=OPENID
   400
