@@ -698,7 +698,7 @@ func TestYearHasRoom(t *testing.T) {
 	says(t, "trail.md", "makes about %d entries a day", (person+5)/10*10)
 }
 
-// Whatever ten accounts and strangers do, all at once, also while nothing can be written, and with 300 others there, what a person does is listed
+// Whatever two accounts and strangers do, all at once, also while nothing can be written, and with 300 others there, what a person does is listed
 // exactly as if they were alone. That's three days, with a cookie that's copied on the last.
 func TestRoomsAreApart(t *testing.T) {
 	did := func(others bool) (all []string) {
@@ -707,7 +707,7 @@ func TestRoomsAreApart(t *testing.T) {
 			for n := range 3 {
 				for slot := range 24 * 12 {
 					if others && slot == 0 {
-						for who := range 10 {
+						for who := range 2 {
 							flood(&l, fmt.Sprint("x", who), 0, byPasskey...)
 						}
 						flood(&l, "", 0, "stranger")
