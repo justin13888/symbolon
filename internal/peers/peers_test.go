@@ -591,10 +591,7 @@ func TestMessageTakesLittleMemory(t *testing.T) {
 		refused["repeated "+name+" and null"] = many(`"` + name + `":null,"` + name + `":[]`)
 	}
 	try := func(name, said string, refuse bool) {
-		most := uint64(8 * maxSize)
-		if strings.Contains(name, "names") {
-			most = 12 * maxSize // the decoder keeps them to notice one that's repeated
-		}
+		const most = 8 * maxSize
 		var err error
 		raw := []byte("{" + said + "}")
 		took := allocated(func() { _, err = decode(raw) })
@@ -639,30 +636,32 @@ func TestMessageTakesLittleMemory(t *testing.T) {
 	}
 }
 
-// TestLargestMessageIsRead has a server say all that fits, with fields of a later version in each session and in the message. None of it may
-// be lost, or a block could be.
+// TestLargestMessageIsRead has a server say all that fits, with and without sessions, and with fields of a later version in each session and in
+// the message. None of it may be lost, or a block could be.
 func TestLargestMessageIsRead(t *testing.T) {
 	mark := strings.Repeat("a1", 16)
-	said := message{Hash: mark + mark, Told: true, Wait: testkit.BlockID("w"), Says: facts.Say("v0.7.0")}
-	for i := range maxSessions {
-		said.Sessions = append(said.Sessions, store.Session{
-			ID: fmt.Sprint(i), Person: "1", Agent: "Firefox on Linux", Portal: true, Created: 1, Used: 1, Passkey: mark[:16], Reusable: 1, Expires: 1,
-			Apps: []string{"notes"}, Device: testkit.BlockID("d"), Since: 1, Certificate: mark, Joined: mark,
-		})
-	}
-	for i := range (maxCommas - 16*maxSessions - 20) / 3 { // a session has 14, and gets two more
-		said.Refusals = append(said.Refusals, facts.Refusal{Kind: facts.RemovedPasskey, Account: "1", ID: fmt.Sprintf("%064x", i)})
-	}
-	raw, err := encode(said)
-	check(t, err)
-	later := bytes.ReplaceAll(raw, []byte(`"person":`), []byte(`"a_later_field":{"one":1,"two":2},"person":`))
-	later = append([]byte(`{"another_later_field":["x"],`), later[1:]...)
-	for name, sent := range map[string][]byte{"this version": raw, "a later one": later} {
-		if commas := bytes.Count(sent, []byte(",")); len(sent) > maxSize || commas > maxCommas || name == "a later one" && commas < maxCommas-50 {
-			t.Errorf("%s: %d bytes and %d commas", name, len(sent), commas)
+	for _, sessions := range []int{maxSessions, 0} {
+		said := message{Hash: mark + mark, Told: true, Wait: testkit.BlockID("w"), Says: facts.Say("v0.7.0"), Sessions: []store.Session{}}
+		for i := range sessions {
+			said.Sessions = append(said.Sessions, store.Session{
+				ID: fmt.Sprint(i), Person: "1", Agent: "Firefox on Linux", Portal: true, Created: 1, Used: 1, Passkey: mark[:16], Reusable: 1, Expires: 1,
+				Apps: []string{"notes"}, Device: testkit.BlockID("d"), Since: 1, Certificate: mark, Joined: mark,
+			})
 		}
-		if got, err := decode(sent); err != nil || !reflect.DeepEqual(got, said) {
-			t.Errorf("%s: %d of %d refusals and %d sessions: %v", name, len(got.Refusals), len(said.Refusals), len(got.Sessions), err)
+		for i := range (maxCommas - 16*sessions - 20) / 3 { // a session has 14, and gets two more
+			said.Refusals = append(said.Refusals, facts.Refusal{Kind: facts.RemovedPasskey, Account: "1", ID: fmt.Sprintf("%064x", i)})
+		}
+		raw, err := encode(said)
+		check(t, err)
+		later := bytes.ReplaceAll(raw, []byte(`"person":`), []byte(`"a_later_field":{"one":1,"two":2},"person":`))
+		later = append([]byte(`{"another_later_field":["x"],`), later[1:]...)
+		if commas := bytes.Count(later, []byte(",")); commas > maxCommas || commas < maxCommas-20 {
+			t.Errorf("%d commas", commas)
+		}
+		for name, sent := range map[string][]byte{"this version": raw, "a later one": later} {
+			if got, err := decode(sent); err != nil || !reflect.DeepEqual(got, said) {
+				t.Errorf("%s: %d of %d refusals and %d of %d sessions: %v", name, len(got.Refusals), len(said.Refusals), len(got.Sessions), sessions, err)
+			}
 		}
 	}
 }

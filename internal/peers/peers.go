@@ -56,6 +56,8 @@ const (
 	rest, maxRest = 4, 2 * time.Second
 	// A peer may be hostile, so what's kept of its answer is bounded, and checked.
 	maxSessions = 500
+	// maxRefusals is more than fit in a message, since each has three fields that are always written, and so must a later version's.
+	maxRefusals = maxCommas/3 + 1
 	// maxID bounds the ID of a session.
 	maxID = 200
 )
@@ -121,19 +123,23 @@ func named(raw []byte) bool {
 	return false
 }
 
-// decode reads a message. It counts before it makes anything of what's there, and makes nothing of more than maxSessions sessions: "{}," in a
-// message takes 240 bytes as one, and several times that while a list of them grows. It refuses a name that's in an object twice, which could
-// have it make the same thing thousands of times, and text that isn't valid UTF-8, which grows. encode never writes either.
+// decode reads a message. It counts before it makes anything of what's there, and makes nothing of more than maxSessions sessions and maxRefusals
+// refusals: "{}," in a message takes 240 bytes as a session, and several times that while a list of them grows. It refuses a name that's in an
+// object twice, which could have it make the same thing thousands of times, and text that isn't valid UTF-8, which grows. encode never writes
+// either.
 func decode(raw []byte) (message, error) {
 	var read struct {
 		message
 		Sessions [maxSessions]store.Session `json:"sessions"`
+		Refusals [maxRefusals]facts.Refusal `json:"refusals"`
 	}
-	passOver := json.UnmarshalArrayFromAnyLength(true) // what doesn't fit in the array
+	passOver := json.UnmarshalArrayFromAnyLength(true) // what doesn't fit in the arrays
 	if bytes.Count(raw, []byte(",")) > maxCommas || !named(raw) || jsonv2.Unmarshal(raw, &read, passOver) != nil || len(read.Hash) > maxHash {
 		return message{}, errMessage
 	}
-	read.message.Sessions = slices.DeleteFunc(read.Sessions[:], func(one store.Session) bool { return one.ID == "" }) // the places left over
+	// The places left over go.
+	read.message.Sessions = slices.DeleteFunc(read.Sessions[:], func(one store.Session) bool { return one.ID == "" })
+	read.message.Refusals = slices.DeleteFunc(read.Refusals[:], func(one facts.Refusal) bool { return one.Kind == "" })
 	return read.message, nil
 }
 
