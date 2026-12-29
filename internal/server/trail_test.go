@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -35,6 +36,9 @@ func (s *site) trail(t *testing.T, from int64) (all []trail.Entry) {
 		}
 		if strings.ContainsFunc(text, func(r rune) bool { return r < ' ' || r > '~' }) {
 			t.Errorf("entry %d isn't plain: %q", e.Number, text)
+		}
+		if e.SID != "" && e.By != e.App && e.Event != "app_opened" && e.Event != "token_used" { // which has who asked
+			t.Errorf("an app did it, and the limits are the person's: %s", text)
 		}
 		if e.Number >= from {
 			all = append(all, e)
@@ -377,6 +381,91 @@ func TestTrailOfAFlood(t *testing.T) {
 	}
 	if opened != 123 {
 		t.Errorf("%d of 123 openings are counted", opened)
+	}
+}
+
+// Whoever has one app's token shows it from ever new places, with and without the right kind of proof. What comes of another app's, from a new
+// place and with a new program, is there all the same, and so is what the person themselves does from there.
+func TestAppsUseUpOnlyTheirOwn(t *testing.T) {
+	s, b, session := signedIn(t)
+	b.move(owner, "Owner/1.0")
+	held := s.token(t, testkit.Secret, "code", b.open(b.begin(), session)).Access
+	mine := testkit.AppKey
+	_, other := s.redeem(t, []string{prove(t, mine, "POST", "/oauth/token")}, s.ledger(t, b, session))
+	bound := other["access_token"].(string)
+	shows := func(token, from, agent, scheme string) int {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, testkit.Issuer+"/userinfo", nil)
+		r.RemoteAddr = from + ":1"
+		r.Header.Set("User-Agent", agent)
+		r.Header.Set("Authorization", scheme+" "+token)
+		if token == bound && scheme == "DPoP" {
+			r.Header.Set("DPoP", prove(t, mine, "GET", "/userinfo", "ath", ath(token)))
+		}
+		response, err := s.RoundTrip(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response.StatusCode
+	}
+	from := s.next(t)
+	for _, scheme := range []string{"DPoP", "Bearer"} { // or the first time would show by itself
+		shows(bound, owner, "Owner/1.0", scheme)
+	}
+	for i := range 100 {
+		shows(held, fmt.Sprintf("[2001:db8:%x::1]", i), rand.Text(), []string{"Bearer", "DPoP"}[i%2])
+	}
+	if used, refused := shows(bound, thief, stolen, "DPoP"), shows(bound, thief, stolen, "Bearer"); used != http.StatusOK || refused != http.StatusUnauthorized {
+		t.Fatalf("the other app's token: %d, %d", used, refused)
+	}
+	copied := s.elsewhere(t, thief, stolen)
+	copied.client.Jar = b.client.Jar
+	copied.open(copied.begin(), session)
+	all := s.trail(t, from)
+	for _, event := range []string{"token_used", "app_request_refused"} {
+		if e := find(t, all, event, func(e trail.Entry) bool { return e.App == "ledger" && e.Client == thief }); e.By != "ledger" || e.Agent != stolen || e.Person != "1" || e.Session != session {
+			t.Errorf("got %+v", e)
+		}
+	}
+	find(t, all, "app_opened", func(e trail.Entry) bool { return e.Client == thief && e.Agent == stolen && e.By == "" })
+	if len(all) > 100 {
+		t.Errorf("%d entries", len(all))
+	}
+}
+
+// A machine that ends its token is there. Strangers guess at its secret, and then someone sends the right one from elsewhere: that's no guess, so it's
+// listed with its name, however many there were.
+func TestTrailOfAMachine(t *testing.T) {
+	s := start(t)
+	s.use(t, backup(func(a *accounts.Account) { a.From = []string{"192.0.2.0/24"} }))
+	send := func(address, path, secret string, want int, pairs ...string) fields {
+		at := trip(func(r *http.Request) (*http.Response, error) {
+			r.RemoteAddr = address + ":1"
+			return s.RoundTrip(r)
+		})
+		status, told := postForm(t, at, path, nil, append(pairs, "client_id", "backup", "client_secret", secret)...)
+		if status != want {
+			t.Errorf("%s from %s: %d", path, address, status)
+		}
+		return told
+	}
+	ask := []string{"grant_type", "client_credentials", "audience", "notes"}
+	token, _ := send("192.0.2.1", "/oauth/token", testkit.Secret, http.StatusOK, ask...)["access_token"].(string)
+	from := s.next(t)
+	for _, ended := range []string{"made up", token} {
+		send("192.0.2.1", "/oauth/revoke", testkit.Secret, http.StatusOK, "token", ended)
+	}
+	for i := range 50 {
+		send(fmt.Sprintf("203.0.113.%d", 100+i), "/oauth/token", rand.Text(), http.StatusUnauthorized, ask...)
+	}
+	send(thief, "/oauth/token", testkit.Secret, http.StatusUnauthorized, ask...)
+	all := s.trail(t, from)
+	name := testkit.Accounts()[2].Secrets[0].Name()
+	if e := find(t, all, "token_revoked", always); e.Person != "3" || e.Secret != name || e.Times != 0 {
+		t.Errorf("got %+v", e)
+	}
+	if e := find(t, all, "machine_refused", func(e trail.Entry) bool { return e.Secret != "" }); e.Person != "3" || e.Secret != name || e.Client != thief || e.Reason != "from_another_address" {
+		t.Errorf("got %+v", e)
 	}
 }
 

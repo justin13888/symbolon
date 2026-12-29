@@ -38,7 +38,7 @@ checked if it was printed without a filter: its last line says where it must end
 | Field | Means |
 | --- | --- |
 | `event`, `cause` | What happened, and the `id` of the first entry from the same request |
-| `person`, `by` | Whose account it's about, by ID, and who did it if that's not the same: an account, an app, or `idle` |
+| `person`, `by` | Whose account it's about, by ID, and who did it if that's not the same: an account, an app or whoever has its token, or `idle` |
 | `unknown` | There was no such account or app at the time, so whoever sent it may have made that up |
 | `session`, `device`, `new_device`, `portal` | In which session, on which [device](deployment.md#devices), whether that was its first sign-in, and whether it was at the portal |
 | `passkey`, `synced`, `verified` | Which passkey was used for it, or began the session: the first 16 characters of the SHA-256 of its ID. Whether it can be on other devices too, and whether its device checked who holds it |
@@ -64,13 +64,13 @@ Those with a CAEP or RISC name mean the same as [that event](https://openid.net/
 | `signed_in` | A passkey began a session | `session-established` |
 | `sign_in_failed` | An answer was refused: `prompt_gone`, `other_prompt`, `unreadable`, `unknown_passkey`, `wrong_answer`, `blocked` or `another_account`. Only for `blocked` is it proven whose account it was. Also for a passkey that should confirm something: `person` is then who is signed in, and `another_account` means that the passkey is right, but not theirs | |
 | `sign_in_canceled` | Someone went back to the app instead | |
-| `app_opened` | A session signed in to an app, or a machine got a token for it | `session-presented` |
+| `app_opened` | A session signed in to an app, or a machine got a token for it. With `by`, the app asked for that without a page | `session-presented` |
 | `app_refused` | Someone signed in, but may not use the app | |
 | `portal_used` | Someone opened the portal, or with `purpose` `history`, an admin read a history | `session-presented` |
-| `token_issued`, `token_renewed`, `token_used`, `token_revoked` | An app traded a code or refresh token, asked symbolon about a token, or gave its access up. Without asking, an app can use a token until it ends, and only the app knows | |
+| `token_issued`, `token_renewed`, `token_used`, `token_revoked` | An app traded a code or refresh token, asked symbolon about a token, or gave its access up, or a machine did. Without asking, an app can use a token until it ends, and only the app knows | |
 | `app_request_refused` | An app's request, token or proof was refused | |
 | `code_replayed`, `refresh_reused`, `proof_replayed` | Something that works once came again | |
-| `machine_refused`, `machine_unknown` | Someone named a machine and didn't prove to be it, or named none | |
+| `machine_refused`, `machine_unknown` | Someone named a machine and didn't prove to be it, or named none. With `secret` or `key`, what they sent was right, but not for now, here or their address | |
 | `session_ended` | Someone asked for the end of a session, or of a device's or browser's | |
 | `device_joined` | Someone's passkey said that two devices are the [same browser](deployment.md#one-device-at-several-servers-beta). There's one at each end, and `peer` is the other | |
 | `session_closed` | A session is gone before its time, whatever ended it | `session-revoked` |
@@ -107,16 +107,19 @@ the room of another:
 | New is | Listed |
 | --- | --- |
 | The first time a day that someone does it at all, with this app and passkey, to this account or passkey | Always. There's only so much that exists |
-| The first time that a session does it, or that it's done to a session or device | 500 a day. One session can't have as many without dozens of apps |
+| The first time that a session does it, or that it's done to a session or device | 500 a day. One session has as many only with dozens of apps, or if it's an admin's, about 70 accounts |
 | The first time that it comes from a network | 30 a day for each event. For IPv6, a network is the first 48 bits of an address |
 | The first time that it comes with a browser | 30 a day for each event |
 | Any other difference, such as the request, the change, the hour if it isn't `token_used` or `token_renewed`, or an account, app or passkey that doesn't exist | 30 a day for each event |
+
+**A limit belongs to whoever causes the event.** What an app does with someone's token, or whoever has that token, uses up limits of that app with that person: 10 in place of 30, and 50 in place of 500, for all of its events together. So does
+what another server does, and whoever has a link. A signed line has limits of its own too, as large as a person's, so that what was approved shows. An app that signs in someone without a page counts as the app too.
 
 **Strangers** can cause 30 entries of each event an hour, all together. From half full on, only the first is listed.
 
 ### What a flood can hide
 
-A flood hides only what the same person does, or what strangers do, and leaves more entries behind than anyone makes by themselves.
+A flood hides only what the same person or the same app with that person does, or what strangers do, and leaves more entries behind than anyone makes by themselves.
 
 | Who | Can hide | By |
 | --- | --- | --- |
@@ -125,10 +128,22 @@ A flood hides only what the same person does, or what strangers do, and leaves m
 | | What was asked for in a change of the same account, but not that something was, nor what was approved | 30 changes that day |
 | | From where, or with which browser, it did the same thing again | 30 networks that day, or 30 browsers. Any IPv6 range of /43 or larger has more than that, and many providers hand out larger ones |
 | | That a second stolen session of that person's did, from the same network and with the same browser, what it had already done that day | 30 times that day |
-| Whoever has a passkey | Which session and device did what that person had already done that day. Another app, account, passkey, network or browser still shows | About 100 sign-ins that day, each with an app and signing out. 500 of their entries are there |
+| Whoever has a passkey | Which session and device did what that person had already done that day. Another app, account, passkey, network or browser still shows | About 125 sign-ins that day, each with an app and signing out. 500 of their entries are there |
+| An app, or whoever has a token of its | When, from where, with which program and by which request that app did the same thing again for the same person. Not what another app did, nor what the person did themselves | 10 times that day |
+| | Which of the person's sessions that app did it for | 50 sessions that day |
 
-**Nobody can fill it quickly.** With a stolen session that takes 302 days, with a passkey 123, if there are 5 apps and room for 500,000. Strangers take 14 for the first half, and get little of the rest. Several at once take less. That's
-at most 1,700 entries a day with a stolen session, and 4,100 with a passkey. So alert when `symbolon_trail_entries` grows by 1,000 a day more than a week before, as [Monitoring](deployment.md#monitoring) says. There's time to end the sessions or raise `entries`.
+**Nobody can fill it quickly.** If someone does all that they can every day, room for 500,000 lasts for:
+
+| Who | If there are 5 apps |
+| --- | --- |
+| A stolen session | 340 days, with 1,500 a day |
+| A stolen session of an admin's, who can ask for changes of every account and read its history | 174 days with 100 accounts, 88 with 300 |
+| A passkey | 138 days, with 3,700 a day |
+| One app that has tokens of everyone | 76 days with 100 people, 25 with 300 |
+| Strangers | 14 days for the first half, and they get little of the rest |
+
+An admin's session adds about 14 entries a day for each account, and an app about 65 for each person. Several at once take less. So alert when `symbolon_trail_entries` grows by 1,000 a day more than a week before, as [Monitoring](deployment.md#monitoring) says.
+There's time to end the sessions, take the app out of the configuration, or raise `entries`.
 
 ## Beside an older version
 

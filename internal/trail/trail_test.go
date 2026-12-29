@@ -4,7 +4,9 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -294,10 +296,14 @@ func TestSessionsUseUpNothingElse(t *testing.T) {
 		return e, l.Add(e) == e.ID
 	}
 	needed := 0
-	for i := range 3 * sessions { // each signs in, opens an app and signs out
+	for i := range 3 * sessions { // each signs in, opens an app that gets a token, and signs out
 		session, listed := rand.Text(), 0
 		for _, event := range []string{"signed_in", "app_opened", "token_issued", "session_ended", "session_closed"} {
-			if _, is := add(event, func(e *Entry) { e.Session, e.Target = session, "" }); is {
+			if _, is := add(event, func(e *Entry) {
+				if e.Session, e.Target = session, ""; event == "token_issued" {
+					e.By = e.App
+				}
+			}); is {
 				listed++
 			}
 		}
@@ -371,43 +377,198 @@ func day(person string, day, slot int) (all []Entry) {
 	return all
 }
 
-// What a stolen session, whoever has a passkey, and a stranger can each cause.
-var (
-	bySession  = strings.Fields("app_opened app_refused portal_used passkey_asked sign_in_failed session_ended change_asked change_canceled app_request_refused token_issued token_renewed token_used token_revoked")
-	byPasskey  = append(strings.Fields("signed_in session_closed passkey_added passkey_removed passkey_renamed device_renamed person_blocked code_replayed refresh_reused logout_taken logout_missed"), bySession...)
-	byStranger = strings.Fields("passkey_asked sign_in_failed sign_in_canceled app_request_refused machine_refused machine_unknown line_refused line_malformed approver_refused proof_replayed peer_refused internal_error")
-)
+// causes is who can cause each event: whoever has a session or also the passkey, an admin with someone else's account, an app, a machine, another
+// server, who has a signed line or a link, a stranger, or this server by itself. Whoever adds an event has to say so here.
+var causes = map[string]string{
+	"passkey_asked": "session stranger", "signed_in": "passkey", "sign_in_failed": "session stranger", "sign_in_canceled": "stranger",
+	"app_opened": "session app machine", "app_refused": "session app machine", "portal_used": "session", "device_joined": "passkey",
+	"session_ended": "session admin app server", "session_closed": "passkey", "logout_taken": "app", "logout_missed": "app",
+	"token_issued": "app", "token_renewed": "app", "token_used": "app", "token_revoked": "app machine", "code_replayed": "app", "refresh_reused": "app",
+	"app_request_refused": "app machine stranger", "proof_replayed": "app machine stranger", "machine_refused": "machine stranger", "machine_unknown": "stranger",
+	"change_asked": "session admin link", "change_canceled": "session admin", "person_blocked": "admin", "person_unblocked": "line",
+	"account_saved": "line", "account_removed": "line", "passkey_added": "line", "passkey_removed": "passkey", "passkey_renamed": "passkey",
+	"device_renamed": "passkey", "line_used": "line", "line_refused": "stranger", "line_malformed": "stranger", "approver_refused": "stranger",
+	"peer_refused": "server stranger", "peer_failed": "server", "peer_outdated": "server", "internal_error": "session app stranger",
+	"server_started": "itself", "server_stopped": "itself", "trail_failed": "itself", OlderVersion: "itself", Shortened: "itself", Full: "itself", Missed: "itself",
+}
 
-// flood does all that someone can to be listed, with five apps, and each thing twice so that it's repeated too. It's new in one way at a time,
-// since it's listed once for all of them. Without a person, it's a stranger.
-func flood(l *Log, events []string, person string) {
-	text := strings.Repeat("x", 170)
-	for _, event := range events {
-		add := func(count int, change func(e *Entry, i int)) {
-			for i := range count {
-				e := at(event, person, "s", "")
-				if e.App = "0"; person == "" {
-					e.Session = ""
-				}
-				e.Redirect = text
-				change(&e, i)
-				l.Add(e)
-				e.ID = rand.Text()
-				l.Add(e)
+// by returns the events that someone can cause, such as "session", or an app or server with a name of its own: "app 1".
+func by(who string) (events []string) {
+	for event, all := range causes {
+		if slices.Contains(strings.Fields(all), strings.Fields(who)[0]) {
+			events = append(events, event)
+		}
+	}
+	slices.Sort(events)
+	return events
+}
+
+// caused returns an entry about a person as the server makes it if someone causes it, the same each time but for its ID.
+func caused(who, event, person string) Entry {
+	e := at(event, person, "s", "same")
+	e.ID = rand.Text()
+	switch strings.Fields(who)[0] {
+	case "session", "passkey":
+		e.App = "0"
+	case "admin":
+		e.By = "admin"
+	case "app":
+		e.App, e.By, e.SID = who, who, "sid"
+	case "machine":
+		e.Person, e.Session, e.App, e.Secret = "3", "", "0", "secret"
+	case "server":
+		if e.Session, e.Peer = "", who; event != "session_ended" {
+			e.Person = ""
+		}
+	case "line":
+		e.Session, e.Change = "", "change"
+	case "link":
+		e.Session = ""
+	case "stranger":
+		e.Person, e.Session = map[string]string{"machine_refused": "3"}[event], "" // whose name they give
+	}
+	return e
+}
+
+// ways is how an entry can be new in what someone can have as much of as they like.
+var ways = []struct {
+	name   string
+	change func(e *Entry, i int)
+}{
+	{"request", func(e *Entry, _ int) { e.Request = rand.Text() }},
+	{"network", func(e *Entry, i int) { e.Client = fmt.Sprintf("2001:db8:%x::1", i) }},
+	{"browser", func(e *Entry, _ int) { e.Agent = rand.Text() + strings.Repeat("x", 170) }},
+	{"session", func(e *Entry, _ int) { e.Session = rand.Text() }},
+}
+
+// TestEveryoneUsesUpOnlyTheirOwn goes over every event, and everyone who can cause it. Each does all that they can, in ever new ways. Whatever anyone
+// else causes then is listed whole, and so is the first thing about it that's new in any way.
+func TestEveryoneUsesUpOnlyTheirOwn(t *testing.T) {
+	for file, names := range map[string]string{"../telemetry/telemetry.go": ` Event += "([a-z_]+)"`, "entry.go": `= "([a-z_]+)"\n`} {
+		text, err := os.ReadFile(file)
+		found := regexp.MustCompile(names).FindAllStringSubmatch(string(text), -1)
+		if err != nil || len(found) < 4 {
+			t.Fatalf("%d events in %s: %v", len(found), file, err)
+		}
+		for _, name := range found {
+			if causes[name[1]] == "" {
+				t.Errorf("nothing says who causes %s", name[1])
 			}
 		}
-		add(made, func(e *Entry, _ int) { e.Request = rand.Text() })
-		if person != "" {
-			add(5, func(e *Entry, i int) { e.App = fmt.Sprint(i) })
-			add(made, func(e *Entry, i int) { e.Client = fmt.Sprintf("2001:db8:%x::1", i) })
-			add(made, func(e *Entry, _ int) { e.Agent = rand.Text() + text })
+	}
+	// Whoever has the passkey is the person of the session too, so those two share.
+	everyone := []string{"session", "passkey", "admin", "app 1", "app 2", "machine", "server 1", "server 2", "line", "link", "stranger"}
+	for _, flooder := range everyone {
+		var flooded Log
+		most := sessions
+		for _, event := range by(flooder) {
+			most += 3*made + 1
+			for _, way := range ways {
+				count := 2 * made
+				if way.name == "session" {
+					count = sessions
+				}
+				for i := range count {
+					if e := caused(flooder, event, "1"); way.name != "session" || e.Session != "" {
+						way.change(&e, i)
+						flooded.Add(e)
+					}
+				}
+			}
 		}
-		if event == "signed_in" { // with real sessions, each of which they end
-			add(sessions, func(e *Entry, _ int) { e.Session = rand.Text() })
-			add(sessions, func(e *Entry, _ int) { e.Event, e.Target = "session_ended", rand.Text() })
+		listed := 0
+		for more := flooded.Take(false); len(more) > 0; more = flooded.Take(false) {
+			listed += len(more)
+		}
+		if listed > most {
+			t.Errorf("%d entries by %s, not %d", listed, flooder, most)
+		}
+		for _, who := range everyone {
+			if who == flooder || strings.Contains("session passkey", who) && strings.Contains("session passkey", flooder) {
+				continue
+			}
+			for _, event := range by(who) { // each as if it were the only one
+				first, l := caused(who, event, "1"), Log{rooms: map[string]*room{}}
+				for name, r := range flooded.rooms {
+					l.rooms[name] = &room{seen: maps.Clone(r.seen), listed: maps.Clone(r.listed)}
+				}
+				if l.Add(first) != first.ID {
+					t.Errorf("%s hides that %s caused %s", flooder, who, event)
+				}
+				for _, way := range ways {
+					e := caused(who, event, "1")
+					if way.change(&e, 1e6); (way.name != "session" || first.Session != "") && l.Add(e) != e.ID {
+						t.Errorf("%s hides a new %s where %s caused %s", flooder, way.name, who, event)
+					}
+				}
+			}
 		}
 	}
 }
+
+// What was approved for one account shows whole, for as many changes a day as a person has room for.
+func TestApprovedShows(t *testing.T) {
+	var l Log
+	for i := range made {
+		for _, event := range []string{"line_used", "account_saved"} {
+			e := caused("line", event, "1")
+			if e.Change = fmt.Sprint(i); l.Add(e) != e.ID {
+				t.Fatalf("%s of change %d is only counted", event, i)
+			}
+		}
+	}
+}
+
+// Whoever has a session or the passkey can also have each app that they open do all that it can. That's five apps here.
+var (
+	bySession = []string{"session", "app 0", "app 1", "app 2", "app 3", "app 4"}
+	byPasskey = append([]string{"passkey"}, bySession...)
+)
+
+// flood does all that some can to be listed, and each thing twice so that it's repeated too. It's new in one way at a time, since it's listed once
+// for all of them. An admin's session does all that it can to so many accounts.
+func flood(l *Log, person string, accounts int, all ...string) {
+	for _, who := range all {
+		for _, event := range by(who) {
+			add := func(count int, change func(e *Entry, i int)) {
+				for i := range count {
+					e := caused(who, event, person)
+					e.Redirect = strings.Repeat("x", 170)
+					change(&e, i)
+					l.Add(e)
+					e.ID = rand.Text()
+					l.Add(e)
+				}
+			}
+			for _, way := range ways[:3] {
+				add(made, way.change)
+			}
+			switch {
+			case who == "session":
+				add(5, func(e *Entry, i int) { e.App = fmt.Sprint(i) })
+			case event == "signed_in": // with real sessions, each of which they end
+				add(sessions, ways[3].change)
+				add(sessions, func(e *Entry, _ int) { e.Event, e.Target = "session_ended", rand.Text() })
+			case event == "token_issued" && all[0] == "passkey": // in each of those
+				add(fewSessions, ways[3].change)
+			}
+			for _, purpose := range map[string][]string{"portal_used": {"history"}, "change_asked": purposes, "change_canceled": purposes}[event] {
+				if who == "session" {
+					add(accounts, func(e *Entry, i int) {
+						if e.App, e.Purpose = "", purpose; purpose == "history" {
+							e.Target = fmt.Sprint("a", i)
+						} else {
+							e.Person, e.By = fmt.Sprint("a", i), person
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// purposes is what an admin's session can ask for without the passkey.
+var purposes = []string{"set-account", "remove-account", "unblock"}
 
 // says fails unless a document has the words.
 func says(t *testing.T, document, format string, values ...any) {
@@ -420,16 +581,14 @@ func says(t *testing.T, document, format string, values ...any) {
 
 // If someone causes as much as they can every day, it takes as long to fill the trail as the documents say, and the alert is below that.
 func TestNobodyFillsItQuickly(t *testing.T) {
-	const days, warm = 8, 3 // after which each day is like the one before
-	aDay := map[string]int{}
-	for name, events := range map[string][]string{"session": bySession, "passkey": byPasskey, "stranger": byStranger} {
+	const days, warm = 5, 3 // after which each day is like the one before
+	aDay := func(accounts int, all ...string) (listed int) {
 		synctest.Test(t, func(t *testing.T) {
 			var l Log
-			person, every := "1", 24
-			if name == "stranger" {
-				person, every = "", 1
+			every := 24
+			if all[0] == "stranger" {
+				every = 1
 			}
-			listed := 0
 			for hour := 0; hour < days*24; hour += every {
 				if hour == warm*24 {
 					listed = 0
@@ -437,26 +596,38 @@ func TestNobodyFillsItQuickly(t *testing.T) {
 				for more := l.Take(false); len(more) > 0; more = l.Take(false) { // first, so that all of it is new again
 					listed += len(more)
 				}
-				flood(&l, events, person)
+				flood(&l, "1", accounts, all...)
 				time.Sleep(time.Duration(every) * time.Hour)
 			}
-			aDay[name] = listed / (days - warm)
 		})
+		return listed / (days - warm)
 	}
 	const room = 500_000
 	hundreds := func(count int) string { return fmt.Sprintf("%d,%d00", (count+99)/1000, (count+99)/100%10) }
-	says(t, "trail.md", "With a stolen session that takes %d days, with a passkey %d", room/aDay["session"], room/aDay["passkey"])
-	says(t, "trail.md", "Strangers take %d for the first half", room/2/aDay["stranger"])
-	says(t, "trail.md", "at most %s entries a day with a stolen session, and %s with a passkey", hundreds(aDay["session"]), hundreds(aDay["passkey"]))
-	says(t, "goals.md", "in %d days with a passkey", room/aDay["passkey"])
-	says(t, "trail.md", "%d a day. One session", sessions)
+	session, passkey, stranger, app := aDay(0, bySession...), aDay(0, byPasskey...), aDay(0, "stranger"), aDay(0, "app 0")
+	account := (aDay(100, bySession...) - session) / 100
+	t.Logf("a day: %d with a session, %d with a passkey, %d of strangers, %d by an app for each person, %d by an admin for each account", session, passkey, stranger, app, account)
+	says(t, "trail.md", "| A stolen session | %d days, with %s a day |", room/session, hundreds(session))
+	says(t, "trail.md", "| A passkey | %d days, with %s a day |", room/passkey, hundreds(passkey))
+	says(t, "trail.md", "| Strangers | %d days for the first half", room/2/stranger)
+	says(t, "trail.md", "| %d days with 100 accounts, %d with 300 |", room/(session+100*account), room/(session+300*account))
+	says(t, "trail.md", "| %d days with 100 people, %d with 300 |", room/(100*app), room/(300*app))
+	says(t, "trail.md", "about %d entries a day for each account", account)
+	says(t, "trail.md", "about %d for each person", app)
+	says(t, "goals.md", "in %d days with a passkey", room/passkey)
+	says(t, "goals.md", "in %d with an app that 100 people use", room/(100*app))
+	says(t, "trail.md", "| %d a day. ", sessions)
+	says(t, "trail.md", "an admin's, about %d accounts", (sessions-len(by("session"))+1)/(1+2*len(purposes)))
 	says(t, "trail.md", "%d a day for each event", made)
+	says(t, "trail.md", "| %d times that day |", few)
+	says(t, "trail.md", "| %d sessions that day |", fewSessions)
+	says(t, "trail.md", "%d in place of %d, and %d in place of %d", few, made, fewSessions, sessions)
 	const alert = 1000
 	says(t, "trail.md", "grows by %s a day more than a week before", hundreds(alert))
 	says(t, "deployment.md", "`delta(symbolon_trail_entries[1d]) - delta(symbolon_trail_entries[1d] offset 1w) > %d`", alert)
-	for name, listed := range aDay {
+	for name, listed := range map[string]int{"a session": session, "a passkey": passkey, "strangers": stranger, "an app that 100 people use": 100 * app} {
 		if listed < alert*5/4 {
-			t.Errorf("a %s adds only %d a day, which raises no alert", name, listed)
+			t.Errorf("%s adds only %d a day, which raises no alert", name, listed)
 		}
 	}
 }
@@ -492,28 +663,39 @@ func TestTokensAreCountedForADay(t *testing.T) {
 	})
 }
 
-// A year has room for as many people as trail.md says.
+// A year has room for as many people as trail.md says, and a machine takes as much of it.
 func TestYearHasRoom(t *testing.T) {
 	const days, warm = 28, 7
-	entries := 0
-	synctest.Test(t, func(t *testing.T) {
-		var l Log
-		for n := range days {
-			if n == warm {
-				entries = 0
-			}
-			for slot := range 24 * 12 {
-				for _, e := range day("1", n, slot) {
-					l.Add(e)
+	aDay := func(make func(n, slot int) []Entry) (entries int) {
+		synctest.Test(t, func(t *testing.T) {
+			var l Log
+			for n := range days {
+				if n == warm {
+					entries = 0
 				}
-				entries += len(l.Take(false))
-				time.Sleep(5 * time.Minute)
+				for slot := range 24 * 12 {
+					for _, e := range make(n, slot) {
+						l.Add(e)
+					}
+					entries += len(l.Take(false))
+					time.Sleep(5 * time.Minute)
+				}
 			}
+		})
+		return entries / (days - warm)
+	}
+	machine := aDay(func(_, slot int) []Entry {
+		if slot%12 > 0 {
+			return nil
 		}
+		used := caused("app 1", "token_used", "3")
+		used.Session, used.SID = "", ""
+		return []Entry{caused("machine", "app_opened", ""), used}
 	})
-	aDay := entries / (days - warm)
-	says(t, "trail.md", "enough for about %d people", 500_000/365/aDay/5*5)
-	says(t, "trail.md", "makes about %d entries a day", (aDay+5)/10*10)
+	says(t, "trail.md", "every hour makes %d,000 a year", (machine*365+500)/1000)
+	person := aDay(func(n, slot int) []Entry { return day("1", n, slot) })
+	says(t, "trail.md", "enough for about %d people", 500_000/365/person/5*5)
+	says(t, "trail.md", "makes about %d entries a day", (person+5)/10*10)
 }
 
 // Whatever ten accounts and strangers do, all at once, also while nothing can be written, and with 300 others there, what a person does is listed
@@ -526,9 +708,9 @@ func TestRoomsAreApart(t *testing.T) {
 				for slot := range 24 * 12 {
 					if others && slot == 0 {
 						for who := range 10 {
-							flood(&l, byPasskey, fmt.Sprint("x", who))
+							flood(&l, fmt.Sprint("x", who), 0, byPasskey...)
 						}
-						flood(&l, byStranger, "")
+						flood(&l, "", 0, "stranger")
 					}
 					for who := range 300 {
 						if others && slot%48 == 0 {
@@ -668,7 +850,7 @@ func TestMemoryIsBounded(t *testing.T) {
 		waiting := 0
 		most := held(func(l *Log) {
 			for n := range 6 {
-				flood(l, byPasskey, "1")
+				flood(l, "1", 0, byPasskey...)
 				l.Return(l.Take(false), true)
 				time.Sleep(24 * time.Hour)
 				if now := len(l.rooms["1"].waiting); n > 0 && now != waiting {

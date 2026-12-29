@@ -13,9 +13,9 @@ import (
 	"github.com/justin13888/symbolon/internal/telemetry"
 )
 
-// noteGrant notes for the trail what an app's code or token belongs to.
+// noteGrant notes for the trail what an app's code or token belongs to, and that the app does what follows, or whoever has it.
 func noteGrant(ctx context.Context, g *store.Grant) {
-	telemetry.Note(ctx, "person", g.Person, "app", g.App, "sid", store.SID(g.Session, g.App), "session", g.Session, "device", g.Device, "passkey", g.Passkey)
+	telemetry.Note(ctx, "person", g.Person, "by", g.App, "app", g.App, "sid", store.SID(g.Session, g.App), "session", g.Session, "device", g.Device, "passkey", g.Passkey)
 }
 
 // person returns who a grant is for, unless their access has since been taken away.

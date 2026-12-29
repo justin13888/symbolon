@@ -14,14 +14,20 @@ import (
 	"time"
 )
 
-// How much that's new is listed for each person a day, so that nobody can fill the trail or the memory. The rest is counted.
+// How much that's new is listed for each person a day, so that nobody can fill the trail or the memory. The rest is counted. A limit belongs to
+// whoever causes the event.
 const (
 	// made is how many networks each event may come from, with how many browsers, and with how many different details, which whoever sends it can
 	// make up. Strangers together get as many of each event an hour.
 	made = 30
-	// sessions is how many things that a session is the first to do, or that are done to a session or device. One session can't use that up
-	// without dozens of apps.
+	// few is that for whoever acts for someone else, such as an app with their token, and for all of their events together. Each has limits of
+	// its own with each person.
+	few = 10
+	// sessions is how many things that a session is the first to do, or that are done to a session or device. One session uses that up
+	// only with dozens of apps, or an admin's with as many accounts.
 	sessions = 500
+	// fewSessions is that for whoever acts for someone else.
+	fewSessions = 50
 	// batch is about how many are written at once, since a sign-in waits while the database is written.
 	batch = 1000
 )
@@ -63,10 +69,31 @@ func (r *room) say(again *repeat) {
 	}
 }
 
-// stranger reports whether whoever caused it had proved nothing, so that anyone can do it again and again.
+// signed reports whether a signed line did it, which anyone can bring.
+func (e *Entry) signed() bool { return e.Event == "line_used" || e.Change != "" && e.By == "" }
+
+// stranger reports whether whoever caused it had proved nothing, so that anyone can do it again and again. A machine's secret or key has a name
+// here only if it was the right one.
 func (e *Entry) stranger() bool {
+	proved := e.Client == "" || e.Session != "" || e.Peer != "" || e.Secret != "" || e.Key != "" || e.signed()
 	named := e.Event == "machine_refused" || e.Event == "sign_in_failed" && e.Reason != "blocked"
-	return e.Client != "" && e.Session == "" && (e.Person == "" || named)
+	return !proved && (e.Person == "" || named)
+}
+
+// other returns whose limits an entry uses in a person's room, if it's neither theirs nor a stranger's: whoever causes something uses up only
+// their own.
+func (e *Entry) other() string {
+	switch {
+	case e.signed():
+		return "a line"
+	case e.By != "" && e.App != "":
+		return "app " + e.By
+	case e.Peer != "" && e.By == "" && e.Session == "":
+		return "server " + e.Peer
+	case e.Event == "change_asked" && e.Session == "":
+		return "a link"
+	}
+	return ""
 }
 
 // who returns who did it: the person it's about, unless another account did. For a stranger and the server itself, that's nobody.
@@ -124,7 +151,7 @@ func (l *Log) parts(e Entry) ([]part, time.Duration) {
 		Event: e.Event, Person: e.Person, By: e.By, App: e.App, Passkey: e.Passkey, Secret: e.Secret, Key: e.Key, Peer: e.Peer, Version: e.Version,
 		Purpose: e.Purpose, Reason: e.Reason, Unknown: e.Unknown, Portal: e.Portal, New: e.New, Synced: e.Synced, Verified: e.Verified,
 	}
-	if e.Event == "sign_in_failed" {
+	if e.Event == "sign_in_failed" && e.Reason != "blocked" && e.Reason != "another_account" { // for those it was the right one
 		known.Passkey = ""
 	}
 	if e.Unknown {
@@ -142,12 +169,17 @@ func (l *Log) parts(e Entry) ([]part, time.Duration) {
 	if e.Event != "token_used" && e.Event != "token_renewed" { // apps do that all day long, for everyone
 		e.Time = at
 	}
+	other := e.other()
+	details, ends, limit := made, sessions, other+" "+e.Event
+	if other != "" && !e.signed() { // all that was approved must show
+		details, ends, limit = few, fewSessions, other
+	}
 	return []part{
-		{e, e.Event, made},
-		{session, "sessions", sessions},
+		{e, limit, details},
+		{session, other + " sessions", ends},
 		{known, "", math.MaxInt},
-		{Entry{Event: e.Event, Client: network(e.Client)}, e.Event + " from", made},
-		{Entry{Event: e.Event, Agent: e.Agent}, e.Event + " with", made},
+		{Entry{Event: e.Event, By: other, Client: network(e.Client)}, limit + " from", details},
+		{Entry{Event: e.Event, By: other, Agent: e.Agent}, limit + " with", details},
 	}, 24 * time.Hour
 }
 

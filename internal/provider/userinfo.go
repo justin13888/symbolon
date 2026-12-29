@@ -92,7 +92,7 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w, "invalid_token", "the person has no access to this app any more")
 		return
 	}
-	p.events.Trace(ctx, telemetry.TokenUsed, "by", app.ID)
+	p.events.Trace(ctx, telemetry.TokenUsed)
 	answer(w, r, claims(person, app, access.Scopes))
 }
 

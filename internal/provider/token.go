@@ -89,7 +89,9 @@ func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 		case by.why != "":
 			p.refuseMachine(w, r, by)
 		default:
-			if err := db.EndMachineToken(ctx, token, by.ID); err != nil {
+			if err := db.EndMachineToken(ctx, token, by.ID); err == nil {
+				p.events.Trace(ctx, telemetry.TokenRevoked, "person", by.ID, by.kind, by.name)
+			} else if !errors.Is(err, store.ErrNotFound) {
 				p.refuse(w, r, failure(err))
 			}
 		}
@@ -105,7 +107,7 @@ func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 	if err == nil && g.App == app.ID {
 		if err = db.EndGrant(ctx, g.ID); err == nil {
 			noteGrant(ctx, g)
-			p.events.Trace(ctx, telemetry.TokenRevoked, "by", app.ID)
+			p.events.Trace(ctx, telemetry.TokenRevoked)
 		}
 	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {

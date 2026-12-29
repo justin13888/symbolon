@@ -241,6 +241,7 @@ func (p *Provider) Silent(w http.ResponseWriter, req *http.Request, r *Request, 
 		if !shown {
 			continue
 		}
+		telemetry.Note(ctx, "by", app.ID) // no page asked the person
 		next, err := p.Continue(ctx, r, app, s)
 		switch {
 		case err == nil:
