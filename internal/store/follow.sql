@@ -13,6 +13,15 @@ CREATE TABLE followed (
   size   INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
+-- What a peer signed before and after each time that its trail wasn't the same any more, as in `said`. The two contradict each other.
+CREATE TABLE disputed (
+  id   INTEGER PRIMARY KEY,
+  peer TEXT NOT NULL,
+  time INTEGER NOT NULL,
+  was  TEXT NOT NULL,
+  now  TEXT NOT NULL
+) STRICT;
+
 -- The entries, as they came. If a peer writes one again, both stay.
 CREATE TABLE copies (
   id     INTEGER PRIMARY KEY,

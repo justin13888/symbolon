@@ -21,7 +21,7 @@ checked if it was printed without a filter: its last line says where it must end
 
 ## Between servers
 
-Once a minute, each server tells the others how far its trail goes. It signs that with its link key, with the hash of the entry up to which the other one had followed it, so any change before that shows. **That says nothing about people,** only how busy a server is.
+Once a minute, each server tells the others how far its trail goes. It signs that with its link key, with the hash of the entry up to which the other one had followed it. So it shows if the trail was cut short, or written again from any entry on. If one in the middle was changed and those after it left as they are, that hash stays the same: this shows only in that server's own check, or [when you compare](#what-the-others-notice). **That says nothing about people,** only how busy a server is.
 
 **To also keep what happened,** name the servers that get a copy of every entry:
 
@@ -34,7 +34,7 @@ They get it within seconds, and hold it apart from their own trail, for as long 
 Copies start with the oldest entry that there is if the other server never heard from this one, and otherwise when the setting is turned on.
 
 ```sh
-symbolon audit --server auth.example.com --config config.toml   # at auth2: what it has of auth's, and what auth signed last
+symbolon audit --server auth.example.com --config config.toml   # at auth2: what it has of auth's, and what auth signed
 ```
 
 ### What the others notice
@@ -54,11 +54,13 @@ An alarm isn't proof of an attack: [restoring a backup](deployment.md#after-rest
 
 `was` and `is` are the number and hash of the last entry that this server had followed, and of the one that it was told of now. After a change, a server with copies gets everything again and keeps both.
 
-**If one of these isn't yours,** run `symbolon audit --server` at the server that noticed, and compare: an entry in both trails must be the same. Where only hashes are known, look for the one that was signed: it's in `before` of the entry with the next number.
+**If one of these isn't yours,** run `symbolon audit --server` at the server that noticed, and compare: an entry in both trails must be the same. It also prints what the other one `signed` before an alarm and what it `then signed`, for `rewritten`, `went_back` and `missing`, once it has checked both signatures.
+So where there are no entries, take the number and hash in the `end` of the first: in the other one's own trail, `before` of the entry with the next number must be that hash. If it isn't, that server changed its trail, and can't say that it was accused falsely: whoever has this server's database and
+configuration can check the signatures too. The first 16 of these pairs stay for as long as an entry. It also says `WRONG:` if a copy has an entry from another server.
 
 ### What it can't do
 
-- **Whoever took a server over can have it lie from then on,** or stop its check. Only what others had before is safe, and the last seconds may be missing.
+- **Whoever took a server over can have it lie from then on,** or stop its check, and then a change in the middle shows only when you compare a copy. Only what others had before is safe, and the last seconds may be missing.
 - A server that isn't in `send_to` sees that something was changed, but not what. If they couldn't reach each other for as long as its `keep`, the other one believes that what it missed has expired.
 - If every server is taken over, nothing shows. Then only what's stored elsewhere helps: a scheduled `symbolon audit`, or one more symbolon that nobody signs in to, named in `send_to`.
 - Copies of one server take at most 1,000 bytes for each of the receiver's `entries`, so about 500 MB. One that sends lies can fill its own room, but nobody else's.

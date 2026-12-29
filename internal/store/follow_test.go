@@ -473,6 +473,49 @@ func TestEntriesStopComing(t *testing.T) {
 	}
 }
 
+// TestDisputedIsKept has two servers' trails change over and over. What each signed before and after the first times stays for as long as an entry.
+func TestDisputedIsKept(t *testing.T) {
+	both(t, func(t *testing.T, f *follower) {
+		ctx := t.Context()
+		s := open(t)
+		must[int](t)(s.Record(ctx, happened(3, 0), 100))
+		f.hear(t, s)
+		disputed := func() []string {
+			t.Helper()
+			return must[[]string](t)(f.Disputed(ctx, "one"))
+		}
+		if got := disputed(); len(got) > 0 {
+			t.Fatalf("nothing was changed, and it keeps %q", got)
+		}
+		signed, err := follows(ctx, f.db, "one")
+		check(t, err, nil)
+		rewrite(t, s, 2, "signed_on")
+		f.hear(t, s)
+		first := disputed()
+		if len(first) != 2 || first[0] != signed.said || !strings.Contains(first[1], `"last":2`) || !strings.HasSuffix(first[1], "\nsignature") {
+			t.Fatalf("it keeps %q", first)
+		}
+		for i := range 2 * maxDisputed {
+			rewrite(t, s, 2, fmt.Sprint(i))
+			f.hear(t, s)
+		}
+		if got := disputed(); len(got) != 2*maxDisputed || !slices.Equal(got[:2], first) {
+			t.Errorf("it keeps %d", len(got))
+		}
+		if got := must[[]string](t)(f.Disputed(ctx, "two")); len(got) > 0 {
+			t.Errorf("of another one it has %q", got)
+		}
+		check(t, f.Forget(ctx, time.Now().Add(-time.Hour)), nil)
+		if len(disputed()) == 0 {
+			t.Error("it's gone too soon")
+		}
+		check(t, f.Forget(ctx, time.Now().Add(time.Hour)), nil)
+		if got := disputed(); len(got) > 0 {
+			t.Errorf("%d stay for good", len(got))
+		}
+	})
+}
+
 // TestCopiesAreBounded has a server send all that it can. It gets its own room, and nobody else's, and changes nothing that's there.
 func TestCopiesAreBounded(t *testing.T) {
 	s, ctx := open(t), t.Context()

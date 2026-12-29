@@ -211,7 +211,7 @@ blocked stays.
 | An attacker has, or does | Elsewhere they can | They can't, because |
 | --- | --- | --- |
 | **One server** | Block everyone and remove every passkey, on all servers, which ends their sessions. Read everything that's shared, and with a portal who is signed in where | Add or change an account or passkey elsewhere, or lift a block: it needs the line key, and each server checks. The rows below have the ways in that are left: a machine's secret, an admin who approves what isn't so, and a server that starts with nothing else to go by |
-| It changes its audit trail, or stops telling of it | Have it lie from then on | The others have [what it said before](trail.md#what-the-others-notice), and note the difference. A false alarm changes nothing but their trails, where it's counted after a few |
+| It changes its audit trail, or stops telling of it | Have it lie from then on | The others have [what it signed before](trail.md#what-the-others-notice), and note the difference. A false alarm changes nothing but their trails, where it's counted after a few |
 | It wants to know what people do elsewhere | Learn how many entries each server's trail has, and their hashes | Only a server in `send_to` gets entries, and it can't ask for them. If yours is, it has [all that they say](trail.md#between-servers) |
 | It lies about the time | Nothing | Rules 2 and 5 use no server's clock |
 | It sends old facts again | Nothing | Rules 1 to 7 give the same result |

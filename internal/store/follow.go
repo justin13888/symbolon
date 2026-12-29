@@ -121,6 +121,12 @@ func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room i
 		}
 		was, reason = at.place, at.judge(m, now())
 		again := slices.Contains([]string{"went_back", "rewritten", "missing"}, reason)
+		if again { // the first of them stay, so that the peer can't push out what proves it with more
+			if _, err := tx.ExecContext(ctx, `INSERT INTO disputed (peer, time, was, now) SELECT ?1, ?2, ?3, ?4
+				WHERE (SELECT count(*) FROM disputed WHERE peer = ?1) < ?5`, peer, now(), at.said, m.Signed+"\n"+m.Signature, maxDisputed); err != nil {
+				return err
+			}
+		}
 		if withheld && (reason == "" || reason == Expired) {
 			reason = "withheld"
 		}
@@ -157,9 +163,19 @@ func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room i
 // Expired is the reason for entries that are gone, which is no alarm: this server was away for longer than the peer keeps them, or so that says.
 const Expired = "expired"
 
-// Forget deletes copies from before the time, a thousand at once, so that nothing else waits long.
+// maxDisputed is how many pairs of statements that contradict each other are kept of a peer. Each has at most trail.MaxSigned twice.
+const maxDisputed = 16
+
+// Disputed returns what a peer signed before and after each time that its trail wasn't the same any more, with each signature in the next line.
+// Whoever has both and the peer's key can prove it.
+func (s *Store) Disputed(ctx context.Context, peer string) ([]string, error) {
+	return query(ctx, s.read, scanText, "SELECT said FROM (SELECT id, 1 AS half, was AS said FROM disputed WHERE peer = ?1 UNION ALL SELECT id, 2, now FROM disputed WHERE peer = ?1) ORDER BY id, half", peer)
+}
+
+// Forget deletes what's from before the time and other servers', a thousand copies at once, so that nothing else waits long.
 func (s *Store) Forget(ctx context.Context, before time.Time) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM copies WHERE id IN (SELECT id FROM copies WHERE time < ? ORDER BY time, id LIMIT 1000)", before.UnixMilli())
+	_, err := s.db.ExecContext(ctx, `DELETE FROM copies WHERE id IN (SELECT id FROM copies WHERE time < ?1 ORDER BY time, id LIMIT 1000);
+		DELETE FROM disputed WHERE time < ?1`, before.UnixMilli())
 	return err
 }
 

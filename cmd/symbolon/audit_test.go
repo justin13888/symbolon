@@ -4,8 +4,10 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -115,16 +117,17 @@ func TestAuditOfAnotherServer(t *testing.T) {
 	var texts []string
 	before := ""
 	for i, person := range []string{"1", "2"} {
-		text, err := (&trail.Entry{Number: int64(i + 1), Before: before, ID: "x", Time: time.Now(), Event: "signed_in", Person: person}).Text()
+		text, err := (&trail.Entry{Number: int64(i + 1), Before: before, ID: "x", Time: time.Now(), Server: of.Name(), Event: "signed_in", Person: person}).Text()
 		if err != nil {
 			t.Fatal(err)
 		}
 		before = trail.Hash(text)
 		texts = append(texts, text)
 	}
-	follow := func(as *config.Config, has int64, hash string, texts ...string) {
+	follow := func(as *config.Config, has int64, hash, end string, texts ...string) {
 		t.Helper()
-		statement, err := json.Marshal(trail.Statement{Server: of.Name(), Has: has, Hash: hash, First: 1, Last: 2, End: trail.End(2, before)})
+		last, _ := trail.Parse(end)
+		statement, err := json.Marshal(trail.Statement{Server: of.Name(), Has: has, Hash: hash, First: 1, Last: last, End: end})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -140,7 +143,8 @@ func TestAuditOfAnotherServer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	follow(of, 0, "", texts...)
+	end := trail.End(2, before)
+	follow(of, 0, "", end, texts...)
 	if got := symbolon(t, "audit", "--server", of.Name(), "--config", file); got != strings.Join(texts, "\n")+"\n" {
 		t.Errorf("got %s", got)
 	}
@@ -148,6 +152,14 @@ func TestAuditOfAnotherServer(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 	fails("with a copy", "needs --config", "--copy", file)
+	// Entries that say they're another server's could pass as that one's.
+	texts[1], err = (&trail.Entry{Number: 3, Before: before, ID: "x", Server: home.Name()}).Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	follow(of, 2, before, trail.End(3, trail.Hash(texts[1])), texts[1])
+	fails("one of another server's", "1 things are wrong", "--config", file)
+	before, end = trail.Hash(texts[1]), trail.End(3, trail.Hash(texts[1]))
 	raw, err := sql.Open("sqlite", home.Database)
 	if err != nil {
 		t.Fatal(err)
@@ -157,6 +169,25 @@ func TestAuditOfAnotherServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	fails("one is gone", "isn't what was written", "--config", file)
-	follow(home, 2, before) // which a thief of the database could store, without the other one's key
+	follow(home, 3, before, end) // which a thief of the database could store, without the other one's key
 	fails("someone else signed", "what auth2.example.com said", "--config", file)
+
+	// What contradicts what it said before is shown, if it signed both.
+	follow(of, 3, before, end)
+	follow(of, 3, trail.Hash("another"), trail.End(3, trail.Hash("another")))
+	stderr := os.Stderr
+	read, write, _ := os.Pipe()
+	os.Stderr = write
+	_, _ = try(t, "audit", "--server", of.Name(), "--config", file)
+	os.Stderr = stderr
+	_ = write.Close()
+	said, _ := io.ReadAll(read)
+	if got := regexp.MustCompile(`(?m)^auth2.example.com (.*): .*"hash":"(.{4})`).FindAllStringSubmatch(string(said), -1); len(got) != 3 ||
+		got[0][1] != "signed" || got[0][2] != before[:4] || got[1][1] != "but then signed" || got[1][2] == before[:4] || got[2][1] != "signed last" {
+		t.Errorf("it says %s", said)
+	}
+	if _, err := raw.ExecContext(t.Context(), "UPDATE disputed SET was = replace(was, '\"last\":3', '\"last\":4')"); err != nil {
+		t.Fatal(err)
+	}
+	fails("an accusation that's made up", "what auth2.example.com said", "--config", file)
 }

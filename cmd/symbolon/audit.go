@@ -21,7 +21,7 @@ import (
 
 // audit is the command that prints the audit trail, and checks that nothing in it was changed.
 type audit struct {
-	Server string `placeholder:"NAME" help:"In place of its own trail, what the server of --config has of another one's, such as auth2.example.com. Also says what that one signed last."`
+	Server string `placeholder:"NAME" help:"In place of its own trail, what the server of --config has of another one's, such as auth2.example.com. Also says what that one signed last, and what else that contradicts."`
 
 	Config string `xor:"from" required:"" type:"existingfile" placeholder:"FILE" help:"Configuration file of the server whose trail it is. The server may run meanwhile."`
 	Copy   string `xor:"from" required:"" type:"existingfile" placeholder:"FILE" help:"A copy that this command printed without a filter. It needs nothing else."`
@@ -80,6 +80,9 @@ func (c *audit) Run() error {
 		if bad != "" {
 			complain(bad)
 		}
+		if c.Server != "" && e.Server != c.Server { // or it could pass as that one's
+			complain(fmt.Sprintf("entry %d says that it's from %q", e.Number, e.Server))
+		}
 		if !c.fits(e) {
 			return nil
 		}
@@ -130,25 +133,38 @@ func (c *audit) stored(do func(string) error) (string, error) {
 	}
 	end, said, err := db.Trail(ctx, c.Server, do)
 	if c.Server != "" && err == nil {
-		err = c.signed(loaded.Peers, said)
+		var disputed []string
+		if disputed, err = db.Disputed(ctx, c.Server); err == nil {
+			err = c.signed(loaded.Peers, append(disputed, said))
+		}
 	}
 	return end, errors.Join(err, db.Close())
 }
 
-// signed prints what another server said of its trail last, and fails if its key didn't sign that.
-func (c *audit) signed(peers []*config.Peer, said string) error {
-	text, signature, _ := strings.Cut(said, "\n")
-	if said == "" {
+// signed prints what another server said of its trail: each two statements that contradict each other, and then the last one. It fails if that
+// server's key didn't sign one of them.
+func (c *audit) signed(peers []*config.Peer, all []string) error {
+	if all[len(all)-1] == "" {
 		return fmt.Errorf("%s has said nothing of its trail here", c.Server)
 	}
-	raw, _ := base64.StdEncoding.DecodeString(signature) // or none, which is wrong
 	i := slices.IndexFunc(peers, func(p *config.Peer) bool { return p.Name() == c.Server })
 	if i < 0 {
 		fmt.Fprintln(os.Stderr, "not checked: the configuration has no key of", c.Server)
-	} else if err := peers[i].Key.Verify(trail.Purpose, []byte(text), raw); err != nil {
-		return fmt.Errorf("what %s said of its trail: %w", c.Server, err)
 	}
-	fmt.Fprintln(os.Stderr, c.Server, "signed:", text)
+	for at, said := range all {
+		text, signature, _ := strings.Cut(said, "\n")
+		raw, _ := base64.StdEncoding.DecodeString(signature) // or none, which is wrong
+		if i >= 0 && said != "" {
+			if err := peers[i].Key.Verify(trail.Purpose, []byte(text), raw); err != nil {
+				return fmt.Errorf("what %s said of its trail: %w", c.Server, err)
+			}
+		}
+		when := []string{"signed:", "but then signed:"}[at%2]
+		if at == len(all)-1 {
+			when = "signed last:"
+		}
+		fmt.Fprintln(os.Stderr, c.Server, when, text)
+	}
 	return nil
 }
 
