@@ -642,8 +642,10 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 // answer is what receive does once it has read everything.
 func (p *Peers) answer(ctx context.Context, from *peer, said message) (message, error) {
 	if from.Portal != "" {
-		if err := p.store.EndSessions(ctx, said.End); err != nil {
-			return message{}, err
+		for some := range slices.Chunk(said.End, 1000) { // all at once would take several times the message
+			if err := p.store.EndSessions(ctx, some); err != nil {
+				return message{}, err
+			}
 		}
 	}
 	if said.Told {

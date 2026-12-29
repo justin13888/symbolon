@@ -666,6 +666,27 @@ func TestLargestMessageIsRead(t *testing.T) {
 	}
 }
 
+// TestManyEndings has a peer ask for the end of as many sessions as fit in a message. The last of them ends too, and that takes little memory.
+func TestManyEndings(t *testing.T) {
+	servers, ctx := mesh(t, 2), t.Context()
+	home := servers[0]
+	check(t, home.store.Learn(ctx, testkit.Seed(t), nil))
+	enter(t, home, addPasskey("1", "one"))
+	made, err := home.store.CreateSession(ctx, store.SignIn{Browser: "browser", Person: "1", Passkey: []byte("one"), Length: time.Hour})
+	check(t, err)
+	var said message
+	for i := range maxCommas - 10 {
+		said.End = append(said.End, fmt.Sprintf("%048d", i))
+	}
+	said.End = append(said.End, made.ID)
+	var answer message
+	took := allocated(func() { answer, err = home.answer(ctx, home.links[0], said) })
+	check(t, err)
+	if most := uint64(5 * maxSize); took > most || len(answer.Sessions) != 0 {
+		t.Errorf("it takes %d bytes, and may take %d, and %d sessions are left", took, most, len(answer.Sessions))
+	}
+}
+
 // TestManySessions has a server with far more sessions than fit in an answer. A peer still hears of the newest, and the others cost nothing.
 func TestManySessions(t *testing.T) {
 	servers, ctx := mesh(t, 2), t.Context()
