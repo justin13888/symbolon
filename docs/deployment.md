@@ -329,7 +329,6 @@ server on it before any goes further.
 | Versions | Between servers | `approve` with a server | On one database, and back |
 | --- | --- | --- | --- |
 | 0.6.1 and 0.7 | Yes. 0.6.1 doesn't say its version, so whatever is new waits for it | Yes, either way | Yes, until a machine's account says [where it may be used](#machines-from-07-on) |
-| 0.7.0-rc.1 and later 0.7 | Yes. A machine's [keys](#machines-from-07-on) wait until every server has 0.7.0-rc.2 | Yes, but only 0.7.0-rc.2 or later approves an account with keys | Yes. 0.7.0-rc.1 lets in no machine that has keys |
 | 0.7 and 0.8 | Yes. What only 0.8 can read waits until every server has it | 0.8's with both. 0.7's too, but for what only 0.8 can read | Yes. Once something new is used, see below |
 | 0.6.1 and 0.8 | Unsupported: `outdated` | Unsupported | No: go through 0.7 |
 
@@ -365,8 +364,8 @@ Go through [the steps](#up), with the servers in any order. 0.6.1 itself has nei
 wait. **0.6.1 can do neither:** it waits for a new `baseline` after a newer version gave an account a field that it doesn't know, and doesn't start on a database with a newer line. So upgrade every
 server to 0.7 before any goes further. 0.7 holds back what's new until then: [Versions that work together](#versions-that-work-together).
 
-**From 0.7.0-rc.1 or 0.7.0-rc.2,** the same steps apply, in both directions and at any time. To go back, take `[trail]` out of the configuration, since no version before this one knows it: `symbolon check` says so too. For 0.7.0-rc.1 or 0.6.1, take out `backchannel_logout_uri` and [`[beta]`](#one-device-at-several-servers-beta) too.
-Those two leave [devices](#devices) and their names as they are, and neither show nor make any. Whoever is signed out while one of them runs alone is told to the apps once this
+**From 0.7.0-rc.2,** the same steps apply, in both directions and at any time. To go back, take `[trail]` out of the configuration, since no version before this one knows it: `symbolon check` says so too. For 0.6.1, take out `backchannel_logout_uri` and [`[beta]`](#one-device-at-several-servers-beta) too.
+0.6.1 leaves [devices](#devices) and their names as they are, and neither shows nor makes any. Whoever is signed out while it runs alone is told to the apps once this
 one runs again, within 3 days.
 
 Only an app that strays from the standards, or signs people in without a page (`prompt=none`), may notice something:
@@ -389,7 +388,7 @@ Only an app that strays from the standards, or signs people in without a page (`
 
 **From then on a machine can have keys** in place of its secrets, which takes 0.7 of `approve` too. A new or changed account that keeps secrets must say `legacy_without_dpop = true`. The form does that if you tick that the machine can't use a key.
 
-**The first such account ends the way back to 0.6.1,** which can't read it, and doesn't start on that database. `symbolon check` then says `going back: NOT POSSIBLE to 0.6`. 0.7.0-rc.1 can still use it, but lets in no machine that has keys, and says that their tokens are worth nothing. So change machines' accounts only once you won't go back. Then, for each one that's named:
+**The first such account ends the way back to 0.6.1,** which can't read it, and doesn't start on that database. `symbolon check` then says `going back: NOT POSSIBLE to 0.6`. 0.7.0-rc.2 can still use it. So change machines' accounts only once you won't go back. Then, for each one that's named:
 
 1. If a proxy is in front, make sure that it's in `trusted_proxies`. The event `app_opened` has the address that the machine calls from, as symbolon sees it.
 2. If the machine can [prove a key](../README.md#machines), and the app that it calls checks proofs, make one where the machine runs, with `symbolon keygen app`. In the portal, put the public half in the account in place of the secrets, and fill in where it calls from.

@@ -1088,24 +1088,22 @@ func TestTryChangesNothing(t *testing.T) {
 	machine := testkit.Accounts()[2]
 	machine.From = []string{"192.0.2.0/24"}
 	check(t, s.Learn(t.Context(), []facts.Line{testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &machine})}, nil), nil)
-	if got := try(key); got.Back != "0.7.0-rc.1" || got.Lost != "0.6" || got.Waits {
+	if got := try(key); got.Back != "0.7.0-rc.2" || got.Lost != "0.6" || got.Waits {
 		t.Errorf("0.6 would let a machine in from anywhere, and it says: %+v", got)
 	}
 	machine = accounts.Account{ID: "3", Username: "backup", Name: "Backup", Machine: true, Keys: []accounts.Key{accounts.NewKey(testkit.AppKey.Public().(ed25519.PublicKey))}}
 	check(t, s.Learn(t.Context(), []facts.Line{testkit.Sign(t, facts.Line{Purpose: facts.SetAccount, Account: &machine})}, nil), nil)
-	if got := try(key); got.Back != "0.7.0-rc.1" || got.Lost != "0.6" || got.Waits {
+	if got := try(key); got.Back != "0.7.0-rc.2" || got.Lost != "0.6" || got.Waits {
 		t.Errorf("0.6 would lose a machine's key, and it says: %+v", got)
 	}
 	run(t, old, "DELETE FROM signed; DELETE FROM accounts")
 	run(t, old, "INSERT INTO meta VALUES ('oldest', '8')")
-	if got := try(key); got.Back != "0.7.0-rc.1" || got.Lost != "0.6" {
+	if got := try(key); got.Back != "0.7.0-rc.2" || got.Lost != "0.6" {
 		t.Errorf("marked for 0.6, it says: %+v", got)
 	}
-	for mark, want := range map[string][2]string{"11": {"0.7.0-rc.2", "0.7.0-rc.1"}, "15": {"", "0.7.0-rc.2"}} {
-		run(t, old, "UPDATE meta SET value = '"+mark+"' WHERE key = 'oldest'")
-		if got := try(key); got.Back != want[0] || got.Lost != want[1] {
-			t.Errorf("marked with %s, it says that %q can use it, and %q can't", mark, got.Back, got.Lost)
-		}
+	run(t, old, "UPDATE meta SET value = '15' WHERE key = 'oldest'")
+	if got := try(key); got.Back != "" || got.Lost != "0.7.0-rc.2" {
+		t.Errorf("marked for 0.7.0-rc.2, it says: %+v", got)
 	}
 	run(t, old, "DELETE FROM meta WHERE key = 'oldest'; INSERT INTO signed VALUES ('x', '"+testkit.Later(t, testkit.LineKey(), "x")+"')")
 	if got := try(key); got.Lost != "0.6" {

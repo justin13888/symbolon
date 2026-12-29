@@ -152,7 +152,7 @@ func TestCheckSaysYesOrNo(t *testing.T) {
 	said(`warning: account "3": it doesn't say where the machine calls from`, "names no servers", goOn)
 	machine.From = []string{accounts.Anywhere} // which 0.6 would ignore
 	learn(facts.Line{Purpose: facts.SetAccount, Account: &machine})
-	said(`warning: account "3": from = ["anywhere"]`, "going back: NOT POSSIBLE to 0.6. 0.7.0-rc.1 can use what's in it\n")
+	said(`warning: account "3": from = ["anywhere"]`, "going back: NOT POSSIBLE to 0.6. 0.7.0-rc.2 can use what's in it\n")
 	machine.From = nil // as only a command could sign it now
 	learn(facts.Line{Purpose: facts.SetAccount, Account: &machine})
 	said(goOn)

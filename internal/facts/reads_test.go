@@ -122,7 +122,7 @@ func TestKeptOfWhatOthersSay(t *testing.T) {
 
 func TestOneMinorVersionApart(t *testing.T) {
 	for pair, want := range map[[2]string]bool{
-		{"", "v0.6.1"}: false, {"", "v0.7.0-rc.1"}: false, {"", "v0.8.0"}: true, {"v0.7.3", "v0.7.0"}: false, {"v0.7.0", "v0.8.0"}: false,
+		{"", "v0.6.1"}: false, {"", "v0.7.0-rc.2"}: false, {"", "v0.8.0"}: true, {"v0.7.3", "v0.7.0"}: false, {"v0.7.0", "v0.8.0"}: false,
 		{"v0.7.0", "v0.9.0"}: true, {"v0.9.0", "v0.7.0"}: false, {"v0.12.0", "v1.0.0"}: false, {"v0.12.0", "v1.1.0"}: true, {"v1.0.0", "v0.12.0"}: false,
 		{"dev", "v0.9.0"}: false, {"v0.7.0", "dev"}: false, {"nonsense", "v0.9.0"}: false,
 	} {

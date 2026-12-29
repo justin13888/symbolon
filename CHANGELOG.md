@@ -5,10 +5,10 @@ What each release changes for whoever runs symbolon. `release.yml` publishes a v
 
 ## v0.7.0
 
-**Runs beside:** 0.6.1, 0.7.0-rc.1 and 0.7.0-rc.2, on one database during a swap and as another server. Older versions go through 0.6.1 first: 0.7 refuses a database from before 0.6, and leaves it as it is.
+**Runs beside:** 0.6.1 and 0.7.0-rc.2, on one database during a swap and as another server. Older versions go through 0.6.1 first: 0.7 refuses a database from before 0.6, and leaves it as it is.
 
 **Going back:** possible, to 0.6.1 and with the same database, until a machine's account first says where it calls from or which servers its secrets are for. 0.6.1 can't read such an account. `symbolon check` says whether there is one.
-Going back to 0.7.0-rc.2 or 0.7.0-rc.1 is always possible, but rc.1 lets in no machine that has keys. Neither knows the new setting `[trail]`, and rc.1 knows neither `backchannel_logout_uri` nor `[beta]`, so take those out of the configuration first. Devices and their names don't stand in the way: rc.1 and 0.6.1 leave them as they are.
+Going back to 0.7.0-rc.2 is always possible. Neither of the two knows the new setting `[trail]`, and 0.6.1 knows neither `backchannel_logout_uri` nor `[beta]`, so take those out of the configuration first. Devices and their names don't stand in the way: 0.6.1 leaves them as they are.
 The audit trail doesn't either: it goes on once this version is back, and says that an older one ran.
 
 [The guide](https://github.com/justin13888/symbolon/blob/master/docs/deployment.md#swapping-versions) has the steps for both, in any order of servers. Nobody signs in again, no setting changes, and no new `baseline` is needed.
@@ -70,7 +70,7 @@ The audit trail doesn't either: it goes on once this version is back, and says t
   Continuing takes no more clicks than before.
 - **An app that signs someone in without a page (`prompt=none`) gets no more than pages have shown them.** One of their sign-ins in that browser must already have opened the app for every scope that it asks for, such as `email`. Otherwise it gets
   `login_required`, and its usual sign-in then shows the page. Before, it got everything. The app hears only of the person that it names (`id_token_hint`), or else of the one whose sign-in there is the newest that opened it and hasn't ended,
-  even if it has revoked its token since. The newest five of their sign-ins that opened it count, also those from 0.6.1 and 0.7.0-rc.1, unless the app revoked their tokens before the upgrade.
+  even if it has revoked its token since. The newest five of their sign-ins that opened it count, also those from 0.6.1, unless the app revoked their tokens before the upgrade.
   While that newest sign-in lasts, someone else who continues on the page with an older one doesn't take its place. The app hears of them without a page only if it names them, or once they open it with a new use of their passkey.
   Once the app has revoked all that it got from a sign-in, or lost it because a code or a replaced refresh token was used again, that sign-in still says whose turn it is, but can't answer.
   An app that always asks for more this way than on the page needs that page again once the sign-in that showed it has ended, has lost its tokens like that, or is no longer among those five. Asking for all of it at first avoids that, except when the tokens are lost.

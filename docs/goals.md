@@ -133,8 +133,7 @@ Before it, `symbolon check` says yes or no. After it, the version before still r
 **Except:**
 
 - 0.6.1 can do little of this yet: it doesn't tell the others its version, and has no `/readyz`.
-- Going back to 0.6.1, but not to 0.7.0-rc.1, ends once an account says where its machine calls from or its secrets work, since 0.6.1 would let that machine in from anywhere. `symbolon check` says whether that has happened.
-- 0.7.0-rc.1 lets in no machine that has keys, so after going back to it such a machine waits.
+- Going back to 0.6.1 ends once an account says where its machine calls from or its secrets work, since 0.6.1 would let that machine in from anywhere. `symbolon check` says whether that has happened.
 - An older version goes by the lines that it can read, after going back and also beside a newer one on the same database. No line is lost, but both use the accounts that it writes, and the newer one puts them right
   only when it next starts, or at the next change that it makes or gets from another server. So [use nothing new before the older one has stopped](deployment.md#versions-that-work-together). Until they're right:
   - If the lines that the older one can read say something else about an account, it loses its new fields, also one that restricts it. An account or passkey that they don't have is gone, with its sign-ins.
