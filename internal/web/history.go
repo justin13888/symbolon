@@ -54,7 +54,7 @@ func (s *Server) history(ctx context.Context, in *struct {
 		if !me.Admin && e.By == "" && e.Peer != "" && e.Session == "" {
 			e.Client = "" // that's another server's
 		}
-		if !me.Admin && (e.By == "" && e.Change != "" || e.By != "" && e.By != me.ID && e.By != "idle" && e.App == "") { // it shows what an admin did, but not from where
+		if !me.Admin && (e.By == "" && e.Change != "" || e.By != "" && e.By != me.ID && e.App == "") { // it shows what an admin did, but not from where
 			e.By, e.Session, e.Device, e.Passkey, e.Client, e.Agent = "an admin", "", "", "", "", ""
 		}
 	}

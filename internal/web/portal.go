@@ -126,7 +126,7 @@ func (s *Server) peek(ctx context.Context) (*account, store.Session, error) {
 	session := sessions[0] // there's only ever one
 	noteSession(ctx, session)
 	if session.Idle() {
-		s.Events.Record(ctx, telemetry.SessionEnded, "person", session.Person, "by", "idle")
+		s.Events.Record(ctx, telemetry.SessionEnded, "person", session.Person, "reason", "idle")
 		return nil, none, errors.Join(errSignedOut, s.Store.EndSession(ctx, session.Person, session.ID))
 	}
 	return &list[0], session, nil

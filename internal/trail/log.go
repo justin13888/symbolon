@@ -103,7 +103,7 @@ func (e *Entry) who() string {
 	if e.stranger() {
 		return ""
 	}
-	if e.By != "" && e.App == "" && e.By != "idle" {
+	if e.By != "" && e.App == "" {
 		return e.By
 	}
 	return e.Person

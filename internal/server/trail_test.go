@@ -60,7 +60,7 @@ func cause(e trail.Entry) string {
 		return "copy"
 	case e.By != "" && e.App != "":
 		return "app"
-	case e.By != "" && e.By != e.Person && e.By != "idle":
+	case e.By != "" && e.By != e.Person:
 		return "admin"
 	case e.Secret+e.Key != "":
 		return "machine"
@@ -1235,6 +1235,55 @@ func TestHistoryInThePortal(t *testing.T) {
 	}
 	if len(seen) < 250+len(own.Entries) || before != 0 {
 		t.Errorf("%d entries, and more before %d", len(seen), before)
+	}
+}
+
+// Any word can be an account's ID, also one that the trail has for something else. Whoever has it sees no more than others, and is masked like them.
+func TestHistoryOfAWordsAccount(t *testing.T) {
+	s := start(t)
+	s.use(t, facts.Line{Purpose: facts.SetAccount, Account: &accounts.Account{ID: "idle", Username: "carol", Name: "Carol", Email: "carol@example.com", Admin: true}})
+	b, ben := s.member(t, "ben@example.com")
+	other, carol := s.member(t, "carol@example.com")
+	b.move(owner, "Owner/1.0")
+	_, session := b.signIn(testkit.Issuer, ben)
+	b.signIn(testkit.Portal, ben)
+	db, err := sql.Open("sqlite", s.config.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close() //nolint:errcheck // a test
+	if _, err := db.ExecContext(t.Context(), "UPDATE sessions SET created = ?1, used = ?1", time.Now().Add(-store.PortalIdle).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := b.get(testkit.Portal + "/api/status"); status != http.StatusUnauthorized {
+		t.Fatalf("ben is still signed in: %d", status)
+	}
+	other.move(thief, "Admin/1.0")
+	other.signIn(testkit.Portal, carol)
+	end := other.prove(testkit.Portal, "end-session", "auth.example.com "+session, carol)
+	end["session"], end["where"] = session, "auth.example.com"
+	if status := other.post(testkit.Portal+"/api/sessions/end", end, nil); status != http.StatusOK {
+		t.Fatalf("ending ben's session: %d", status)
+	}
+	s.Server.write(t.Context(), true)
+	read := func(b *browser) (out web.History) {
+		t.Helper()
+		if status, _, body := b.get(testkit.Portal + "/api/history"); status != http.StatusOK || json.Unmarshal([]byte(body), &out) != nil {
+			t.Fatalf("a history: %d", status)
+		}
+		return out
+	}
+	theirs := slices.DeleteFunc(read(other).Entries, func(e trail.Entry) bool { return e.Person == "idle" })
+	if len(theirs) != 1 || theirs[0].By != "idle" || theirs[0].Target != session {
+		t.Errorf("of others, carol sees more than what she did: %s", listing(theirs))
+	}
+	b.signIn(testkit.Portal, ben)
+	own := read(b).Entries
+	if left := find(t, own, "session_ended", func(e trail.Entry) bool { return e.Reason == "idle" }); left.By != "" || left.Client != owner || left.Session == "" {
+		t.Errorf("ben doesn't see where he was signed out: %+v", left)
+	}
+	if ended := find(t, own, "session_ended", func(e trail.Entry) bool { return e.Reason == "" }); ended.By != "an admin" || ended.Client != "" || ended.Agent != "" || ended.Session != "" || ended.Device != "" {
+		t.Errorf("ben sees %+v", ended)
 	}
 }
 

@@ -38,7 +38,7 @@ checked if it was printed without a filter: its last line says where it must end
 | Field | Means |
 | --- | --- |
 | `event`, `cause` | What happened, and the `id` of the first entry from the same request |
-| `person`, `by` | Whose account it's about, by ID, and who did it if that's not the same: an account, an app or whoever has its token, or `idle` |
+| `person`, `by` | Whose account it's about, by ID, and who did it if that's not the same: an account, or an app or whoever has its token. It's always an ID, and an app's if there's an `app` |
 | `unknown` | There was no such account or app at the time, so whoever sent it may have made that up |
 | `session`, `device`, `new_device`, `portal` | In which session, on which [device](deployment.md#devices), whether that was its first sign-in, and whether it was at the portal |
 | `passkey`, `synced`, `verified` | Which passkey was used for it, or began the session: the first 16 characters of the SHA-256 of its ID. Whether it can be on other devices too, and whether its device checked who holds it |
@@ -46,7 +46,7 @@ checked if it was printed without a filter: its last line says where it must end
 | `secret`, `key` | The short name of a machine's, as in the logs |
 | `client`, `agent` | The address it came from, or with `times` maybe only its IPv6 network, and what the program there calls itself. For a token, that's the app's own server |
 | `peer` | Another server, or the one at the other end of a join |
-| `purpose`, `reason` | What a passkey, line or link was for, and why something was refused, as in [`symbolon_app_refusals_total`](deployment.md#what-is-really-used) |
+| `purpose`, `reason` | What a passkey, line or link was for, and why something was refused, as in [`symbolon_app_refusals_total`](deployment.md#what-is-really-used), or ended: `idle` |
 | `target` | The session, device, passkey or person that it was done to, or the server of a join. One that was only asked for isn't there, since it can be made up |
 | `change`, `was`, `is` | Names the change of an account, and what differs before and after |
 | `times`, `first`, `last` | It stands for so many more that weren't listed, alike in all that it has. `cause` is an entry like them |
@@ -76,7 +76,7 @@ that proved itself, whoever brings a signed `line` or a `link` that works, a `st
 | `code_replayed`, `refresh_reused`, `proof_replayed` | Something that works once came again | | copy |
 | `machine_refused` | Someone named a machine and didn't prove to be it. With `secret` or `key`, what they sent was right, but not for now, here or their address | | machine, copy, stranger |
 | `machine_unknown` | They named none that there is | | stranger |
-| `session_ended` | Someone asked for the end of a session, or of a device's or browser's | | session, admin, app, server |
+| `session_ended` | Someone asked for the end of a session, or of a device's or browser's, or the portal was `idle` | | session, admin, app, server |
 | `device_joined` | Someone's passkey said that two devices are the [same browser](deployment.md#one-device-at-several-servers-beta). There's one at each end, and `peer` is the other | | passkey |
 | `session_closed` | A session is gone before its time, whatever ended it | `session-revoked` | passkey |
 | `everything_ended` | `symbolon end-sessions` ran | | itself |

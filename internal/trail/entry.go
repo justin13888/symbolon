@@ -27,7 +27,7 @@ type Entry struct {
 	// Cause is the ID of the entry that the same request made first.
 	Cause string `json:"cause,omitempty"`
 
-	// Person is the account it's about, and By who did it: an account, an app, or "idle".
+	// Person is the account it's about, and By who did it, both by ID alone, since any word may be one: an account, or with App an app.
 	Person string `json:"person,omitempty"`
 	By     string `json:"by,omitempty"`
 	// Unknown means that there was no such account or app here, so whoever sent it may have made that up.

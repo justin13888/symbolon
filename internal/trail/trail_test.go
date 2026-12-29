@@ -418,7 +418,7 @@ func caused(who, event, person string) Entry {
 	case "session", "passkey":
 		e.App = "0"
 	case "admin":
-		e.By = "admin"
+		e.By = "idle" // which is an ID like any other
 	case "app":
 		e.App, e.By, e.SID = who, who, "sid"
 	case "copy": // of what such an app has, or a machine's
