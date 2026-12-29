@@ -172,12 +172,13 @@ A server that starts asks the others first, for up to 10 seconds. Alert on a ser
 A restored database brings back who could get in at that time: sessions that had ended, tokens that were used up, and
 passkeys and accounts that were removed. Before anyone can reach it:
 
-1. Stop the server, put the backup back, remove any `-wal` and `-shm` file that isn't the backup's own, and run
-   `symbolon end-sessions --config FILE`. It ends every session and token on this server, so everyone signs in again.
+1. Stop the server, put the backup back, and remove any `-wal` and `-shm` file that isn't the backup's own. If other servers get its [trail](trail.md#between-servers), note the `end` in the last line of
+   `symbolon audit --config FILE`. Then run `symbolon end-sessions --config FILE`. It ends every session and token on this server, so everyone signs in again.
 2. Start it. If another server that you trust as much has the facts, it fetches all of them before it answers anyone, and it's done.
 3. If there's no other, start it where only you can reach it. Repeat every block, removal and other change since. An account's owner removes their
    own passkeys, so use `start-over` if one was stolen.
-   The others then say [`peer_trail_changed`](trail.md#what-the-others-notice) with `went_back` or `rewritten`.
+   The others then say [`peer_trail_changed`](trail.md#what-the-others-notice) with `went_back` or `rewritten`, and those with copies then also `differs`. Its `was` must have the number after the `end` from step 1, or
+   someone changed more than that.
 4. Wait until the lines signed since the backup have expired, at most 30 minutes: the server has forgotten which links were made with one, and which of the apps' proofs were used.
 
 **A backup from before an upgrade** has to be upgraded first: `end-sessions` says so, and changes nothing. Run it with the version that made the backup, or start this one where only you can reach it,

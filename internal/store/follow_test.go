@@ -253,13 +253,81 @@ func TestOldTrailComesBack(t *testing.T) {
 			t.Errorf("got %q", got)
 		}
 		must[int](t)(old.Record(t.Context(), happened(5, 0), 100))
-		if got := f.hear(t, old); len(got) > 0 {
+		want := []string{}
+		if f.trusted {
+			want = append(want, "differs")
+		}
+		if got := f.hear(t, old); !slices.Equal(got, want) {
 			t.Errorf("it goes on from there, and got %q", got)
 		}
 		if f.trusted && !slices.Equal(f.copies(t), []int64{1, 2, 3, 4, 5, 6, 4, 5, 6, 7, 8}) { // both of what differs
 			t.Errorf("it has %v", f.copies(t))
 		}
 	})
+}
+
+// TestChangedWhileSentAgain has a backup put back, which is an expected alarm, and someone use that to change what was there long before. The
+// server with copies names the first that isn't the same: after what the backup had if nobody did, and earlier if someone did.
+func TestChangedWhileSentAgain(t *testing.T) {
+	old := func(t *testing.T, s *Store, change string) { // of one that says it was written long ago
+		run(t, s.db, "DROP TRIGGER IF EXISTS trail_stays; "+change)
+		var texts []string
+		_, _, err := s.Trail(t.Context(), "", func(text string) error { texts = append(texts, text); return nil })
+		check(t, err, nil)
+		run(t, s.db, "DELETE FROM trail; DELETE FROM meta WHERE key = 'trail'")
+		var all []trail.Entry
+		for _, text := range texts {
+			var e trail.Entry
+			check(t, json.Unmarshal([]byte(text), &e), nil)
+			all = append(all, e)
+		}
+		must[int](t)(s.Record(t.Context(), all, 10000))
+	}
+	for name, c := range map[string]struct {
+		change string
+		where  int64
+	}{
+		"by nobody":            {"", 1201},
+		"one in the middle":    {"UPDATE trail SET text = json_set(text, '$.person', '2') WHERE number = 1100", 1100},
+		"the first":            {"UPDATE trail SET text = json_set(text, '$.person', '2') WHERE number = 1", 1},
+		"one that's too old":   {"UPDATE trail SET text = json_set(text, '$.time', '2001-01-01T00:00:00Z') WHERE number = 1", 1},
+		"all, from the second": {"UPDATE trail SET text = json_set(text, '$.person', '2') WHERE number > 1", 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, s, ctx := &follower{open(t), true, year}, open(t), t.Context()
+			must[int](t)(s.Record(ctx, happened(1200, 0), 10000)) // more than one message has
+			path := filepath.Join(t.TempDir(), "old.db")
+			run(t, s.db, "VACUUM INTO '"+path+"'")
+			must[int](t)(s.Record(ctx, happened(9, 0), 10000))
+			f.hear(t, s)
+			back := openAt(t, path)
+			if _, reasons, _, err := f.Follow(ctx, "one", f.ask(t, back), plenty, year, patience); err != nil || !slices.Equal(reasons, []string{"went_back"}) {
+				t.Fatalf("got %q, %v", reasons, err)
+			}
+			if c.change != "" {
+				old(t, back, c.change)
+			}
+			must[int](t)(back.Record(ctx, happened(3, 0), 10000))
+			var at []int64
+			for range 4 {
+				was, reasons, _, err := f.Follow(ctx, "one", f.ask(t, back), plenty, year, patience)
+				if check(t, err, nil); slices.Contains(reasons, "differs") {
+					number, _ := trail.Parse(was)
+					at = append(at, number)
+				} else if len(reasons) > 0 {
+					t.Errorf("got %q", reasons)
+				}
+			}
+			if !slices.Equal(at, []int64{c.where}) {
+				t.Errorf("the first that differs is %v, not %d", at, c.where)
+			}
+			// Another alarm has all of it sent once more, and that's nothing new.
+			run(t, f.db, "UPDATE followed SET place = '', newest = 0")
+			if got := f.hear(t, back); len(got) > 0 && name != "one that's too old" { // so there's still no copy of it
+				t.Errorf("sent again: got %q", got)
+			}
+		})
+	}
 }
 
 // TestHonestTrailRaisesNoAlarm has all that can happen to a trail, or to the one that follows it, without anyone at fault.
@@ -328,7 +396,7 @@ func TestExpiryAfterAnAlarm(t *testing.T) {
 		t.Fatalf("got %q", reasons)
 	}
 	check(t, s.Shorten(t.Context(), "", time.Now().Add(-year)), nil)
-	if got := f.hear(t, s); !slices.Equal(got, []string{Expired}) {
+	if got := f.hear(t, s); !slices.Equal(got, []string{Expired, "differs"}) { // it wrote another one in place of the last
 		t.Errorf("got %q", got)
 	}
 }

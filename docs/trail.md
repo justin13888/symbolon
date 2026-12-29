@@ -46,6 +46,7 @@ An alarm isn't proof of an attack: [restoring a backup](deployment.md#after-rest
 | `peer_trail_changed` | `rewritten` | The entry that it had followed is another one now |
 | | `went_back` | The trail ends or begins earlier than it did: its end was removed, or an older database put back |
 | | `missing` | Entries are gone that can't have expired yet, by what it said of its `keep` before. Expected if you change that while the servers can't reach each other, or while an old and a new process run beside each other |
+| | `differs` | After one of these three, a server with copies gets everything again. This is the first entry that isn't the same as its copy. Expected once after a restore, if `was` has the number after [the backup's last entry](deployment.md#after-restoring-a-backup). If that's lower, someone used the restore to change more |
 | | `broken` | Its own check, once an hour and at each start, found one that was changed or removed. That's said again each day until the check finds nothing, since more may be changed by then. Or what it sent doesn't fit together |
 | | `keeps_less` | No alarm, and only here: its `keep` is shorter now, so more may expire. If you didn't change that, take it for one |
 | | `withheld` | It no longer sends its entries. Expected once if you took a server out of `send_to` |
@@ -53,7 +54,7 @@ An alarm isn't proof of an attack: [restoring a backup](deployment.md#after-rest
 | `peer_silent` | | It said something of its trail before, and nothing for 10 minutes, in which this server ran. It's down, cut off, runs 0.7.0-rc.2 or older, or was told to say nothing |
 | `peer_trail_full` | | Its copies take all the room that they get, so new ones are left out |
 
-`was` and `is` are the number and hash of the last entry that this server had followed, and of the one that it was told of now. After a change, a server with copies gets everything again and keeps both.
+`was` and `is` are the number and hash of the last entry that this server had followed, and of the one that it was told of now. For `differs`, `was` is the copy. Both versions of an entry stay.
 
 **If one of these isn't yours,** run `symbolon audit --server` at the server that noticed, and compare: an entry in both trails must be the same. It also prints what the other one `signed` before an alarm and what it `then signed`, for `rewritten`, `went_back` and `missing`, once it has checked both signatures.
 So where there are no entries, take the number and hash in the `end` of the first: in the other one's own trail, `before` of the entry with the next number must be that hash. If it isn't, that server changed its trail, and can't say that it was accused falsely: whoever has this server's database and
@@ -68,7 +69,8 @@ configuration can check the signatures too. The first 16 of these pairs stay for
 - A server that isn't in `send_to` sees that something was changed, but not what. If they couldn't reach each other for as long as its `keep`, the other one believes that what it missed has expired, and notes `expired`.
 - If every server is taken over, nothing shows. Then only what's stored elsewhere helps: a scheduled `symbolon audit`, or one more symbolon that nobody signs in to, named in `send_to`.
 - Copies of one server take at most 1,000 bytes for each of the receiver's `entries`, so about 500 MB. One that sends lies can fill its own room, but nobody else's.
-- After a long absence, 1,000 entries a minute arrive.
+- After a long absence, or an alarm, 1,000 entries a minute arrive. Until then, those that nobody has a copy of can still be changed.
+- **After a restore that you expected, a server without copies can't tell** whether what came before the backup is still the same.
 
 ## Following something stolen
 
@@ -219,7 +221,7 @@ A flood hides only what the same person or the same app with that person does, o
 | Whoever has a passkey | Which session and device did what that person had already done that day. Another app, account, passkey, network or browser still shows | About 125 sign-ins that day, each with an app and signing out. 500 of their entries are there |
 | An app, or whoever has a token of its | When, from where, with which program and by which request that app did the same thing again for the same person, or for nobody. Not what another app did, nor what the person did themselves | 10 times that day |
 | | Which of the person's sessions that app did it for | 50 sessions that day |
-| Another server | Which changes, blocks or removals of a person it told this one of, after the first of each kind that day. Not what's learned from a third, nor what was done here | 10 times that day |
+| Another server | Which changes, blocks or removals of a person it told this one of, after the first of each kind that day. Not what's learned from a third, nor what was done here. Also the numbers in alarms about its own trail, but not their reasons | 10 times that day |
 | Whoever has a signed line, or a copy of something that was used or lacks its key | When, from where and with which program such a one was brought again. Not what was approved, nor what the app, the machine or the person did | 10 times that day |
 
 **Nobody can fill it quickly.** If someone does all that they can every day, room for 500,000 lasts for:
