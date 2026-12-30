@@ -440,6 +440,25 @@ func TestHostileTrail(t *testing.T) {
 	}
 }
 
+// TestLessIsNoAlarm has a server keep entries for less long. That's noted, but nobody is woken for it.
+func TestLessIsNoAlarm(t *testing.T) {
+	home := tap(t, 2)[0]
+	from := home.links[0]
+	key := testkit.Servers(t, 2)[1].Link.Key
+	from.Key = key.Public()
+	for _, keep := range []int64{1_000_000, 500_000} {
+		_, err := home.follow(t.Context(), from, []byte(signed(t, key, trail.Purpose, trail.Statement{Server: from.Name(), End: trail.End(0, ""), Keep: keep})))
+		check(t, err)
+	}
+	if reasons, _ := home.alarms(); !slices.Equal(reasons, []string{store.KeepsLess}) {
+		t.Errorf("it noted %q", reasons)
+	}
+	var counts bytes.Buffer
+	if check(t, home.events.Write(&counts, nil)); !strings.Contains(counts.String(), `{event="peer_trail_changed"} 0`) {
+		t.Error("it's an alarm")
+	}
+}
+
 // TestFalseAlarmsHideNothing has a server's trail change all the time. That fills no trail, and what others do is there all the same.
 func TestFalseAlarmsHideNothing(t *testing.T) {
 	home := tap(t, 3)[0]

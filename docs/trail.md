@@ -79,7 +79,8 @@ After any alarm, `--server` says `WRONG:`, since both versions are there. It als
 - A server that isn't in `send_to` sees that something was changed, but not what. If they couldn't reach each other for as long as its `keep`, the other one believes that what it missed has expired, and notes `expired`.
 - If every server is taken over, nothing shows. Then only what's stored elsewhere helps: a scheduled `symbolon audit`, or one more symbolon that nobody signs in to, named in `send_to`.
 - Copies of one server take at most 1,000 bytes for each of the receiver's `entries`, so about 500 MB. One that sends lies can fill its own room, but nobody else's.
-- After a long absence, or an alarm, 1,000 entries a minute arrive. Until then, those that nobody has a copy of can still be changed.
+- After a long absence, or an alarm, 1,000 entries a minute arrive. Until then, those that nobody has a copy of can still be changed. A server that someone took over can also send them so slowly that `differs` never comes. `symbolon audit --server` then says that not all is there.
+- **Copies can stay a few days longer than `keep`,** if a server sent very many that expire at once: 1,000 are deleted a minute.
 - **After a restore that you expected, a server without copies can't tell** whether what came before the backup is still the same.
 
 ## Following something stolen

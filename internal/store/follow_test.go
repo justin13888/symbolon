@@ -845,6 +845,13 @@ func TestCopiesAreBounded(t *testing.T) {
 	if _, count := size("three"); count != 0 {
 		t.Error("it stores what it would delete at once")
 	}
+	ahead := open(t)
+	must[int](t)(ahead.Record(ctx, happened(3, -48*time.Hour), 100))
+	follow("four", f.asks(t, ahead, 0), year)
+	check(t, s.Forget(ctx, time.Now().Add(time.Minute)), nil)
+	if _, count := size("four"); count != 0 {
+		t.Error("they stay longer if they say that they're from tomorrow")
+	}
 }
 
 // TestAnyNumberIsAnswered has a server lie about what it has. It gets a bounded message, and without trust nothing but numbers and hashes.
