@@ -1497,6 +1497,9 @@ func compare(deeds []deed, a answer, text string) (wrong, unclear []string) {
 		claims []claim
 	}{{attacker, a.Attacker}, {"person", a.Person}, {"unsure", a.Unsure}} {
 		for _, c := range who.claims {
+			if len(c.Entries) == 0 {
+				unclear = append(unclear, fmt.Sprintf("only in words, for %s: %s", who.name, c.What))
+			}
 			about := map[int]bool{} // which of the attacker's things that count
 			for _, id := range c.Entries {
 				i, known := owner[id]
@@ -1605,5 +1608,10 @@ func TestExerciseComparison(t *testing.T) {
 		if !slices.EqualFunc(wrong, one.want, strings.HasPrefix) {
 			t.Errorf("%s: %q", name, wrong)
 		}
+	}
+	words := []claim{{What: "stole the key"}}
+	_, unclear := compare(deeds, answer{words, words, words}, text)
+	if want := []string{"only in words, for " + attacker + ": stole the key", "only in words, for person: stole the key", "only in words, for unsure: stole the key"}; !slices.Equal(unclear, want) {
+		t.Errorf("without entries: %q", unclear)
 	}
 }

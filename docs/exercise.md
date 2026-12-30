@@ -67,6 +67,6 @@ Each item is for one thing, or the same thing again: opening an app is one, and 
 EXERCISE=$PWD/bin/exercise mise exec -- go test ./internal/server -run TestExerciseAnswers -count 1
 ```
 
-It fails for each thing that wasn't found, or only in one with others, and for each entry that's put down to the wrong one. With `-v` it also lists what was left open, and entries that nobody made by themselves. Read those: what left none shows only in words.
+It fails for each thing that wasn't found, or only in one with others, and for each entry that's put down to the wrong one. With `-v` it also lists what was left open, items without entries, and entries that nobody made by themselves. Read those: what left none shows only in words.
 
 `mise run test` plays three days of each case, and checks that all of it is where this page says, and no secret anywhere.
