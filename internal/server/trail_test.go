@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/justin13888/symbolon/internal/accounts"
+	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
@@ -1348,6 +1349,37 @@ func (s *site) follows(t *testing.T, other *site) int {
 		t.Fatalf("it has %q, and that's no start of %q", has, is)
 	}
 	return len(has)
+}
+
+// TestExpiredGoesAnyway has a server that never runs for an hour. What has expired goes all the same, but not in the first hour of a new trail.keep,
+// or the others would miss it.
+func TestExpiredGoesAnyway(t *testing.T) {
+	s := start(t)
+	s.write(t, "DROP TRIGGER trail_stays")
+	after := func(by time.Duration, gone bool) {
+		t.Helper()
+		s.events.Trace(t.Context(), "server_started")
+		s.trail(t, 0)
+		s.write(t, fmt.Sprintf(`UPDATE trail SET time = time - 1000 * 3600 * 24 * 4;
+			UPDATE meta SET value = substr(value, 1, instr(value, ' ')) || (substr(value, instr(value, ' ') + 1) - %d) WHERE key = 'keep'`, by.Milliseconds()))
+		again := &site{run(t, s.config), s.config}
+		was := again.trail(t, 0)[0].Number
+		if err := again.expire(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if is := again.trail(t, 0)[0].Number; is > was != gone {
+			t.Errorf("after %v with keep at %v: the first was %d, and is %d", by, time.Duration(s.config.Trail.Keep), was, is)
+		}
+	}
+	for _, keep := range []time.Duration{48 * time.Hour, 25 * time.Hour} {
+		s.config.Trail.Keep = config.Duration(keep)
+		after(0, false)
+		after(59*time.Minute, false)
+		after(2*time.Minute, true)
+		after(0, true)
+	}
+	after(-48*time.Hour, false) // noted by a clock that was ahead
+	after(61*time.Minute, true)
 }
 
 // TestTrailOutlivesItsServer has the other server away, on both sides of a restart. People sign in all the same, and this one is ready. Once it's back

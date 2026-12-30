@@ -333,7 +333,7 @@ func (s *Server) write(ctx context.Context, last bool) {
 // purge deletes what has expired, every minute. What's left of a part of the beta that's off goes at once, and again each minute, since a
 // server with it on may share the database during an upgrade.
 func (s *Server) purge(ctx context.Context) {
-	ticker, started, inspected := time.NewTicker(time.Minute), time.Now(), time.Time{}
+	ticker, inspected := time.NewTicker(time.Minute), time.Time{}
 	defer ticker.Stop()
 	for {
 		if time.Since(inspected) > time.Hour && len(s.config.Peers) > 0 { // who hear of it
@@ -349,14 +349,20 @@ func (s *Server) purge(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			expired := time.Now().Add(-time.Duration(s.config.Trail.Keep))
-			err := errors.Join(s.store.Purge(ctx), s.store.Forget(ctx, expired))
-			if time.Since(started) > time.Hour { // if trail.keep is shorter now, the others must hear that first, and only that
-				err = errors.Join(err, s.store.Shorten(ctx, s.config.Name(), expired))
-			}
-			if err != nil && ctx.Err() == nil {
+			if err := s.expire(ctx); err != nil && ctx.Err() == nil {
 				slog.ErrorContext(ctx, "purging", "error", err)
 			}
 		}
 	}
+}
+
+// expire is what purge does every minute. If trail.keep is another one now, the other servers must hear that before anything goes by it.
+func (s *Server) expire(ctx context.Context) error {
+	keep := time.Duration(s.config.Trail.Keep)
+	expired := time.Now().Add(-keep)
+	settled, err := s.store.Settled(ctx, keep)
+	if settled {
+		err = s.store.Shorten(ctx, s.config.Name(), expired)
+	}
+	return errors.Join(err, s.store.Purge(ctx), s.store.Forget(ctx, expired))
 }

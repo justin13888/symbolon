@@ -32,7 +32,7 @@ accent = "#4f86c6"
 
 # The audit trail of this server: docs/trail.md. Leave this out for these values. 0.7.0-rc.2 and older don't know it.
 [trail]
-# How long an entry stays, with what it says of people. At least 24h.
+# How long an entry stays, with what it says of people. At least 24h. Once you change it, nothing expires for an hour, so that the other servers hear of it first.
 keep = "8760h"
 # How many there may be, at about 700 bytes each. This many are a year of about 20 people. A full trail takes no more until some have expired, and never keeps anyone out.
 entries = 500000

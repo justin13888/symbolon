@@ -17,6 +17,8 @@ import (
 const (
 	// metaTrail is the trail.End of the last entry, whether or not it's still there.
 	metaTrail = "trail"
+	// metaKeep is trail.keep in seconds, and since when it's been that.
+	metaKeep = "keep"
 	// copiesOf reads a peer's in the order in which they came. It uses no index, or SQLite would first sort all of them in memory.
 	copiesOf = "SELECT text FROM copies WHERE +peer = ?1 ORDER BY id"
 )
@@ -114,6 +116,19 @@ func (s *Store) Record(ctx context.Context, entries []trail.Entry, limit int64) 
 		err = ErrTrailFull
 	}
 	return took, err
+}
+
+// Settled reports whether trail.keep has been the same for an hour, also if this server was started again meanwhile. Until then the other servers may
+// not have heard of a shorter one, and what expired would be missing for them.
+func (s *Store) Settled(ctx context.Context, keep time.Duration) (bool, error) {
+	said, err := get(ctx, s.read, metaKeep)
+	var was, since int64
+	_, _ = fmt.Sscan(said, &was, &since) // or none
+	at, is := now(), int64(keep.Seconds())
+	if err != nil || is == was && since <= at { // or the clock was ahead
+		return err == nil && at-since > time.Hour.Milliseconds(), err
+	}
+	return false, s.tx(ctx, func(tx *sql.Tx) error { return set(ctx, tx, metaKeep, fmt.Sprint(is, at)) })
 }
 
 // Shorten deletes entries from before the time, and has a new one say so. That's once a day at most, so each may stay that much longer.
