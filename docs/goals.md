@@ -101,7 +101,7 @@ Whoever reads both, or a backup of them, finds hashes and public keys.
 
 Who did what and when, on every server, and a server that rewrites it is noticed at another.
 
-Each server has [a trail](trail.md) of its own, in which a change shows, and [the others notice](trail.md#between-servers) if it's written again. Those that you name keep a copy. In [an exercise](exercise.md), investigators who only had what an admin has found nearly all that an attacker did. It never keeps anyone from signing in, and holds nothing that would let someone in.
+Each server has [a trail](trail.md) of its own, in which a change shows, and [the others notice](trail.md#between-servers) if it's written again. Those that you name keep a copy. In [an exercise](exercise.md), investigators of our own, so no outside review, who only had what an admin has, found nearly all that an attacker did. It never keeps anyone from signing in, and holds nothing that would let someone in.
 
 **Except:**
 
