@@ -56,9 +56,19 @@ An alarm isn't proof of an attack: [restoring a backup](deployment.md#after-rest
 
 `was` and `is` are the number and hash of the last entry that this server had followed, and of the one that it was told of now. For `differs`, `was` is the copy. Both versions of an entry stay.
 
-**If one of these isn't yours,** run `symbolon audit --server` at the server that noticed, and compare: an entry in both trails must be the same. It also prints what the other one `signed` before an alarm and what it `then signed`, for `rewritten`, `went_back` and `missing`, once it has checked both signatures.
-So where there are no entries, take the number and hash in the `end` of the first: in the other one's own trail, `before` of the entry with the next number must be that hash. If it isn't, that server changed its trail, and can't say that it was accused falsely: whoever has this server's database and
-configuration can check the signatures too. The first 16 of these pairs stay for as long as an entry. It also says `WRONG:` if a copy has an entry from another server.
+**If one of these isn't yours,** run `symbolon audit --server` at the server that noticed, and `symbolon audit` at the other one, and compare: an entry in both must be the same. The first also prints what the other one signed: `signed last`, and for `rewritten`, `went_back` and `missing` what it `signed` before the alarm `but then signed` at it.
+Such a pair stays for as long as an entry, but only the first 16. Whoever has this server's database and configuration can check the signatures too, so that server can't say that it was accused falsely:
+
+| `reason` | What shows it |
+| --- | --- |
+| `rewritten` | The second statement has another `hash` for the number and hash in the first one's `end`. In that server's trail now, the entry with the next number has it as `before`, or if there's none, the last line as `end`. If that's the hash from the first, only the entry itself was changed, and that server's own `symbolon audit` says `WRONG:`, or else the trail was put right again |
+| `went_back` | `first`, `last` or the number in `end` is lower in the second. If the trail goes further again by now, look up the first one's `end` as above |
+| `missing` | `first` is higher in the second. If it's also more than one above the first one's `last`, what's gone was written after the first one's `time`, so less than its `keep` ago. Otherwise the copies with a lower number say in `time` when it was. Without them, this server only goes by what it heard before, which proves nothing to others |
+| `differs` | Both versions of the entry with the number in `was` are in the copy. The one that came later is further down |
+| `broken` | That server's own `symbolon audit` says what's wrong, unless someone has put it right since. Then only the copies show it |
+| `keeps_less`, `withheld` | That server's configuration, `keep` and `send_to`. The last statement has its `keep` now |
+
+After any alarm, `--server` says `WRONG:`, since both versions are there. It also does if a copy has an entry from another server, or if the key in the configuration didn't sign a statement. That's so for older ones after [a link key was replaced](deployment.md#emergencies-with-the-line-key-or-a-link-key).
 
 ### What it can't do
 
