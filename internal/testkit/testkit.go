@@ -4,6 +4,7 @@ package testkit
 import (
 	"bytes"
 	"cmp"
+	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
@@ -247,6 +248,19 @@ func (p *Passkey) Answer(t *testing.T, origin string, options any) []byte {
 
 // ID returns what names the passkey.
 func (p *Passkey) ID() []byte { return p.credential.ID }
+
+// Private returns the private key alone, so that a test can look for it where it must never be.
+func (p *Passkey) Private() []byte {
+	parsed, err := x509.ParsePKCS8PrivateKey(p.credential.Key.Data)
+	if err != nil {
+		panic(err)
+	}
+	raw, err := parsed.(*ecdsa.PrivateKey).Bytes()
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
 
 // finish adds Page to an answer, and signs a sign-in's again. An attestation's signature is left wrong.
 func (p *Passkey) finish(t *testing.T, answer string) []byte {

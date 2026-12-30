@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"database/sql"
 	"database/sql/driver"
 	"encoding/base64"
@@ -13,7 +14,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"math/rand/v2"
@@ -38,6 +38,7 @@ import (
 	"github.com/justin13888/symbolon/internal/accounts"
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/facts"
+	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
 	"github.com/justin13888/symbolon/internal/testkit"
@@ -131,6 +132,7 @@ type exercise struct {
 	seen    [2]map[string]bool
 	places  []string
 	used    map[string]string // everything that lets someone in, and what it is
+	said    *bytes.Buffer     // the servers' own log
 	report  []string
 	signed  int64
 	days    int // how long life goes on
@@ -168,8 +170,23 @@ var (
 func (e *exercise) begin(copies ...int) {
 	e.Helper()
 	time.Sleep(time.Until(time.Date(2026, 10, 5, 6, 0, 0, 0, time.UTC)))
-	e.logs, e.used = map[string][]string{}, map[string]string{"app's secret": testkit.Secret, "code verifier": verifier}
+	e.logs, e.used = map[string][]string{}, map[string]string{}
+	e.keep("app's secret", testkit.Secret)
+	e.keep("app's private key", string(testkit.AppKey.Seed()))
+	e.keep("code verifier", verifier)
+	e.keepKey("line key", testkit.LineKey())
 	for i, c := range testkit.Servers(e.T, 2) {
+		e.keepKey("link key", c.Link.Key)
+		for _, k := range c.SigningKeys {
+			raw, err := x509.MarshalPKCS8PrivateKey(k.Signer)
+			if err != nil {
+				e.Fatal(err)
+			}
+			e.keep("signing key", string(raw))
+			if seed, is := k.Signer.(ed25519.PrivateKey); is {
+				e.keep("signing key", string(seed.Seed()))
+			}
+		}
 		if slices.Contains(copies, i) {
 			c.Trail.SendTo = []string{c.Peers[0].Name()}
 		}
@@ -187,14 +204,13 @@ func (e *exercise) begin(copies ...int) {
 		p := &person{Account: accounts.Account{
 			ID: strconv.Itoa(10 + ids[i]), Username: strings.ToLower(names[n]), Name: names[n], Email: strings.ToLower(names[n]) + "@example.com", Admin: i == 0,
 			Apps: map[string][]string{"notes": {"editor"}, "mail": {}},
-		}, key: testkit.NewPasskey(), home: e.place()}
+		}, key: e.passkey(), home: e.place()}
 		if i < 2 || e.IntN(2) == 0 {
 			p.Apps["ledger"] = []string{"reader"}
 		}
 		p.key.Options.BackupEligible = i == 1 || e.IntN(2) == 0
 		e.people = append(e.people, p)
 		p.laptop, p.phone = e.device(p.ID, office, agents[e.IntN(len(agents))]), e.device(p.ID, e.place(), phoneAgent)
-		e.keep("passkey's whole ID", string(p.key.ID()))
 	}
 	e.admin = e.people[0]
 	for _, p := range e.people {
@@ -228,6 +244,33 @@ func (e *exercise) keep(what, secret string) {
 	e.used[secret] = what
 }
 
+// keepKey does the same for a line or link key, as text and as the seeds of its two halves.
+func (e *exercise) keepKey(what string, k *hybrid.PrivateKey) {
+	text := k.Encode()
+	seeds, err := base64.RawURLEncoding.DecodeString(text[strings.LastIndex(text, ".")+1:])
+	if err != nil || len(seeds) != 64 {
+		e.Fatalf("%s: %d bytes, %v", what, len(seeds), err)
+	}
+	for _, one := range []string{text, string(seeds), string(seeds[:32]), string(seeds[32:])} {
+		e.keep(what, one)
+	}
+}
+
+// passkey returns a new passkey.
+func (e *exercise) passkey() *testkit.Passkey {
+	made := testkit.NewPasskey()
+	e.keep("passkey's whole ID", string(made.ID()))
+	e.keep("passkey's private key", string(made.Private()))
+	return made
+}
+
+// proofKey returns a new key that tokens get bound to.
+func (e *exercise) proofKey() ed25519.PrivateKey {
+	made := key()
+	e.keep("token-binding key", string(made.Seed()))
+	return made
+}
+
 // sign signs a line as the approver does. testkit's clock would be that of the other tests.
 func (e *exercise) sign(l facts.Line) facts.Line {
 	e.Helper()
@@ -253,12 +296,15 @@ func (e *exercise) device(who, address, agent string) *device {
 			r.RemoteAddr = "[" + d.address + "]:1"
 		}
 		r.Header.Set("User-Agent", d.agent)
-		for _, c := range r.Cookies() {
-			e.keep("cookie", c.Value)
-		}
 		for _, s := range e.sites {
 			if r.URL.Host == s.config.Name() || "https://"+r.URL.Host == s.config.Portal.URL {
-				return s.RoundTrip(r)
+				response, err := s.RoundTrip(r)
+				for _, c := range response.Cookies() {
+					if c.Value != "" { // or it takes one away
+						e.keep("cookie", c.Value)
+					}
+				}
+				return response, err
 			}
 		}
 		return nil, fmt.Errorf("nobody is at %s", r.URL.Host)
@@ -545,6 +591,7 @@ func (d *device) opens(app string, key *testkit.Passkey) string {
 		if status != http.StatusCreated {
 			e.Fatalf("%s can't push: %d %v", app, status, got)
 		}
+		e.keep("request URI", uri)
 		address = issuer + "/authorize?" + url.Values{"client_id": {app}, "request_uri": {uri}}.Encode()
 	}
 	_, next, body := d.get(address)
@@ -577,7 +624,7 @@ func (d *device) opens(app string, key *testkit.Passkey) string {
 	if next == nil || next.Query().Get("code") == "" {
 		e.Fatalf("%s gets no code: %v %s", app, next, body)
 	}
-	g := &grant{app: app, person: e.whose(at, d.session[at]), key: freshKey()}
+	g := &grant{app: app, person: e.whose(at, d.session[at]), key: e.proofKey()}
 	code := next.Query().Get("code")
 	e.keep("code", code)
 	call, proof = e.calls(app)
@@ -588,9 +635,6 @@ func (d *device) opens(app string, key *testkit.Passkey) string {
 	g.goesOn(e, d)
 	return "in"
 }
-
-// freshKey is key, where that names another one.
-func freshKey() ed25519.PrivateKey { return key() }
 
 // whose returns the person of a session.
 func (e *exercise) whose(at int, session string) string {
@@ -807,7 +851,7 @@ func (e *exercise) life() {
 		}
 		e.on(day, e.IntN(24), func() {
 			d := e.device(stranger, e.place(), agents[e.IntN(len(agents))])
-			unknown := testkit.NewPasskey()
+			unknown := e.passkey()
 			unknown.Options.UserHandle = []byte(e.people[2].ID)
 			e.do(stranger, d, 0, "opens notes with a passkey that nobody has", func() string { return d.opens("notes", unknown) })
 		})
@@ -855,7 +899,7 @@ func (e *exercise) machine(name string, key ed25519.PrivateKey, from ...string) 
 		e.keep("machine's secret", machineSecret)
 	} else {
 		a.Keys = []accounts.Key{accounts.NewKey(key.Public().(ed25519.PublicKey))}
-		e.keep("machine's key", base64.RawURLEncoding.EncodeToString(key.Seed()))
+		e.keep("machine's key", string(key.Seed()))
 	}
 	e.enters(0, "adds the machine "+name, facts.Line{Purpose: facts.SetAccount, Account: &a})
 	return id
@@ -877,7 +921,7 @@ func (e *exercise) asks(who, id, name string, key ed25519.PrivateKey, address st
 			claims := ledgerClaims("iss", name, "sub", name)
 			signed := sign(e.T, jose.EdDSA, key, nil, claims)
 			pairs = []string{"client_assertion_type", assertionType, "client_assertion", signed}
-			proofs = []string{prove(e.T, freshKey(), "POST", "/oauth/token")}
+			proofs = []string{prove(e.T, e.proofKey(), "POST", "/oauth/token")}
 			e.keep("machine's assertion", signed)
 			e.keep("proof", proofs[0])
 		}
@@ -915,7 +959,7 @@ func (e *exercise) tells(format string, values ...any) {
 func passkeyLeaks(e *exercise) {
 	e.begin(0, 1)
 	v, day := e.people[1], e.first()
-	other, own := e.people[2], testkit.NewPasskey()
+	other, own := e.people[2], e.passkey()
 	delete(v.Apps, "ledger")
 	e.enters(0, "takes ledger from "+v.Name, facts.Line{Purpose: facts.SetAccount, Account: &v.Account})
 	x, y := e.elsewhere(), e.elsewhere()
@@ -941,7 +985,7 @@ func passkeyLeaks(e *exercise) {
 	e.on(day+1, 9, func() { // and so does this
 		other.laptop.looks(0, other.key)
 		with := other.laptop.keysAt(e.portalURL(0))[0]
-		e.do(other.ID, other.laptop, 0, "asks for a second passkey", func() string { return e.adds(other.laptop, other.key, testkit.NewPasskey(), with) })
+		e.do(other.ID, other.laptop, 0, "asks for a second passkey", func() string { return e.adds(other.laptop, other.key, e.passkey(), with) })
 		e.soon(10*time.Minute, e.approves)
 	})
 	e.on(day+1, 14+e.IntN(4), func() {
@@ -965,7 +1009,7 @@ func passkeyLeaks(e *exercise) {
 		}
 	})
 	e.on(day+2, 17, func() {
-		v.key = testkit.NewPasskey()
+		v.key = e.passkey()
 		e.do(v.ID, v.laptop, 0, "makes a new passkey with a link that starts over", func() string { return e.join(v, v.laptop, e.invite(v.ID, true), v.key) })
 		e.approves()
 		e.soon(20*time.Minute, func() { v.laptop.works("notes", v.key) })
@@ -1029,6 +1073,9 @@ func phoneStolen(e *exercise) {
 				e.keep("join's value", begun["value"].(string))
 				e.tick()
 				_, back := v.phone.says(there, v.key)
+				_, answer, _ := strings.Cut(back, "/#")
+				said, _ := url.ParseQuery(answer)
+				e.keep("join's answer", said.Get("device"))
 				if status := v.phone.returns(back); status != http.StatusOK {
 					e.Fatalf("joining %s: %d", server, status)
 				}
@@ -1248,47 +1295,28 @@ func TestExercise(t *testing.T) {
 	for i, which := range order {
 		t.Run(fmt.Sprint(i+1), func(t *testing.T) {
 			before := slog.Default()
-			slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+			said := &bytes.Buffer{}
+			slog.SetDefault(slog.New(slog.NewJSONHandler(said, nil)))
 			defer slog.SetDefault(before)
 			synctest.Test(t, func(t *testing.T) {
 				t.Logf("SEED=%d", seed)
-				e := &exercise{T: t, Rand: rand.New(rand.NewPCG(seed, uint64(which)+1)), days: 3}
+				e := &exercise{T: t, Rand: rand.New(rand.NewPCG(seed, uint64(which)+1)), said: said, days: 3}
 				if out != "" {
 					e.days = 5
 				}
 				cases[which](e)
 				e.play()
-				e.check()
-				if out != "" {
-					e.save(filepath.Join(out, "seen", fmt.Sprint(i+1)), filepath.Join(out, "solution", fmt.Sprint(i+1)+".json"))
+				to := out
+				if to == "" {
+					to = t.TempDir()
 				}
+				seen := filepath.Join(to, "seen", fmt.Sprint(i+1))
+				log := filepath.Join(to, "solution", fmt.Sprint(i+1)+".servers.log")
+				e.save(seen, filepath.Join(to, "solution", fmt.Sprint(i+1)+".json"), log)
+				e.check(seen, log)
 			})
 		})
 	}
-}
-
-// visible returns all that the investigator may read of the trails and logs, as text.
-func (e *exercise) visible() (trails, logs string) {
-	var out strings.Builder
-	for i, s := range e.sites {
-		for _, of := range []string{"", e.sites[1-i].config.Name()} {
-			if _, _, err := s.store.Trail(e.Context(), of, func(text string) error {
-				out.WriteString(text + "\n")
-				return nil
-			}); err != nil {
-				e.Fatal(err)
-			}
-		}
-		said, err := s.store.Disputed(e.Context(), e.sites[1-i].config.Name())
-		if err != nil {
-			e.Fatal(err)
-		}
-		out.WriteString(strings.Join(said, "\n") + "\n")
-	}
-	for _, lines := range e.logs {
-		logs += strings.Join(lines, "\n") + "\n"
-	}
-	return out.String(), logs
 }
 
 // files returns what's in some of an investigator's files.
@@ -1311,9 +1339,10 @@ func files(t *testing.T, patterns ...string) string {
 	return all.String()
 }
 
-// check fails if a deed doesn't show where it should, or something that lets anyone in does.
-func (e *exercise) check() {
-	trails, logs := e.visible()
+// check fails if a deed doesn't show where it should, or something that lets anyone in does: in what the investigator gets, or in the
+// servers' own log.
+func (e *exercise) check(seen, log string) {
+	trails, logs := files(e.T, filepath.Join(seen, "*.jsonl")), files(e.T, filepath.Join(seen, "*.log"))
 	for _, d := range e.deeds {
 		in := func(text string) bool {
 			return slices.ContainsFunc(d.Entries, func(id string) bool { return strings.Contains(text, `"id":"`+id) })
@@ -1322,13 +1351,12 @@ func (e *exercise) check() {
 			e.Errorf("%s isn't %s: %s at %s from %s: %s", d.What, d.Shows, d.Who, d.At, d.Address, d.Result)
 		}
 	}
-	text := trails + logs
-	lower := strings.ToLower(text)
-	for secret, what := range e.used {
-		sum := sha256.Sum256([]byte(secret))
-		for _, form := range []string{secret, hex.EncodeToString(sum[:]), base64.RawURLEncoding.EncodeToString(sum[:])} {
-			if strings.Contains(lower, strings.ToLower(form)) {
-				e.Errorf("it has a %s, or its hash", what)
+	parts := partsOf(e.used)
+	paths, _ := filepath.Glob(filepath.Join(seen, "*"))
+	for _, path := range append(paths, log) {
+		if name := filepath.Base(path); name != "symbolon" && name != "trail.md" { // which are the same for everyone
+			for _, what := range leaks(files(e.T, path), parts) {
+				e.Errorf("%s has part of a %s or of its hash", name, what)
 			}
 		}
 	}
@@ -1337,8 +1365,59 @@ func (e *exercise) check() {
 	}
 }
 
-// save writes what the investigator gets to one place, and the solution to another.
-func (e *exercise) save(seen, solution string) {
+// part is how much of a secret's beginning or end is too much. The short names that docs/trail.md allows are shorter.
+const part = 20
+
+// partsOf returns the beginning and the end of each form that a secret or its hash may be written in: as it is, in hex and in base64.
+func partsOf(secrets map[string]string) map[string]string {
+	parts := map[string]string{}
+	for secret, what := range secrets {
+		sum := sha256.Sum256([]byte(secret))
+		for _, raw := range [][]byte{[]byte(secret), sum[:]} {
+			in := hex.EncodeToString(raw)
+			for _, form := range []string{string(raw), in, strings.ToUpper(in), base64.RawStdEncoding.EncodeToString(raw), base64.RawURLEncoding.EncodeToString(raw)} {
+				parts[form[:part]], parts[form[len(form)-part:]] = what, what
+			}
+		}
+	}
+	return parts
+}
+
+// leaks returns of which secrets a text has a part.
+func leaks(text string, parts map[string]string) []string {
+	found := map[string]bool{}
+	for i := range len(text) - part + 1 {
+		if what := parts[text[i:i+part]]; what != "" {
+			found[what] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(found))
+}
+
+// TestExerciseFindsSecrets plants a secret in each form, or a good part of it. A short name is no leak.
+func TestExerciseFindsSecrets(t *testing.T) {
+	for _, secret := range []string{"token-4fJk2Lw9Qz7Xn3Vb8Rt6Yp1Hs5>>>???", string(key().Seed())} {
+		parts, sum := partsOf(map[string]string{secret: "key"}), sha256.Sum256([]byte(secret))
+		for i, raw := range [][]byte{[]byte(secret), sum[:]} {
+			for name, form := range map[string]string{
+				"raw": string(raw), "hex": hex.EncodeToString(raw), "HEX": fmt.Sprintf("%X", raw),
+				"base64": base64.StdEncoding.EncodeToString(raw), "base64url": base64.URLEncoding.EncodeToString(raw),
+			} {
+				for _, planted := range []string{form, form[:part], strings.TrimRight(form, "=")[len(strings.TrimRight(form, "="))-part:]} {
+					if len(leaks(`{"agent":"x`+planted+`"}`, parts)) != 1 {
+						t.Errorf("%s, hashed %d times: %q isn't found", name, i, planted)
+					}
+				}
+			}
+		}
+		if got := leaks(`{"passkey":"`+hex.EncodeToString(sum[:8])+`","secret":"`+hex.EncodeToString(sum[:6])+`"}`, parts); len(got) > 0 {
+			t.Errorf("a short name is taken for a %s", got)
+		}
+	}
+}
+
+// save writes what the investigator gets to one place, and the solution and the servers' own log to others.
+func (e *exercise) save(seen, solution, log string) {
 	write := func(path, text string) {
 		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(text), 0o600)); err != nil {
 			e.Fatal(err)
@@ -1387,6 +1466,7 @@ func (e *exercise) save(seen, solution string) {
 	write(filepath.Join(seen, "setup.txt"), about)
 	raw, _ := json.MarshalIndent(e.deeds, "", " ")
 	write(solution, string(raw))
+	write(log, e.said.String())
 }
 
 // answer is what an investigator writes.
