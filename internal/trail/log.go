@@ -69,8 +69,10 @@ func (r *room) say(again *repeat) {
 	}
 }
 
-// signed reports whether a signed line did it, which anyone can bring.
-func (e *Entry) signed() bool { return e.Event == "line_used" || e.Change != "" && e.By == "" }
+// signed reports whether a signed line did it, which anyone can bring. What another server says of one has that server's limits.
+func (e *Entry) signed() bool {
+	return e.Peer == "" && (e.Event == "line_used" || e.Change != "" && e.By == "")
+}
 
 // stranger reports whether whoever caused it had proved nothing, so that anyone can do it again and again. A machine's secret or key has a name
 // here only if it was the right one.

@@ -215,7 +215,7 @@ func TestStrangersMakeRoom(t *testing.T) {
 	// Once it has proven itself, no number of strangers takes its place.
 	proof := callerProof(t, second.Issuer, second.Link.Key, link.bound)
 	for range 2 {
-		_, err = link.exchange(t.Context(), http.MethodPost, proof, []byte("{}"))
+		_, err = link.exchange(t.Context(), http.MethodPost, "/facts", proof, []byte("{}"))
 		check(t, err)
 		for range maxStrangers + 1 {
 			stranger(t, address)
@@ -255,7 +255,7 @@ func TestEvictedPeerIsNotBlamed(t *testing.T) {
 	l, err := dial(t.Context(), address, second.Peers[0].Key)
 	check(t, err)
 	defer l.conn.Close() //nolint:errcheck // a test
-	if _, err = l.exchange(t.Context(), http.MethodPost, callerProof(t, second.Issuer, second.Link.Key, l.bound), []byte("{}")); err == nil {
+	if _, err = l.exchange(t.Context(), http.MethodPost, "/facts", callerProof(t, second.Issuer, second.Link.Key, l.bound), []byte("{}")); err == nil {
 		t.Error("it kept its place, so this tests nothing")
 	}
 	if got := <-answered; got != http.StatusServiceUnavailable {
@@ -275,7 +275,7 @@ func TestEachPeerHasItsOwnRoom(t *testing.T) {
 		link, err := dial(t.Context(), address, key)
 		check(t, err)
 		t.Cleanup(func() { _ = link.conn.Close() })
-		_, err = link.exchange(t.Context(), http.MethodPost, callerProof(t, from.Issuer, from.Link.Key, link.bound), []byte("{}"))
+		_, err = link.exchange(t.Context(), http.MethodPost, "/facts", callerProof(t, from.Issuer, from.Link.Key, link.bound), []byte("{}"))
 		return link, err
 	}
 	var held []*link
@@ -311,11 +311,33 @@ func TestEachPeerHasItsOwnRoom(t *testing.T) {
 	}
 }
 
+// TestRoomForASwap has two processes of a peer's, one of which takes over from the other, each with a connection for its facts and one for its trail.
+// Two more that broke off before that haven't ended yet.
+func TestRoomForASwap(t *testing.T) {
+	first, second := testkit.Configs(t)
+	home := prepare(t, first)
+	address := open(t, home)
+	for i, path := range []string{"/facts", "/facts", "/facts", "/trail", "/facts", "/trail"} {
+		link, err := dial(t.Context(), address, first.Link.Key.Public())
+		check(t, err)
+		defer link.conn.Close() //nolint:errcheck // a test
+		_, err = link.exchange(t.Context(), http.MethodPost, path, callerProof(t, second.Issuer, second.Link.Key, link.bound), []byte("{}"))
+		if path == "/facts" && err != nil || errors.Is(err, errTrouble) { // that isn't a statement, but it's read
+			t.Fatalf("connection %d: %v", i+1, err)
+		}
+	}
+	home.room.mu.Lock()
+	defer home.room.mu.Unlock()
+	if got := home.room.count(home.links[0]); got != 6 {
+		t.Errorf("it holds %d, so this tests less than it says", got)
+	}
+}
+
 // TestNoLinkStays has a peer and strangers keep a connection in every way there is. None outlasts the limits.
 func TestNoLinkStays(t *testing.T) {
 	const short, long = 300 * time.Millisecond, time.Minute
 	proven := func(t *testing.T, l *link, c *config.Config) {
-		_, err := l.exchange(t.Context(), http.MethodPost, callerProof(t, c.Issuer, c.Link.Key, l.bound), []byte("{}"))
+		_, err := l.exchange(t.Context(), http.MethodPost, "/facts", callerProof(t, c.Issuer, c.Link.Key, l.bound), []byte("{}"))
 		check(t, err)
 	}
 	ask := func(conn net.Conn) { _, _ = conn.Write([]byte("GET /facts HTTP/1.1\r\nHost: peer\r\n\r\n")) }
@@ -379,7 +401,7 @@ func TestStrangersCantCall(t *testing.T) {
 			defer other.conn.Close() //nolint:errcheck // a test
 			bound = other.bound
 		}
-		_, err = link.exchange(t.Context(), http.MethodPost, callerProof(t, issuer, key, bound), []byte("{}"))
+		_, err = link.exchange(t.Context(), http.MethodPost, "/facts", callerProof(t, issuer, key, bound), []byte("{}"))
 		return err
 	}
 	stranger, _ := hybrid.GenerateKey()

@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/justin13888/symbolon/internal/accounts"
@@ -49,10 +50,11 @@ const (
 	maxHash = 2 * sha256.Size
 	// maxStrangers bounds the connections to this server that haven't proven a peer's key.
 	maxStrangers = 64
-	// maxEach bounds those of one peer. An honest one has one, or two during a swap, and those that broke off take time to end.
-	maxEach = 4
-	// rest is how many times as long as a message took its sender waits for the next, for at most maxRest. So one peer gets a fifth
-	// of a processor.
+	// maxEach bounds those of one peer. An honest one has two, for its facts and its trail, or four during a swap, and
+	// those that broke off take time to end.
+	maxEach = 6
+	// rest is how many times as long as a message took its sender waits for the next of its kind, for at most maxRest. So one
+	// peer gets a fifth of a processor for its facts, and one for its trail.
 	rest, maxRest = 4, 2 * time.Second
 	// A peer may be hostile, so what's kept of its answer is bounded, and checked.
 	maxSessions = 500
@@ -77,6 +79,8 @@ type message struct {
 	Sessions []store.Session `json:"sessions,omitempty"`
 	// Wait is the ID of its wait for a baseline, or empty. The approver needs it for a server without a portal.
 	Wait string `json:"wait,omitempty"`
+	// Follows is the last number that the one that was called has of the caller's trail. Nil means that its version keeps none.
+	Follows *int64 `json:"follows,omitempty"`
 	facts.Says
 }
 
@@ -216,7 +220,13 @@ type Peers struct {
 type peer struct {
 	*config.Peer
 	changed chan struct{}
-	serving chan struct{}
+	written chan struct{}            // as changed, for its audit trail alone
+	serving map[string]chan struct{} // by path, so that nothing about a trail holds up a block
+	// follows is the last number of this server's trail that it has, or nil if it's told no more before it says that again.
+	follows atomic.Pointer[int64]
+	// heard is when it last said something of its own, as stored, and since when this process saw that. Only listen uses them.
+	heard int64
+	since time.Time
 
 	mu     sync.Mutex
 	tried  int64
@@ -228,7 +238,10 @@ type peer struct {
 func New(c *config.Config, s *store.Store, events *telemetry.Recorder) *Peers {
 	p := &Peers{config: c, store: s, events: events, room: room{idle: idleTimeout, life: linkTimeout}}
 	for _, one := range c.Peers {
-		p.links = append(p.links, &peer{Peer: one, changed: make(chan struct{}, 1), serving: make(chan struct{}, 1)})
+		p.links = append(p.links, &peer{
+			Peer: one, changed: make(chan struct{}, 1), written: make(chan struct{}, 1),
+			serving: map[string]chan struct{}{"/facts": make(chan struct{}, 1), "/trail": make(chan struct{}, 1)},
+		})
 	}
 	slices.SortFunc(p.links, func(a, b *peer) int { return strings.Compare(a.Name(), b.Name()) })
 	return p
@@ -237,15 +250,15 @@ func New(c *config.Config, s *store.Store, events *telemetry.Recorder) *Peers {
 // Changed talks to every peer soon.
 func (p *Peers) Changed() {
 	for _, one := range p.links {
-		one.wake()
+		wake(one.changed)
 	}
 }
 
-// wake talks to the peer soon.
-func (o *peer) wake() {
+// wake has whoever reads from due do that soon.
+func wake(due chan struct{}) {
 	select {
-	case o.changed <- struct{}{}:
-	default: // that's already due
+	case due <- struct{}{}:
+	default: // it's already due
 	}
 }
 
@@ -268,23 +281,40 @@ func (p *Peers) Run(ctx context.Context) {
 			ticker := time.NewTicker(interval)
 			defer ticker.Stop()
 			for {
-				if err := p.Talk(ctx, one.Name()); err != nil && ctx.Err() == nil {
-					event := telemetry.PeerFailed
-					if resultOf(err) == Outdated {
-						event = telemetry.PeerOutdated
-					}
-					p.events.Record(ctx, event, "peer", one.Name(), "error", err)
-				}
+				p.report(ctx, one, p.Talk(ctx, one.Name()))
+				wake(one.written)
 				select {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
+					p.listen(ctx, one)
 				case <-one.changed:
+				}
+			}
+		})
+		wait.Go(func() { // apart, so that no fact waits for it
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-one.written:
+					p.report(ctx, one, p.tell(ctx, one))
 				}
 			}
 		})
 	}
 	wait.Wait()
+}
+
+// report notes that a peer couldn't be told something.
+func (p *Peers) report(ctx context.Context, one *peer, err error) {
+	if err != nil && ctx.Err() == nil {
+		event := telemetry.PeerFailed
+		if resultOf(err) == Outdated {
+			event = telemetry.PeerOutdated
+		}
+		p.events.Record(ctx, event, "peer", one.Name(), "error", err)
+	}
 }
 
 // Talk exchanges facts with one peer, once it has proven itself, and keeps what it says of its sessions. It returns an error for one
@@ -307,6 +337,7 @@ func (p *Peers) Talk(ctx context.Context, name string) error {
 func (p *Peers) talk(ctx context.Context, one *peer) error {
 	ctx, cancel := context.WithTimeout(ctx, linkTimeout)
 	defer cancel()
+	one.follows.Store(nil)
 	known, held, _, err := p.store.Facts(ctx)
 	if err != nil {
 		return err
@@ -316,23 +347,18 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 		return err
 	}
 	ask := message{Hash: known.Hash(), End: ends}
-	link, err := dial(ctx, one.Address, one.Key)
+	link, header, err := p.call(ctx, one)
 	if err != nil {
 		return err
 	}
 	defer link.conn.Close() //nolint:errcheck // the answer is complete, or already an error
-	proof, err := p.config.Link.Key.Sign(callerPurpose, link.bound)
-	if err != nil {
-		return err
-	}
-	header := http.Header{callerHeader: {p.config.Issuer}, proofHeader: {base64.StdEncoding.EncodeToString(proof)}}
 	exchange := func() (answer message, err error) {
 		ask.Says = p.says(p.config.Portal != nil)
 		raw, err := encode(ask)
 		if err != nil {
 			return answer, err
 		}
-		body, err := link.exchange(ctx, http.MethodPost, header, raw)
+		body, err := link.exchange(ctx, http.MethodPost, "/facts", header, raw)
 		if err != nil {
 			return answer, err
 		}
@@ -359,6 +385,7 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 	if answer.Wait != "" && !facts.RandomID.MatchString(answer.Wait) {
 		return errors.New("the peer's wait has no ID that could be one")
 	}
+	one.follows.Store(answer.Follows)
 	said := answer.Kept()
 	if err := p.store.Heard(ctx, store.Peer{Name: one.Name(), Holds: answer.Hash, Sessions: plausible(answer.Sessions, held.Accounts, p.config.Beta), Wait: answer.Wait, Says: said}, ends); err != nil {
 		return err
@@ -370,6 +397,19 @@ func (p *Peers) talk(ctx context.Context, one *peer) error {
 		return errOutdated
 	}
 	return nil
+}
+
+// call connects to a peer, once that has proven itself, and returns what proves this server on that link. The caller closes it.
+func (p *Peers) call(ctx context.Context, one *peer) (*link, http.Header, error) {
+	link, err := dial(ctx, one.Address, one.Key)
+	if err != nil {
+		return nil, nil, err
+	}
+	proof, err := p.config.Link.Key.Sign(callerPurpose, link.bound)
+	if err != nil {
+		return nil, nil, errors.Join(err, link.conn.Close())
+	}
+	return link, http.Header{callerHeader: {p.config.Issuer}, proofHeader: {base64.StdEncoding.EncodeToString(proof)}}, nil
 }
 
 // says is what this server says of itself. portal means that whoever would compare devices has one, which the beta is for.
@@ -398,7 +438,7 @@ func tell(known facts.Set) message {
 // has another line key and so no other kind. Refusals count anyway, so that such a one can still say whom to keep out. An honest
 // newer server may have lines that this one can't read, so it passes over those, and keeps what the line key signed.
 func (p *Peers) learn(ctx context.Context, from *peer, m message) error {
-	known, _, _, err := p.store.Facts(ctx)
+	known, held, _, err := p.store.Facts(ctx)
 	if err != nil {
 		return err
 	}
@@ -444,9 +484,11 @@ func (p *Peers) learn(ctx context.Context, from *peer, m message) error {
 		m.Refusals[i].Rest = false // it stands for what that server didn't keep, and this one makes its own
 	}
 	before := known.Hash()
-	if err := p.store.Learn(ctx, fresh, m.Refusals); err != nil {
+	learned, err := p.store.Take(ctx, fresh, m.Refusals)
+	if err != nil {
 		return err
 	}
+	p.trace(ctx, from, learned, held.Passkeys, slices.Concat(known.Lines, learned.Lines))
 	if len(later) > 0 {
 		if err := p.store.Keep(ctx, later); err != nil {
 			return err
@@ -455,11 +497,45 @@ func (p *Peers) learn(ctx context.Context, from *peer, m message) error {
 	if known, _, _, err = p.store.Facts(ctx); err == nil && known.Hash() != before {
 		for _, other := range p.links { // they may not know each other
 			if other != from {
-				other.wake()
+				wake(other.changed)
 			}
 		}
 	}
 	return err
+}
+
+// trace has the trail say what this server learned from a peer. Each has the peer's name, so it can't pass for what happened here, and the limits
+// of whoever acts for someone else, since a hostile one makes up blocks. What an account was and is, only the server where it was changed says.
+// A removal names the passkey's ID and key, so it takes those that were known to say which that is, as others do.
+func (p *Peers) trace(ctx context.Context, from *peer, learned facts.Set, passkeys []facts.Passkey, lines []facts.Line) {
+	names := map[string]string{}
+	if len(learned.Refusals) > 0 {
+		for _, l := range lines {
+			if l.Passkey != nil {
+				passkeys = append(passkeys, *l.Passkey)
+			}
+			if l.Baseline != nil {
+				passkeys = append(passkeys, l.Baseline.Passkeys...)
+			}
+		}
+		for _, one := range passkeys {
+			names[one.Key()] = store.PasskeyHash(one.ID)
+		}
+	}
+	for _, r := range learned.Refusals {
+		event := telemetry.PersonBlocked
+		if r.Kind == facts.RemovedPasskey {
+			event = telemetry.PasskeyRemoved
+		}
+		p.events.Trace(ctx, event, "peer", from.Name(), "person", r.Account, "target", names[r.ID])
+	}
+	for _, l := range learned.Lines {
+		target := ""
+		if l.Passkey != nil {
+			target = store.PasskeyHash(l.Passkey.ID)
+		}
+		p.events.Trace(ctx, telemetry.LineUsed, "peer", from.Name(), "person", l.About(), "purpose", l.Purpose, "change", store.PasskeyHash([]byte(l.Content())), "target", target)
+	}
 }
 
 // Status is what the portal and the metrics say about a peer.
@@ -499,7 +575,7 @@ func (p *Peers) Status(ctx context.Context) ([]Status, error) {
 		tried, result, barred := one.tried, one.result, one.barred
 		one.mu.Unlock()
 		if time.Since(time.UnixMilli(tried)) > recent {
-			one.wake()
+			wake(one.changed)
 		}
 		said, err := p.store.Peer(ctx, one.Name())
 		if err != nil {
@@ -558,7 +634,8 @@ func (p *Peers) Server() (*http.Server, error) {
 	secure, err := listenConfig()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /facts", p.prove)
-	mux.HandleFunc("POST /facts", p.receive)
+	mux.HandleFunc("POST /facts", func(w http.ResponseWriter, r *http.Request) { p.receive(w, r, p.learnFrom) })
+	mux.HandleFunc("POST /trail", func(w http.ResponseWriter, r *http.Request) { p.receive(w, r, p.follow) })
 	var plain http.Protocols // HTTP/2 would let one connection send many requests at once
 	plain.SetHTTP1(true)
 	return &http.Server{
@@ -586,8 +663,8 @@ func (p *Peers) prove(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// receive learns what a peer says, and answers with this server's sessions and what the peer may lack.
-func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
+// receive reads a peer's message, and answers with what do makes of it. If that's errMessage, the peer is at fault.
+func (p *Peers) receive(w http.ResponseWriter, r *http.Request, do func(ctx context.Context, from *peer, body []byte) ([]byte, error)) {
 	ctx := r.Context()
 	from, err := p.caller(r) // before the body, so that a stranger can't make this server hold it
 	if err != nil {
@@ -607,31 +684,26 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// One at a time from each, so that many can't fill the memory together.
+	// One of each kind at a time from each, so that many can't fill the memory together.
+	serving := from.serving[r.URL.Path]
 	select {
-	case from.serving <- struct{}{}:
+	case serving <- struct{}{}:
 	case <-time.After(turnTimeout):
 		p.events.Record(ctx, telemetry.PeerRefused, "peer", from.Name(), "error", "an earlier message of its isn't done")
 		http.Error(w, "busy", http.StatusServiceUnavailable)
 		return
 	}
-	var said message
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSize))
+	var raw []byte
+	body, unread := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSize))
 	began := time.Now()
-	defer func() { time.AfterFunc(min(rest*time.Since(began), maxRest), func() { <-from.serving }) }()
-	if err == nil {
-		said, err = decode(body)
+	defer func() { time.AfterFunc(min(rest*time.Since(began), maxRest), func() { <-serving }) }()
+	if err = unread; err == nil {
+		raw, err = do(ctx, from, body)
 	}
-	if err != nil {
+	if unread != nil || errors.Is(err, errMessage) {
 		p.events.Record(ctx, telemetry.PeerRefused, "peer", from.Name(), "error", err)
 		http.Error(w, "can't read that", http.StatusBadRequest)
 		return
-	}
-	var raw []byte
-	answer, err := p.answer(ctx, from, said)
-	if err == nil {
-		answer.Says = p.says(from.Portal != "")
-		raw, err = encode(answer)
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "answering a peer", "peer", from.Name(), "error", err)
@@ -644,7 +716,21 @@ func (p *Peers) receive(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// answer is what receive does once it has read everything.
+// learnFrom learns the facts that a peer sends, and answers with this server's sessions and what the peer may lack.
+func (p *Peers) learnFrom(ctx context.Context, from *peer, body []byte) ([]byte, error) {
+	said, err := decode(body)
+	if err != nil {
+		return nil, err
+	}
+	answer, err := p.answer(ctx, from, said)
+	if err != nil {
+		return nil, err
+	}
+	answer.Says = p.says(from.Portal != "")
+	return encode(answer)
+}
+
+// answer is what learnFrom does once it has read everything.
 func (p *Peers) answer(ctx context.Context, from *peer, said message) (message, error) {
 	if from.Portal != "" {
 		for some := range slices.Chunk(said.End, 1000) { // all at once would take several times the message
@@ -670,6 +756,11 @@ func (p *Peers) answer(ctx context.Context, from *peer, said message) (message, 
 	if answer.Hash != said.Hash && !said.Told {
 		answer = tell(known)
 	}
+	number, _, err := p.store.Followed(ctx, from.Name())
+	if err != nil {
+		return message{}, err
+	}
+	answer.Follows = &number
 	if answer.Wait = wait; from.Portal == "" {
 		return answer, nil
 	}

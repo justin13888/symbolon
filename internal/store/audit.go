@@ -14,8 +14,14 @@ import (
 	"github.com/justin13888/symbolon/internal/trail"
 )
 
-// metaTrail is the trail.End of the last entry, whether or not it's still there.
-const metaTrail = "trail"
+const (
+	// metaTrail is the trail.End of the last entry, whether or not it's still there.
+	metaTrail = "trail"
+	// metaKeep is trail.keep in seconds, and since when it's been that.
+	metaKeep = "keep"
+	// copiesOf reads a peer's in the order in which they came. It uses no index, or SQLite would first sort all of them in memory.
+	copiesOf = "SELECT text FROM copies WHERE +peer = ?1 ORDER BY id"
+)
 
 // ErrTrailFull means that the trail takes nothing more until enough of it has expired.
 var ErrTrailFull = errors.New("the audit trail is full")
@@ -55,7 +61,8 @@ func span(ctx context.Context, db queryer) (e trailEnds, err error) {
 	return e, err
 }
 
-// chain writes entries after the last one.
+// chain writes entries after the last one. Each expires by when it was written, which may be a day after it happened, so that others can tell what
+// can't have expired yet.
 func chain(ctx context.Context, tx *sql.Tx, end *trailEnds, entries ...trail.Entry) error {
 	for _, e := range entries {
 		e.Number, e.Before = end.last+1, end.hash
@@ -63,7 +70,7 @@ func chain(ctx context.Context, tx *sql.Tx, end *trailEnds, entries ...trail.Ent
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO trail (number, time, text) VALUES (?, ?, ?)", e.Number, e.Time.UnixMilli(), text); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO trail (number, time, text) VALUES (?, ?, ?)", e.Number, now(), text); err != nil {
 			return err
 		}
 		end.first, end.last, end.hash = cmp.Or(end.first, e.Number), e.Number, trail.Hash(text)
@@ -109,6 +116,19 @@ func (s *Store) Record(ctx context.Context, entries []trail.Entry, limit int64) 
 		err = ErrTrailFull
 	}
 	return took, err
+}
+
+// Settled reports whether trail.keep has been the same for an hour, also if this server was started again meanwhile. Until then the other servers may
+// not have heard of a shorter one, and what expired would be missing for them.
+func (s *Store) Settled(ctx context.Context, keep time.Duration) (bool, error) {
+	said, err := get(ctx, s.read, metaKeep)
+	var was, since int64
+	_, _ = fmt.Sscan(said, &was, &since) // or none
+	at, is := now(), int64(keep.Seconds())
+	if err != nil || is == was && since <= at { // or the clock was ahead
+		return err == nil && at-since > time.Hour.Milliseconds(), err
+	}
+	return false, s.tx(ctx, func(tx *sql.Tx) error { return set(ctx, tx, metaKeep, fmt.Sprint(is, at)) })
 }
 
 // Shorten deletes entries from before the time, and has a new one say so. That's once a day at most, so each may stay that much longer.
@@ -164,19 +184,28 @@ func (s *Store) Noted(ctx context.Context) (all []trail.Entry, err error) {
 	return all, err
 }
 
-// Trail gives each entry's text to do, from the oldest on, and returns the trail.End that they must have.
-func (s *Store) Trail(ctx context.Context, do func(text string) error) (end string, err error) {
+// Trail gives each entry's text to do, from the oldest on, and returns the trail.End that they must have. For a peer it does the same with what
+// this server has of that one's trail, as it came, and returns what the peer signed last too, with the signature in the next line.
+func (s *Store) Trail(ctx context.Context, peer string, do func(text string) error) (end, said string, err error) {
+	from := "SELECT text FROM trail WHERE ?1 = '' ORDER BY number"
+	if peer != "" {
+		from = copiesOf
+	}
 	err = s.view(ctx, func(tx *sql.Tx) error {
-		if end, err = get(ctx, tx, metaTrail); err != nil {
+		at, err := follows(ctx, tx, peer)
+		if end, said = at.place, at.said; peer == "" && err == nil {
+			end, err = get(ctx, tx, metaTrail)
+		}
+		if err != nil {
 			return err
 		}
-		_, err := query(ctx, tx, func(rows *sql.Rows, _ *struct{}) error {
+		_, err = query(ctx, tx, func(rows *sql.Rows, _ *struct{}) error {
 			var text string
 			return errors.Join(rows.Scan(&text), do(text))
-		}, "SELECT text FROM trail ORDER BY number")
+		}, from, peer)
 		return err
 	})
-	return end, err
+	return end, said, err
 }
 
 // TrailSize returns how many entries the trail has.

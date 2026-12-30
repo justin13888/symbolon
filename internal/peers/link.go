@@ -215,7 +215,7 @@ func dial(ctx context.Context, address string, key *hybrid.PublicKey) (*link, er
 	l := &link{conn: conn, reader: bufio.NewReader(left), left: left}
 	if l.bound, err = binding(conn.ConnectionState()); err == nil {
 		var proof []byte
-		if proof, err = l.exchange(ctx, http.MethodGet, nil, nil); err == nil {
+		if proof, err = l.exchange(ctx, http.MethodGet, "/facts", nil, nil); err == nil {
 			err = key.Verify(calledPurpose, l.bound, proof)
 		}
 	}
@@ -230,9 +230,9 @@ func dial(ctx context.Context, address string, key *hybrid.PublicKey) (*link, er
 }
 
 // exchange sends one request on the link, and returns the answer. It never follows a redirect or uses a proxy.
-func (l *link) exchange(ctx context.Context, method string, header http.Header, body []byte) (answer []byte, err error) {
+func (l *link) exchange(ctx context.Context, method, path string, header http.Header, body []byte) (answer []byte, err error) {
 	defer context.AfterFunc(ctx, func() { _ = l.conn.Close() })()
-	request, err := http.NewRequestWithContext(ctx, method, "https://peer/facts", bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(ctx, method, "https://peer"+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

@@ -88,6 +88,7 @@ redirect_uris = ["https://notes.example.com/callback"]
 		{"no tokens", `rp_id`, "machine_tokens = 0\nrp_id", "machine_tokens must be at least 1"},
 		{"a day of the trail", `rp_id`, "trail.keep = \"23h\"\nrp_id", "trail.keep must be at least 24h"},
 		{"no trail", `rp_id`, "trail.entries = 0\nrp_id", "trail.entries must be at least 1000"},
+		{"a copy for a stranger", `rp_id`, "trail.send_to = [\"auth9.example.com\"]\nrp_id", "trail.send_to: \"auth9.example.com\" must be the issuer of a [[peer]]"},
 		{"a proxy without a range", `rp_id`, "trusted_proxies = [\"10.0.0.1\"]\nrp_id", "no '/'"},
 		{"everyone is a proxy", `rp_id`, "trusted_proxies = [\"10.0.0.1/32\", \"::/0\"]\nrp_id", "is everyone"},
 		{"a device header", `rp_id`, "trusted_proxies = [\"10.0.0.1/32\"]\nbeta = { device_header = \"X-Client-Cert-SHA256\", device_join = true }\nrp_id", ""},

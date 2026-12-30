@@ -44,7 +44,7 @@ line undoes them by accident.
 - A server that starts from an old database has forgotten what was blocked or removed since, until an honest one tells it. [After restoring a backup](deployment.md#after-restoring-a-backup) has the steps.
 - Once all that the servers share is over 2 MiB, they hear nothing from each other until there's a new `baseline`. The portal and the metrics say so.
 
-**Tried by:** `TestBrokenJoinsStopNoBlock`, `TestMarksMakeRoom`, `TestBlock`, `TestWhatEndsAccess`, `TestShortBlockEndsSessionsElsewhere`, `TestBlockArrivesThroughAFlood`, `TestBlockedPersonCantReturn`, `TestRefusalEndsPrompts`, `TestUnsignedFactsAreBounded`, `TestRestHidesNothing`, `TestAsksTheOthersBeforeItServes`, `TestBlockReachesApps`, `TestBlockElsewhereReachesApps`, `TestWhatAppsAreTold`, `TestAppThatIsDownIsToldLater`
+**Tried by:** `TestBrokenJoinsStopNoBlock`, `TestMarksMakeRoom`, `TestBlock`, `TestWhatEndsAccess`, `TestShortBlockEndsSessionsElsewhere`, `TestBlockArrivesThroughAFlood`, `TestRoomForASwap`, `TestBlockedPersonCantReturn`, `TestRefusalEndsPrompts`, `TestUnsignedFactsAreBounded`, `TestRestHidesNothing`, `TestAsksTheOthersBeforeItServes`, `TestBlockReachesApps`, `TestBlockElsewhereReachesApps`, `TestWhatAppsAreTold`, `TestAppThatIsDownIsToldLater`
 
 ## 4. Each server works alone
 
@@ -101,19 +101,19 @@ Whoever reads both, or a backup of them, finds hashes and public keys.
 
 Who did what and when, on every server, and a server that rewrites it is noticed at another.
 
-Each server has [a trail](trail.md) of its own, in which a change shows. It never keeps anyone from signing in, and holds nothing that would let someone in.
+Each server has [a trail](trail.md) of its own, in which a change shows, and [the others notice](trail.md#between-servers) if it's written again. Those that you name keep a copy. It never keeps anyone from signing in, and holds nothing that would let someone in.
 
 **Except:**
 
-- A server that learns a change, a removal or a block from another one has no entry that says so. It only notes which sessions that ended. So [look at every server's trail](trail.md#look-at-every-server) before you say that something didn't happen.
-- Whoever owns a server can write its whole trail again. Only an older copy shows that, until the servers [watch each other's](https://github.com/justin13888/symbolon/issues/23).
+- A server notes each change, removal and block that it learns, and from which other one. Who did it is only noted where it was done, and [what a baseline did, nowhere](trail.md#look-at-every-server). So look at every server's trail before you say that something didn't happen.
+- Whoever owns a server can have it lie from then on, or say nothing. What [the others were told before](trail.md#what-it-cant-do) is safe but for the last seconds, or minute without copies, and only those in `send_to` know what it was. With a single server, or if all are taken over, only a copy elsewhere shows a change.
 - Someone who floods a server [hides some of what they did themselves](trail.md#what-a-flood-can-hide): strangers which attempts they made, a stolen session or an app the details of what it did again, and a passkey with about 125 sign-ins also which of those it was. None
   hides how often, that a person opened an app or did something to an account, or anything that another person did. From where, or with which browser, a session was used again takes 30 networks or 30 browsers a day to hide. Any IPv6 range of /43 has that many networks, and a browser's name can be made up.
 - Whoever keeps at it fills the trail, [in 122 days with a passkey, in 92 with an admin's if there are 100 accounts, and in 24 with an app that 100 people use](trail.md#what-a-flood-can-hide). Then it takes no more, so alert on how fast it grows.
 - A crash loses the last second, in a flood a few more, and how often things were repeated in the last day. A full trail loses more, and an entry says how much.
 - What an older version did [is mostly unknown](trail.md#beside-an-older-version), but that it ran isn't.
 
-**Tried by:** `TestTamperingShows`, `TestTextIsPlain`, `TestExpiredIsNotMissing`, `TestTrailShowsTampering`, `TestAudit`, `TestTrailOfAStolenPasskey`, `TestTrailOfAStolenDevice`, `TestTrailOfACopiedCookie`, `TestTrailOfWhatWasTried`, `TestTrailOfWhatWasChanged`, `TestTrailFromAnAppsLog`, `TestTrailOfReplays`, `TestTrailHoldsNoSecret`, `TestHistoryInThePortal`, `TestEveryEndIsNoted`, `TestTrailKeepsNobodyOut`, `TestNoRequestWaitsForTheTrail`, `TestFullTrailSaysSo`, `TestFullTrailWaitsForRoom`, `TestFloodIsCounted`, `TestFloodHidesNothingNew`, `TestMadeUpNamesHideNothing`, `TestFloodBetweenTwoWrites`, `TestNobodyHidesAnother`, `TestRoomsAreApart`, `TestSessionsUseUpNothingElse`, `TestNotedIsBounded`, `TestEndingSessionsMakesNoRoom`, `TestNobodyFillsItQuickly`, `TestTrailOfAFlood`, `TestEveryoneUsesUpOnlyTheirOwn`, `TestAppsUseUpOnlyTheirOwn`, `TestApprovedShows`, `TestTrailOfALineBroughtAgain`, `TestProvenIsNoStranger`, `TestTrailOfAMachine`, `TestTrailOfARefusedMachine`, `TestTrailTakesItsRoom`, `TestTrailOfWhatWasConfirmed`, `TestTokensAreCountedForADay`, `TestYearHasRoom`, `TestMissedCountsAll`, `TestCrowdedTrailCountsStrangers`, `TestMemoryIsBounded`, `TestOlderVersionIsAGap`, `TestOlderVersionIsNoted`, `TestTrailBesideTheRealThing`
+**Tried by:** `TestTamperingShows`, `TestTextIsPlain`, `TestExpiredIsNotMissing`, `TestTrailShowsTampering`, `TestAudit`, `TestTrailOfAStolenPasskey`, `TestTrailOfAStolenDevice`, `TestTrailOfACopiedCookie`, `TestTrailOfWhatWasTried`, `TestTrailOfWhatWasChanged`, `TestTrailFromAnAppsLog`, `TestTrailOfReplays`, `TestTrailHoldsNoSecret`, `TestHistoryInThePortal`, `TestEveryEndIsNoted`, `TestTrailKeepsNobodyOut`, `TestNoRequestWaitsForTheTrail`, `TestFullTrailSaysSo`, `TestFullTrailWaitsForRoom`, `TestFloodIsCounted`, `TestFloodHidesNothingNew`, `TestMadeUpNamesHideNothing`, `TestFloodBetweenTwoWrites`, `TestNobodyHidesAnother`, `TestRoomsAreApart`, `TestSessionsUseUpNothingElse`, `TestNotedIsBounded`, `TestEndingSessionsMakesNoRoom`, `TestNobodyFillsItQuickly`, `TestTrailOfAFlood`, `TestEveryoneUsesUpOnlyTheirOwn`, `TestAppsUseUpOnlyTheirOwn`, `TestApprovedShows`, `TestTrailOfALineBroughtAgain`, `TestProvenIsNoStranger`, `TestTrailOfAMachine`, `TestTrailOfARefusedMachine`, `TestTrailTakesItsRoom`, `TestTrailOfWhatWasConfirmed`, `TestTokensAreCountedForADay`, `TestYearHasRoom`, `TestMissedCountsAll`, `TestCrowdedTrailCountsStrangers`, `TestMemoryIsBounded`, `TestOlderVersionIsAGap`, `TestOlderVersionIsNoted`, `TestTrailBesideTheRealThing`, `TestTrailOutlivesItsServer`, `TestOthersNoticeTampering`, `TestOldTrailComesBack`, `TestHonestTrailRaisesNoAlarm`, `TestEveryStatement`, `TestExpiredTooEarly`, `TestChangedWhileSentAgain`, `TestFirstThatDiffers`, `TestStoredCostsNothing`, `TestClockThatWasAhead`, `TestExpiredGoesAnyway`, `TestLessIsNoAlarm`, `TestAlarmsAreNamed`, `TestBacklogExpires`, `TestExpiryAfterAnAlarm`, `TestDisputedIsKept`, `TestAuditOfAnotherServer`, `TestEntriesStopComing`, `TestCopiesAreBounded`, `TestAnyNumberIsAnswered`, `TestOnlyTheNamedGetEntries`, `TestLiesAboutProgress`, `TestFactsDontWaitForTheTrail`, `TestHalfATrailHoldsUpNoFact`, `TestLearnedIsTraced`, `TestLearnedIsBounded`, `TestHostileTrail`, `TestFalseAlarmsHideNothing`, `TestSilenceIsNoted`, `FuzzTrail`
 
 ## 9. Any algorithm can be replaced without new passkeys
 
@@ -143,7 +143,7 @@ Before it, `symbolon check` says yes or no. After it, the version before still r
 
 ## 11. One person can audit it
 
-At most 15,000 lines of Go and SQL, 2,000 lines of pages and 10 Go modules that it names itself. Each release says how many there are.
+At most 20,000 lines of Go and SQL, 2,000 lines of pages and 10 Go modules that it names itself. Each release says how many there are.
 
 Being small doesn't mean that anyone has read it. A person signs what they've read, by its exact content, and from v0.7.0 on `release.yml` lets out no version, except a candidate, while something in a scope is neither signed nor waived. Each release's
 notes say which scopes there are and what in them isn't signed, and [`CONTRIBUTING.md`](../CONTRIBUTING.md#which-scopes-are-signed) how to ask at any commit.

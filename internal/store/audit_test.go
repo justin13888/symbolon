@@ -25,11 +25,18 @@ func happened(count int, ago time.Duration) (all []trail.Entry) {
 	return all
 }
 
+// wrote has a server write entries, and then pretends that it did so long ago.
+func wrote(t *testing.T, s *Store, count int, ago time.Duration, limit int64) {
+	t.Helper()
+	must[int](t)(s.Record(t.Context(), happened(count, ago), limit))
+	run(t, s.db, fmt.Sprintf("DROP TRIGGER IF EXISTS trail_stays; UPDATE trail SET time = time - %d WHERE number > (SELECT max(number) FROM trail) - %d", ago.Milliseconds(), count))
+}
+
 // wrong returns the entries, and what a check finds wrong with them.
 func wrong(t *testing.T, s *Store) (all []trail.Entry, wrong []string) {
 	t.Helper()
 	var c trail.Check
-	end, err := s.Trail(t.Context(), func(text string) error {
+	end, _, err := s.Trail(t.Context(), "", func(text string) error {
 		e, bad := c.Next(text)
 		if all = append(all, e); bad != "" {
 			wrong = append(wrong, bad)
@@ -101,7 +108,7 @@ func TestTwoWriteOneTrail(t *testing.T) {
 
 func TestFullTrailSaysSo(t *testing.T) {
 	s, ctx := open(t), t.Context()
-	must[int](t)(s.Record(ctx, happened(60, 48*time.Hour), 100))
+	wrote(t, s, 60, 48*hour, 100)
 	took, err := s.Record(ctx, happened(60, 0), 100)
 	check(t, err, ErrTrailFull)
 	all := whole(t, s)
@@ -130,7 +137,7 @@ func TestFullTrailWaitsForRoom(t *testing.T) {
 	const limit, aDay = 1000, 4 // of which each day's shortening takes one
 	day := func(n int) time.Time { return time.Now().Add(time.Duration(n-100) * 24 * time.Hour) }
 	for n := range 30 {
-		must[int](t)(s.Record(ctx, happened(aDay, time.Since(day(n))), limit))
+		wrote(t, s, aDay, time.Since(day(n)), limit)
 	}
 	_, err := s.Record(ctx, happened(limit, 0), limit)
 	check(t, err, ErrTrailFull)
@@ -163,14 +170,14 @@ func TestTrailExpires(t *testing.T) {
 	s, ctx := open(t), t.Context()
 	keep := time.Now().Add(-100 * hour)
 	check(t, s.Shorten(ctx, "", keep), nil)
-	must[int](t)(s.Record(ctx, happened(3, 120*hour), 100))
+	wrote(t, s, 3, 120*hour, 100)
 	check(t, s.Shorten(ctx, "", keep), nil)
 	if got := len(whole(t, s)); got != 3 { // not a day over yet
 		t.Fatalf("%d entries", got)
 	}
 	run(t, s.db, "DELETE FROM trail; DELETE FROM meta WHERE key = 'trail'")
-	must[int](t)(s.Record(ctx, happened(3, 130*hour), 100))
-	must[int](t)(s.Record(ctx, happened(2, 110*hour), 100))
+	wrote(t, s, 3, 130*hour, 100)
+	wrote(t, s, 2, 110*hour, 100)
 	must[int](t)(s.Record(ctx, happened(4, 0), 100))
 	for range 2 {
 		check(t, s.Shorten(ctx, "", keep), nil)
@@ -183,6 +190,13 @@ func TestTrailExpires(t *testing.T) {
 	check(t, s.Shorten(ctx, "", time.Now().Add(48*hour)), nil)
 	if all := whole(t, s); len(all) != 1 || all[0].Number != 11 {
 		t.Errorf("got %+v", all)
+	}
+	// What was counted for a day, or waited for the disk, has its time from when it's written. Another server may not have seen it yet.
+	run(t, s.db, "UPDATE trail SET time = 0")
+	must[int](t)(s.Record(ctx, happened(1, 200*hour), 100))
+	check(t, s.Shorten(ctx, "", keep), nil)
+	if all := whole(t, s); len(all) != 2 || all[0].Number != 12 {
+		t.Errorf("what was just written has expired: %+v", all)
 	}
 }
 
@@ -209,7 +223,7 @@ func TestOlderVersionIsNoted(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "test.db")
 	db := must[*sql.DB](t)(connect(path, "rwc"))
-	run(t, db, strings.Join(migrations[:len(migrations)-1], ";")+"; INSERT INTO meta (key, value) VALUES ('written', 'x'); PRAGMA user_version = 14")
+	run(t, db, strings.Join(migrations[:len(migrations)-2], ";")+"; INSERT INTO meta (key, value) VALUES ('written', 'x'); PRAGMA user_version = 14")
 	check(t, db.Close(), nil)
 	s = openAt(t, path)
 	noted("before the upgrade")
