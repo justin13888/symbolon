@@ -114,11 +114,9 @@ func (at followed) judge(m trail.Message, marked, now int64) (reasons []string) 
 	return reasons
 }
 
-// written returns the time before which a peer hadn't written the entry with a number or any later one, or 0 if nothing says. It passes over
-// what a clock that was ahead has noted.
+// written returns the time before which a peer hadn't written the entry with a number or any later one, or 0 if nothing says.
 func written(ctx context.Context, tx *sql.Tx, peer string, number int64) (time int64, err error) {
-	err = tx.QueryRowContext(ctx, `SELECT coalesce((SELECT time FROM marks WHERE peer = ? AND number <= ? AND time <= ? ORDER BY number DESC LIMIT 1), 0)`,
-		peer, number, now()).Scan(&time)
+	err = tx.QueryRowContext(ctx, "SELECT coalesce((SELECT time FROM marks WHERE peer = ? AND number <= ? ORDER BY number DESC LIMIT 1), 0)", peer, number).Scan(&time)
 	return time, err
 }
 
@@ -131,6 +129,19 @@ func mark(ctx context.Context, tx *sql.Tx, peer string, number, time, keep int64
 	_, err := tx.ExecContext(ctx, `DELETE FROM marks WHERE peer = ?1 AND number >= ?2
 			AND number < coalesce((SELECT number FROM marks WHERE peer = ?1 AND number >= ?2 AND time > ?3 ORDER BY number LIMIT 1), 9223372036854775807);
 		INSERT INTO marks (peer, number, time) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING`, peer, number, time)
+	return err
+}
+
+// rewind puts back all that this server noted of a peer, by as much as its clock was ahead, if that shows by now. Since when it was, nobody knows,
+// so at worst entries go that much too early without an alarm. Otherwise there'd be a false one long after.
+func (at *followed) rewind(ctx context.Context, tx *sql.Tx, peer string) error {
+	ahead := at.heard - now()
+	if ahead <= 0 {
+		return nil
+	}
+	at.heard, at.newest = at.heard-ahead, at.newest-ahead
+	_, err := tx.ExecContext(ctx, `UPDATE marks SET time = time - ?2 WHERE peer = ?1;
+		UPDATE followed SET heard = ?3, newest = ?4 WHERE peer = ?1`, peer, ahead, at.heard, at.newest)
 	return err
 }
 
@@ -153,6 +164,9 @@ func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room i
 		number, _ := trail.Parse(at.place)
 		if err != nil || number != m.Has {
 			return err // two processes sent at once, so this one says nothing new
+		}
+		if err := at.rewind(ctx, tx, peer); err != nil {
+			return err
 		}
 		end, _ := trail.Parse(m.End)
 		withheld := at.copied && len(m.Texts) == 0 && end > number

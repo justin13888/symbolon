@@ -186,7 +186,6 @@ func TestExpiredTooEarly(t *testing.T) {
 			run(t, f.db, fmt.Sprintf("DROP TRIGGER IF EXISTS copies_stay; UPDATE copies SET time = time - %d", day.Milliseconds()))
 			f.later(t, day)
 		}
-		run(t, f.db, fmt.Sprintf("INSERT OR REPLACE INTO marks (peer, number, time) VALUES ('one', 36, %d)", now()+day.Milliseconds())) // by a clock that was ahead
 		for _, c := range []struct {
 			upTo int64
 			want []string
@@ -378,6 +377,32 @@ func TestStoredCostsNothing(t *testing.T) {
 			t.Errorf("audit --server holds all of them in memory: %s", step)
 		}
 	}
+}
+
+// TestClockThatWasAhead has this server's clock run 26 hours ahead for days. Once it's right again, what expires honestly much later is no
+// alarm, and what goes early still is.
+func TestClockThatWasAhead(t *testing.T) {
+	const day = 24 * time.Hour
+	both(t, func(t *testing.T, f *follower) {
+		s, ctx := open(t), t.Context()
+		f.hear(t, s)
+		for range 4 {
+			f.later(t, day)
+			must[int](t)(s.Record(ctx, happened(1, 0), 100))
+			f.hear(t, s)
+		}
+		f.later(t, -26*time.Hour)
+		if got := f.hear(t, s); len(got) > 0 {
+			t.Errorf("once it's right: got %q", got)
+		}
+		f.later(t, year-3*day)
+		for i, want := range [][]string{nil, {"missing"}} { // the first has had a year, and the third all but two days
+			run(t, s.db, fmt.Sprintf("DELETE FROM trail WHERE number <= %d", 1+2*i))
+			if got := f.hear(t, s); !slices.Equal(got, want) {
+				t.Errorf("up to %d: got %q, not %q", 1+2*i, got, want)
+			}
+		}
+	})
 }
 
 // TestChangedWhileSentAgain has a backup put back, which is an expected alarm, and someone use that to change what was there long before. The

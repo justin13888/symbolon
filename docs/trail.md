@@ -45,7 +45,7 @@ An alarm isn't proof of an attack: [restoring a backup](deployment.md#after-rest
 | --- | --- | --- |
 | `peer_trail_changed` | `rewritten` | The entry that it had followed is another one now |
 | | `went_back` | The trail ends or begins earlier than it did: its end was removed, or an older database put back |
-| | `missing` | Entries are gone that can't have expired yet, by what it said of its `keep` before. Expected if you change that while the servers can't reach each other, or while an old and a new process run beside each other |
+| | `missing` | Entries are gone that can't have expired yet, by what it said of its `keep` before. Expected if you change that while the servers can't reach each other, or while an old and a new process run beside each other. Also if this server's clock was ahead, and it then heard nothing from there until that time had really come |
 | | `differs` | After one of these three, a server with copies gets everything again. This is the first entry that has a copy and isn't the same. Expected once after a restore, if `was` has the number after [the backup's last entry](deployment.md#after-restoring-a-backup), or the first after it that there's a copy of. If that's lower, someone used the restore to change more. **If it never comes** though the copies went further than the backup, take that for an attack too |
 | | `broken` | Its own check, once an hour and at each start, found one that was changed or removed. That's said again each day until the check finds nothing, since more may be changed by then. Or what it sent doesn't fit together, and then none of that message's entries, at most 1,000, is copied |
 | | `keeps_less` | No alarm, and only here: its `keep` is shorter now, so more may expire. If you didn't change that, take it for one |
@@ -74,7 +74,7 @@ After any alarm, `--server` says `WRONG:`, since both versions are there. It als
 
 - **Whoever took a server over can have it lie from then on,** or stop its check, and then a change in the middle shows only when you compare a copy. Only what others had before is safe: not the last seconds, nor without copies the last minute.
 - **Entries can go a little before their time.** With `keep` at a year, nobody notices that for the last 10 hours of it: a thousandth, and an hour for clocks that differ. Whoever has no copies only knows that an entry came after what it heard before, so if it was away for a week, make that a week more.
-  And of what was there before it first heard of the trail, it doesn't know how old that is.
+  And of what was there before it first heard of the trail, it doesn't know how old that is. If its own clock was ahead, that can also be as much earlier.
 - **Whoever took a server over can also shorten its `keep`,** and then remove what's older. The others note `keeps_less` before that, and copies stay.
 - A server that isn't in `send_to` sees that something was changed, but not what. If they couldn't reach each other for as long as its `keep`, the other one believes that what it missed has expired, and notes `expired`.
 - If every server is taken over, nothing shows. Then only what's stored elsewhere helps: a scheduled `symbolon audit`, or one more symbolon that nobody signs in to, named in `send_to`.
