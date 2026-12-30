@@ -255,7 +255,7 @@ A flood hides only what the same person or the same app with that person does, o
 
 | Who | If there are 5 apps |
 | --- | --- |
-| A stolen session | 235 days, with 2,200 a day |
+| A stolen session | 234 days, with 2,200 a day |
 | A stolen session of an admin's, who can ask for changes of every account and read its history, but can't use the passkey | 141 days with 100 accounts, 78 with 300 |
 | A passkey | 118 days, with 4,300 a day |
 | An admin's passkey | 90 days with 100 accounts, 63 with 300 |

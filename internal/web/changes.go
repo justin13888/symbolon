@@ -169,6 +169,9 @@ func (s *Server) cancelChange(ctx context.Context, me *account, in OfChange) (*E
 	if err != nil {
 		return nil, err
 	}
+	if !me.Admin && slices.ContainsFunc(pending, func(p store.Pending) bool { return p.ID == in.Change && p.By != me.ID }) {
+		return nil, errAdminsOnly
+	}
 	if err := s.Store.Withdraw(ctx, in.Change, who); err != nil {
 		return nil, err
 	}

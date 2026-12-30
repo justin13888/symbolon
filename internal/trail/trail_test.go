@@ -620,7 +620,7 @@ var kinds = map[string]struct{ apps, purposes, reasons []string }{
 	"session sign_in_failed":      {purposes: confirmed, reasons: passkeyReasons},
 	"session app_opened":          {apps: apps},
 	"session app_refused":         {apps: apps},
-	"session portal_refused":      {purposes: []string{"history", "people/block", "changes/suggest", "changes/request", "invites/new", "sessions/end", "devices/end"}},
+	"session portal_refused":      {purposes: []string{"history", "people/block", "changes/suggest", "changes/cancel", "changes/request", "invites/new", "sessions/end", "devices/end"}},
 	"passkey signed_in":           {apps: append(apps, "")},
 	"passkey sign_in_failed":      {apps: append(apps, ""), reasons: []string{"blocked"}},
 	"admin change_asked":          {purposes: []string{"set-account", "remove-account", "unblock", "invite"}},

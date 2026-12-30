@@ -1256,7 +1256,13 @@ func TestHistoryInThePortal(t *testing.T) {
 	}
 	// That someone tried is in it, also if they'd do more than read.
 	other.post(testkit.Portal+"/api/changes/suggest", fields{"remove": "1"}, nil)
-	for _, purpose := range []string{"history", "changes/suggest"} {
+	b.suggest(fields{"remove": "2"})
+	waits := fields{"change": b.portal().Changes[0].ID}
+	other.post(testkit.Portal+"/api/changes/cancel", waits, nil)
+	if status := b.post(testkit.Portal+"/api/changes/cancel", waits, nil); status != http.StatusOK {
+		t.Errorf("ben canceled his own removal: %d", status)
+	}
+	for _, purpose := range []string{"history", "changes/suggest", "changes/cancel"} {
 		if e := find(t, s.trail(t, 0), "portal_refused", func(e trail.Entry) bool { return e.Purpose == purpose && e.Times == 0 }); e.Person != "2" || e.Session == "" {
 			t.Errorf("got %+v", e)
 		}
