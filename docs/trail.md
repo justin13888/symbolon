@@ -89,8 +89,9 @@ After any alarm, `--server` says `WRONG:`, since both versions are there. It als
 
 - **Someone has a new device in each browser, at each server, and at each portal.** So go on with each `new_device`, and with each address, passkey and session that turns up, at [every server](#look-at-every-server). `device_joined` says which are one browser. `--address` also finds what names nobody, such as a prompt that they left, and `--passkey` a passkey they added, whose name is the `target` of its `change_asked`.
 - **One session at two addresses may just be a laptop that was taken home, or a phone on another network.** Then the browser is the same, and often the address comes back on other days or has a sign-in with a passkey. If it was there only once, neither says anything: it stays open until its owner says where they were. Another `agent` is a stronger sign.
-- **What they did in an app is only in that app's log,** under the `sid`. Whoever copied a cookie has the same `sid` as its owner, so there only the address tells them apart, and for what the app renews by itself, nothing does.
-- **An entry with `times` stands where it was written,** up to a day after what it counts, and has only what all of those have in common. If it has no `client`, it may have come from elsewhere than the entry in its `cause`: the app's log says from where.
+- **A new device may be its owner's new one.** Then it comes back from where they usually are, or with a passkey that they made later. If neither, ask them.
+- **What they did in an app is only in that app's log,** under the `sid`. Whoever copied a cookie has the same `sid` as its owner, so there only the address tells them apart, and for what the app renews by itself, nothing does. What they set in an app, such as where mail is forwarded, stays after a block.
+- **An entry with `times` stands where it was written,** up to a day after what it counts, and has only what all of those have in common. If it has no `client`, it may have come from elsewhere than the entry in its `cause`: the app's log says from where. With a copied cookie, it may also count what the owner did.
 
 | What happened | Start with |
 | --- | --- |
@@ -171,7 +172,7 @@ that proved itself, whoever brings a signed `line` or a `link` that works, a `st
 | `code_replayed`, `refresh_reused`, `proof_replayed` | Something that works once came again | | copy |
 | `machine_refused` | Someone named a machine and didn't prove to be it. With `secret` or `key`, what they sent was right, but not for now, here or their address | | machine, copy, stranger |
 | `machine_unknown` | They named none that there is | | stranger |
-| `session_ended` | Someone asked for the end of a session, or of a device's or browser's, or the portal was `idle`. With `peer`, it was asked of that server or by it, whose trail has the other half | | session, admin, app, server |
+| `session_ended` | Someone asked for the end of a session, or of a device's or browser's, or came back to a portal that was `idle`. With `peer`, it was asked of that server or by it, whose trail has the other half | | session, admin, app, server |
 | `device_joined` | Someone's passkey said that two devices are the [same browser](deployment.md#one-device-at-several-servers-beta). There's one at each end, and `peer` is the other | | passkey |
 | `session_closed` | A session is gone before its time, whatever ended it | `session-revoked` | passkey |
 | `everything_ended` | `symbolon end-sessions` ran | | itself |
