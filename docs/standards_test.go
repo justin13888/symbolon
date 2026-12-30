@@ -273,7 +273,7 @@ func TestLinksLead(t *testing.T) {
 	const here = "https://github.com/justin13888/symbolon/blob/master/"
 	count := 0
 	for _, path := range []string{
-		"goals.md", "standards.md", "peers.md", "deployment.md", "conformance.md", "standards/README.md", "../README.md", "../SECURITY.md", "../CHANGELOG.md",
+		"goals.md", "standards.md", "peers.md", "deployment.md", "conformance.md", "trail.md", "exercise.md", "standards/README.md", "../README.md", "../SECURITY.md", "../CHANGELOG.md",
 		"../.github/ISSUE_TEMPLATE/proposal.yml", "../.github/ISSUE_TEMPLATE/bug.yml",
 	} {
 		for _, match := range link.FindAllStringSubmatch(read(t, path), -1) {

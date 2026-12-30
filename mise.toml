@@ -52,9 +52,15 @@ run = "go test ./..."
 [tasks.race]
 description = "Run the tests with the race detector, which needs a C compiler"
 depends = ["ui"]
-# It takes several times the memory and the time, so the tests that limit those by little can't pass. CI gives it 15 minutes.
-run = "go test -race -timeout 14m -skip '^(TestHostilePeerTakesNoMemory|TestManyRefusalsAreQuick)$' ./..."
+# It takes several times the memory and the time, so the tests that limit those by little can't pass. CI gives it 15 minutes, of which the exercise
+# would take two, though nearly all in it happens one after the other.
+run = "go test -race -timeout 14m -skip '^(TestHostilePeerTakesNoMemory|TestManyRefusalsAreQuick|TestExercise)$' ./..."
 env = { CGO_ENABLED = "1" }
+
+[tasks.exercise]
+description = "Play an attacker among ordinary use. bin/exercise/seen gets what an investigator may see, bin/exercise/solution who did what"
+depends = ["ui"]
+run = 'EXERCISE="$PWD/bin/exercise" go test ./internal/server -run "^TestExercise$" -count 1 -v'
 
 [tasks.last-release]
 description = "Run the last release beside this version: on one database, as a peer, approving, after going back, and by the guide"
