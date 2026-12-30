@@ -455,10 +455,12 @@ the database from before, and know who your admins are without asking a server.
 
 **A link key is stolen.** Its thief can pose as that server to the others. They can keep people out, and let nobody in, as long as no server starts new, empty or [from a backup](#after-restoring-a-backup) before step 1 is done:
 
-1. Take that server's `[[peer]]` out of the others' configurations, and restart them. If the thief had the whole host, its signing keys are gone too: [replace those](#replacing-signing-keys).
+1. Take that server's `[[peer]]` out of the others' configurations, but keep its `key`, and restart them. If the thief had the whole host, its signing keys are gone too: [replace those](#replacing-signing-keys).
 2. Make a new key with `symbolon keygen hybrid`, put it in that server's `[link]`, and its public half in the `[[peer]]` that goes back to the others. The other servers' own keys stay.
 3. Undo what the thief did: unblock people, and `start-over` for those whose passkeys were removed, since those never come back. Replace the secrets of machines that signed in at that server, if
    it was taken over: their hashes alone are worth nothing.
+4. The thief could also say anything of that server's [audit trail](trail.md#what-the-others-notice), so the others may note an alarm once the real one is back. In `symbolon audit --server` there, what the old key signed is now `WRONG: not with the key in the
+   configuration`. To check that too, put the old public key into a copy of the configuration, and run it again with `--config` for that: then only what the new key signed is wrong. After the theft, the old key's signature proves nothing.
 
 A test replaces the line key by one of a made-up scheme, one server after the other: `TestAnotherScheme` in `internal/server/format_test.go`. It covers the steps and what stays, not
 a signature of another size or a new version of lines, which the release with the real scheme brings and must test.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/justin13888/symbolon/internal/config"
+	"github.com/justin13888/symbolon/internal/hybrid"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/testkit"
 	"github.com/justin13888/symbolon/internal/trail"
@@ -170,24 +172,51 @@ func TestAuditOfAnotherServer(t *testing.T) {
 	}
 	fails("one is gone", "isn't what was written", "--config", file)
 	follow(home, 3, before, end) // which a thief of the database could store, without the other one's key
-	fails("someone else signed", "what auth2.example.com said", "--config", file)
+	const not = "WRONG: not with the key in the configuration: auth2.example.com "
+	says := func(when string, want ...string) {
+		t.Helper()
+		stderr := os.Stderr
+		read, write, _ := os.Pipe()
+		os.Stderr = write
+		_, err := try(t, "audit", "--server", of.Name(), "--config", file)
+		os.Stderr = stderr
+		_ = write.Close()
+		said, _ := io.ReadAll(read)
+		var got []string
+		for _, one := range regexp.MustCompile(`(?m)^(.*signed.*): .*"end":"\d+ (.{4})`).FindAllStringSubmatch(string(said), -1) {
+			got = append(got, one[1]+" "+one[2])
+		}
+		if err == nil || !slices.Equal(got, want) { // some entries are wrong too
+			t.Errorf("%s: %v, and it says %s", when, err, said)
+		}
+	}
+	says("someone else signed", not+"signed last "+before[:4])
 
-	// What contradicts what it said before is shown, if it signed both.
+	// What contradicts what it said before is shown, with who signed it. Once its link key is replaced, that's neither for what the old one signed.
 	follow(of, 3, before, end)
-	follow(of, 3, trail.Hash("another"), trail.End(3, trail.Hash("another")))
-	stderr := os.Stderr
-	read, write, _ := os.Pipe()
-	os.Stderr = write
-	_, _ = try(t, "audit", "--server", of.Name(), "--config", file)
-	os.Stderr = stderr
-	_ = write.Close()
-	said, _ := io.ReadAll(read)
-	if got := regexp.MustCompile(`(?m)^auth2.example.com (.*): .*"hash":"(.{4})`).FindAllStringSubmatch(string(said), -1); len(got) != 3 ||
-		got[0][1] != "signed" || got[0][2] != before[:4] || got[1][1] != "but then signed" || got[1][2] == before[:4] || got[2][1] != "signed last" {
-		t.Errorf("it says %s", said)
+	other, first := trail.Hash("another"), trail.Hash(texts[0])
+	follow(of, 3, other, trail.End(3, other))
+	const name = "auth2.example.com "
+	says("one alarm", name+"signed "+before[:4], name+"but then signed "+other[:4], name+"signed last "+other[:4])
+	key, err := hybrid.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, bytes.ReplaceAll(text, []byte(of.Link.Key.Public().String()), []byte(key.Public().String())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	of.Link.Key = key
+	follow(of, 0, "", trail.End(1, first), texts[0]) // shorter
+	says("another key", not+"signed "+before[:4], not+"but then signed "+other[:4], not+"signed "+other[:4], name+"but then signed "+first[:4], name+"signed last "+first[:4])
+	if err := os.WriteFile(file, text, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := raw.ExecContext(t.Context(), "UPDATE disputed SET was = replace(was, '\"last\":3', '\"last\":4')"); err != nil {
 		t.Fatal(err)
 	}
-	fails("an accusation that's made up", "what auth2.example.com said", "--config", file)
+	says("an accusation that's made up", not+"signed "+before[:4], name+"but then signed "+other[:4], not+"signed "+other[:4], not+"but then signed "+first[:4], not+"signed last "+first[:4])
 }

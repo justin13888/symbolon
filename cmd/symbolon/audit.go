@@ -95,7 +95,7 @@ func (c *audit) Run() error {
 			return errors.New("--server needs --config")
 		}
 	}
-	end, err := read(next)
+	end, err := read(next, complain)
 	if err == nil && !c.filters() {
 		err = json.NewEncoder(out).Encode(trail.Closing{End: end})
 	}
@@ -121,7 +121,7 @@ func (c *audit) Run() error {
 }
 
 // stored gives the entries in the configured database to do, and returns where they must end.
-func (c *audit) stored(do func(string) error) (string, error) {
+func (c *audit) stored(do func(string) error, complain func(string)) (string, error) {
 	loaded, err := config.LoadWithoutKeys(c.Config)
 	if err != nil {
 		return "", err
@@ -135,15 +135,15 @@ func (c *audit) stored(do func(string) error) (string, error) {
 	if c.Server != "" && err == nil {
 		var disputed []string
 		if disputed, err = db.Disputed(ctx, c.Server); err == nil {
-			err = c.signed(loaded.Peers, append(disputed, said))
+			err = c.signed(loaded.Peers, append(disputed, said), complain)
 		}
 	}
 	return end, errors.Join(err, db.Close())
 }
 
-// signed prints what another server said of its trail: each two statements that contradict each other, and then the last one. It fails if that
-// server's key didn't sign one of them.
-func (c *audit) signed(peers []*config.Peer, all []string) error {
+// signed prints what another server said of its trail: each two statements that contradict each other, and then the last one. It
+// complains of each that the key in the configuration didn't sign, and goes on, since the others count all the same.
+func (c *audit) signed(peers []*config.Peer, all []string, complain func(string)) error {
 	if all[len(all)-1] == "" {
 		return fmt.Errorf("%s has said nothing of its trail here", c.Server)
 	}
@@ -154,14 +154,13 @@ func (c *audit) signed(peers []*config.Peer, all []string) error {
 	for at, said := range all {
 		text, signature, _ := strings.Cut(said, "\n")
 		raw, _ := base64.StdEncoding.DecodeString(signature) // or none, which is wrong
-		if i >= 0 && said != "" {
-			if err := peers[i].Key.Verify(trail.Purpose, []byte(text), raw); err != nil {
-				return fmt.Errorf("what %s said of its trail: %w", c.Server, err)
-			}
-		}
 		when := []string{"signed:", "but then signed:"}[at%2]
 		if at == len(all)-1 {
 			when = "signed last:"
+		}
+		if i >= 0 && said != "" && peers[i].Key.Verify(trail.Purpose, []byte(text), raw) != nil {
+			complain(fmt.Sprintf("not with the key in the configuration: %s %s %s", c.Server, when, text))
+			continue
 		}
 		fmt.Fprintln(os.Stderr, c.Server, when, text)
 	}
@@ -169,7 +168,7 @@ func (c *audit) signed(peers []*config.Peer, all []string) error {
 }
 
 // copied is stored for a copy, whose last line says where it must end.
-func (c *audit) copied(do func(string) error) (string, error) {
+func (c *audit) copied(do func(string) error, _ func(string)) (string, error) {
 	file, err := os.Open(c.Copy)
 	if err != nil {
 		return "", err
