@@ -341,9 +341,10 @@ func TestFirstThatDiffers(t *testing.T) {
 	}
 }
 
-// TestStoredCostsNothing has as much stored as a hostile peer can bring about, and more. What a message has done with it takes no longer for that.
+// TestStoredCostsNothing has as much stored as a hostile peer can bring about, and more. What a message has done with it takes about
+// as long as with nothing stored.
 func TestStoredCostsNothing(t *testing.T) {
-	s, ctx := open(t), t.Context()
+	s, empty, ctx := open(t), open(t), t.Context()
 	run(t, s.db, `INSERT INTO followed (peer, place, said, heard, copied, alarmed) VALUES ('one', '', '', 0, 1, 1);
 		WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
 		INSERT INTO copies (peer, number, hash, time, text) SELECT 'one', 5, randomblob(32), i, '' FROM n;
@@ -356,17 +357,26 @@ func TestStoredCostsNothing(t *testing.T) {
 		},
 		"mark": func(tx *sql.Tx, i int64) error { return mark(ctx, tx, "one", i, i*100_000_000, 0) },
 	} {
-		began := time.Now()
-		check(t, s.tx(ctx, func(tx *sql.Tx) error {
-			for i := range int64(trail.MaxSent) {
-				if err := do(tx, i); err != nil {
-					return err
+		took := func(s *Store) time.Duration {
+			began, undo := time.Now(), errors.New("undo it, so that the next time does the same")
+			check(t, s.tx(ctx, func(tx *sql.Tx) error {
+				for i := range int64(trail.MaxSent) {
+					if err := do(tx, i); err != nil {
+						return err
+					}
 				}
+				return undo
+			}), undo)
+			return time.Since(began)
+		}
+		least, most := took(empty), took(s)
+		for range 2 { // the machine may have paused
+			if most > 10*least {
+				least, most = min(least, took(empty)), min(most, took(s))
 			}
-			return nil
-		}), nil)
-		if took := time.Since(began); took > 5*time.Second { // tens of milliseconds, a second with the race detector, or else over ten
-			t.Errorf("%s took %v", what, took)
+		}
+		if t.Logf("%s took %v, and %v with nothing stored", what, most, least); most > 10*least {
+			t.Errorf("%s took %v, and %v with nothing stored", what, most, least)
 		}
 	}
 	for _, step := range must[[]string](t)(query(ctx, s.read, func(rows *sql.Rows, text *string) error {

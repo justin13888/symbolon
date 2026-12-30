@@ -329,7 +329,13 @@ func TestHistoryIsQuick(t *testing.T) {
 		}
 		return time.Since(began)
 	}
-	if everyone, one := took(""), took("1"); one > 10*everyone {
+	everyone, one := took(""), took("1")
+	for range 4 { // the machine may have paused
+		if one > 10*everyone {
+			everyone, one = min(everyone, took("")), min(one, took("1"))
+		}
+	}
+	if one > 10*everyone {
 		t.Errorf("one person's takes %s, and everyone's %s", one, everyone)
 	}
 }
