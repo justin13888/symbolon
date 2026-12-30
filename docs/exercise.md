@@ -33,7 +33,7 @@ sign-in, whose address the attacker had forged.
 **Four earlier rounds missed one thing:** that someone who's no admin asked for what only admins may, which had no entry in the first. They also had the server's silence only as maybe, twice. Not every round had all cases, and in the first the passkey's had one thing fewer. **Until the last of the four, the check was too lenient:** it passed an answer that put
 people's entries down to the attacker beside the attacker's own. Phones also kept one address until then, and in that one the investigators saw titles of changes to this repository, which hint at the exercise. What they found by luck or with scripts of their own is in the guide now.
 
-**No token, code, cookie, link or private key showed.** Each run looks for all that it used, in every file that the investigator gets and in the servers' own log: also for the line key, link keys, signing keys, apps' keys, token-binding keys and passkeys' private keys. It looks for the first and last 20 characters of each and of its SHA-256, as they are, in hex and in base64.
+**No token, code, cookie, link or private key showed.** Each run looks for all that it used, in the servers' own log and in every file that the investigator gets, but for the program and the guide, which are the same for everyone: also for the line key, link keys, signing keys, apps' keys, token-binding keys and passkeys' private keys. It looks for the first and last 20 characters of each and of its SHA-256, as they are, in hex and in base64.
 
 ## What the trail can't tell
 
