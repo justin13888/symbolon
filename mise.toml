@@ -150,6 +150,7 @@ suite=$(podman run --detach --pod "$pod" localhost/symbolon-conformance --spring
 test=$(podman create --pod "$pod" --env TEST_ISSUER=https://auth.example.com:9444 --env "COMMIT=$commit" --env RESULTS=/ \
   --entrypoint /conformance.test localhost/symbolon-conformance -test.run "^TestConformance\$/${MODULE:+^$MODULE\$}" -test.v -test.timeout 55m)
 podman cp bin/conformance.test "$test:/"
+podman cp docs "$test:/" # it checks what it did against these
 podman start --attach "$test" || failed=1
 test -z "$failed" || podman logs --tail 50 "$suite"
 if [ -z "$MODULE" ]; then
