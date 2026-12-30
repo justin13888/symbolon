@@ -138,6 +138,16 @@ func (p *tapped) alarms() (reasons []string, others map[string]int) {
 	return reasons, others
 }
 
+// within waits until something is so. The limit is for a machine that's many times slower than most.
+func within(t *testing.T, limit time.Duration, what string, is func() bool) {
+	t.Helper()
+	for began := time.Now(); !is(); time.Sleep(time.Millisecond) {
+		if time.Since(began) > limit {
+			t.Fatalf("after %v: %s", limit, what)
+		}
+	}
+}
+
 // TestOnlyTheNamedGetEntries fills an entry with words of its own, and then looks for each in all that a server that isn't named receives, and in
 // its whole database.
 func TestOnlyTheNamedGetEntries(t *testing.T) {
@@ -204,15 +214,18 @@ func TestLiesAboutProgress(t *testing.T) {
 		ctx, stop := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		go func() { home.Run(ctx); close(done) }()
-		for range 40 {
+		within(t, time.Minute, lie+": it was told nothing", func() bool { return len(away.messages("/trail")) > 0 })
+		for range 10 { // once the next of these is taken, all that came of the one before has been sent
 			home.Written()
-			time.Sleep(5 * time.Millisecond)
+			within(t, time.Minute, lie+": it still tells of what was written before", func() bool { return len(home.links[0].written) == 0 })
 		}
-		wants := 1
-		if told := len(away.messages("/trail")); lie == "9223372036854775807" { // it lacks nothing, so it hears what's new
-			wants = told
-		}
-		if talks, told := len(away.messages("/facts")), len(away.messages("/trail")); talks != 1 || told != wants || told == 0 {
+		told := len(away.messages("/trail"))
+		talks := len(away.messages("/facts")) // more than one if this took a minute
+		if lie == "9223372036854775807" {     // it lacks nothing, so it hears what's new
+			if told <= talks {
+				t.Errorf("it was told only %d times in %d talks, so this tests nothing", told, talks)
+			}
+		} else if told > talks {
 			t.Errorf("%s: it was told %d times in %d talks", lie, told, talks)
 		}
 		stop()
@@ -227,9 +240,10 @@ func TestFactsDontWaitForTheTrail(t *testing.T) {
 	home.config.Trail.SendTo = []string{away.config.Name()}
 	home.happens(t, make([]trail.Entry, 10)...)
 	held, free := make(chan struct{}), make(chan struct{})
+	var once sync.Once
 	away.before = func(path string) {
 		if path == "/trail" {
-			close(held)
+			once.Do(func() { close(held) })
 			<-free
 		}
 	}
@@ -240,12 +254,9 @@ func TestFactsDontWaitForTheTrail(t *testing.T) {
 	check(t, home.store.Learn(t.Context(), testkit.Seed(t), nil))
 	home.Changed()
 	want := len(known(t, home.Peers).Lines)
-	for began := time.Now(); len(known(t, away.Peers).Lines) != want; time.Sleep(10 * time.Millisecond) {
-		if time.Since(began) > 5*time.Second {
-			t.Fatal("it waits")
-		}
-	}
-	close(free)
+	defer close(free)
+	// Less than linkTimeout, after which home gives up on the trail anyway.
+	within(t, linkTimeout*3/4, "it waits", func() bool { return len(known(t, away.Peers).Lines) == want })
 	stop()
 	<-done
 }
@@ -263,7 +274,7 @@ func begun(t *testing.T, to *tapped, from *config.Config) {
 }
 
 // TestHalfATrailHoldsUpNoFact has a server send a message about its trail so slowly that it's still not all there when it tells of a block. That
-// arrives at once, and nobody is blamed.
+// arrives while the other still isn't, and nobody is blamed.
 func TestHalfATrailHoldsUpNoFact(t *testing.T) {
 	servers := mesh(t, 2)
 	home, away := servers[0], &tapped{Peers: servers[1]}
@@ -271,16 +282,11 @@ func TestHalfATrailHoldsUpNoFact(t *testing.T) {
 	check(t, home.store.Learn(t.Context(), testkit.Seed(t), nil))
 	begun(t, away, home.config)
 	turn := away.links[0].serving["/trail"]
-	for began := time.Now(); len(turn) == 0; time.Sleep(time.Millisecond) {
-		if time.Since(began) > 5*time.Second {
-			t.Fatal("it doesn't read it, so this tests nothing")
-		}
-	}
+	within(t, linkTimeout, "it doesn't read it, so this tests nothing", func() bool { return len(turn) > 0 })
 	check(t, home.store.Block(t.Context(), "2"))
-	began := time.Now()
 	check(t, home.Talk(t.Context(), away.config.Name()))
-	if took := time.Since(began); took > turnTimeout/2 || !strings.Contains(says(t, away.Peers), "!2") {
-		t.Errorf("after %v it has %s", took, says(t, away.Peers))
+	if !strings.Contains(says(t, away.Peers), "!2") {
+		t.Errorf("it has %s", says(t, away.Peers))
 	}
 	if _, others := away.alarms(); others["peer_refused"] > 0 || len(turn) == 0 {
 		t.Errorf("it noted %v, and %d are read", others, len(turn))
