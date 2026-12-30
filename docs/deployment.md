@@ -178,7 +178,7 @@ passkeys and accounts that were removed. Before anyone can reach it:
 3. If there's no other, start it where only you can reach it. Repeat every block, removal and other change since. An account's owner removes their
    own passkeys, so use `start-over` if one was stolen.
    The others then say [`peer_trail_changed`](trail.md#what-the-others-notice) with `went_back` or `rewritten`, and those with copies then also `differs`. Its `was` must have the number after the `end` from step 1, or
-   someone changed more than that.
+   if there's no copy of that one, the next that there is. If it's lower, or if `differs` doesn't come though the copies went further, someone changed more than that.
 4. Wait until the lines signed since the backup have expired, at most 30 minutes: the server has forgotten which links were made with one, and which of the apps' proofs were used.
 
 **A backup from before an upgrade** has to be upgraded first: `end-sessions` says so, and changes nothing. Run it with the version that made the backup, or start this one where only you can reach it,

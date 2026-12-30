@@ -266,23 +266,107 @@ func TestOldTrailComesBack(t *testing.T) {
 	})
 }
 
+// chainAgain changes entries of a trail, and then writes all of it again, so that nothing is wrong with it by itself.
+func chainAgain(t *testing.T, s *Store, change string) {
+	t.Helper()
+	run(t, s.db, "DROP TRIGGER IF EXISTS trail_stays; "+change)
+	var all []trail.Entry
+	_, _, err := s.Trail(t.Context(), "", func(text string) error {
+		all = append(all, trail.Entry{})
+		return json.Unmarshal([]byte(text), &all[len(all)-1])
+	})
+	check(t, err, nil)
+	run(t, s.db, "DELETE FROM trail; DELETE FROM meta WHERE key = 'trail'")
+	must[int](t)(s.Record(t.Context(), all, 10000))
+}
+
+// TestFirstThatDiffers does the same with a server that lacks some copies, or has several of one entry. It names the first that isn't the same as
+// any of its copies, and only that one.
+func TestFirstThatDiffers(t *testing.T) {
+	for name, c := range map[string]struct {
+		have  string // what's done to its copies
+		lacks []int64
+		stops bool // the peer sends no entries when the alarm comes, and does again later
+	}{
+		"all":                            {"", nil, false},
+		"from later on":                  {"DELETE FROM copies WHERE number < 4", []int64{1, 2, 3}, false}, // as if they expired, or send_to was set then
+		"not some, for lack of room":     {"DELETE FROM copies WHERE number IN (1, 3, 6, 7)", []int64{1, 3, 6, 7}, false},
+		"several of each":                {"INSERT INTO copies (peer, number, hash, time, text) SELECT peer, number, randomblob(32), time, text FROM copies", nil, false},
+		"none sent when it was put back": {"", nil, true},
+	} {
+		for _, from := range []int64{1, 6, 9} { // the backup has 8
+			t.Run(fmt.Sprintf("%s, changed from %d on", name, from), func(t *testing.T) {
+				f, s, ctx := &follower{open(t), true, year}, open(t), t.Context()
+				must[int](t)(s.Record(ctx, happened(8, 0), 100))
+				path := filepath.Join(t.TempDir(), "old.db")
+				run(t, s.db, "VACUUM INTO '"+path+"'")
+				must[int](t)(s.Record(ctx, happened(5, 0), 100))
+				f.hear(t, s)
+				run(t, f.db, c.have+";")
+				back := openAt(t, path)
+				chainAgain(t, back, fmt.Sprintf("UPDATE trail SET text = json_set(text, '$.person', '2') WHERE number >= %d", from))
+				if c.stops {
+					must[int](t)(s.Record(ctx, happened(1, 0), 100))
+					f.later(t, patience)
+					f.trusted = false
+					f.hear(t, s)
+				}
+				_, reasons, _, err := f.Follow(ctx, "one", f.ask(t, back), plenty, year, patience)
+				if check(t, err, nil); !slices.Contains(reasons, "went_back") || slices.Contains(reasons, "differs") {
+					t.Fatalf("got %q", reasons)
+				}
+				f.trusted = true
+				must[int](t)(back.Record(ctx, happened(7, 0), 100))
+				want := from
+				for slices.Contains(c.lacks, want) {
+					want++
+				}
+				var got []int64
+				for range 4 {
+					was, reasons, _, err := f.Follow(ctx, "one", f.ask(t, back), plenty, year, patience)
+					if check(t, err, nil); slices.Contains(reasons, "differs") {
+						number, _ := trail.Parse(was)
+						got = append(got, number)
+					}
+				}
+				if !slices.Equal(got, []int64{want}) {
+					t.Errorf("got %v, not %d", got, want)
+				}
+			})
+		}
+	}
+}
+
+// TestStoredCostsNothing has as much stored as a hostile peer can bring about, and more. What a message has done with it takes no longer for that.
+func TestStoredCostsNothing(t *testing.T) {
+	s, ctx := open(t), t.Context()
+	run(t, s.db, `INSERT INTO followed (peer, place, said, heard, copied, alarmed) VALUES ('one', '', '', 0, 1, 1);
+		WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
+		INSERT INTO copies (peer, number, hash, time, text) SELECT 'one', 5, randomblob(32), i, '' FROM n`)
+	for what, do := range map[string]func(tx *sql.Tx, i int64) error{
+		"differs": func(tx *sql.Tx, i int64) error {
+			_, err := differs(ctx, tx, "one", fmt.Sprint(i), 5)
+			return err
+		},
+	} {
+		began := time.Now()
+		check(t, s.tx(ctx, func(tx *sql.Tx) error {
+			for i := range int64(trail.MaxSent) {
+				if err := do(tx, i); err != nil {
+					return err
+				}
+			}
+			return nil
+		}), nil)
+		if took := time.Since(began); took > 5*time.Second { // tens of milliseconds, a second with the race detector, or else over ten
+			t.Errorf("%s took %v", what, took)
+		}
+	}
+}
+
 // TestChangedWhileSentAgain has a backup put back, which is an expected alarm, and someone use that to change what was there long before. The
 // server with copies names the first that isn't the same: after what the backup had if nobody did, and earlier if someone did.
 func TestChangedWhileSentAgain(t *testing.T) {
-	old := func(t *testing.T, s *Store, change string) { // of one that says it was written long ago
-		run(t, s.db, "DROP TRIGGER IF EXISTS trail_stays; "+change)
-		var texts []string
-		_, _, err := s.Trail(t.Context(), "", func(text string) error { texts = append(texts, text); return nil })
-		check(t, err, nil)
-		run(t, s.db, "DELETE FROM trail; DELETE FROM meta WHERE key = 'trail'")
-		var all []trail.Entry
-		for _, text := range texts {
-			var e trail.Entry
-			check(t, json.Unmarshal([]byte(text), &e), nil)
-			all = append(all, e)
-		}
-		must[int](t)(s.Record(t.Context(), all, 10000))
-	}
 	for name, c := range map[string]struct {
 		change string
 		where  int64
@@ -305,7 +389,7 @@ func TestChangedWhileSentAgain(t *testing.T) {
 				t.Fatalf("got %q, %v", reasons, err)
 			}
 			if c.change != "" {
-				old(t, back, c.change)
+				chainAgain(t, back, c.change)
 			}
 			must[int](t)(back.Record(ctx, happened(3, 0), 10000))
 			var at []int64

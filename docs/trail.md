@@ -31,7 +31,7 @@ send_to = ["auth2.example.com"]
 ```
 
 They get it within seconds, and hold it apart from their own trail, for as long as their own `keep` says. **A copy has all that an entry has,** so name only servers that you trust with it, and not a more exposed one. An exposed server should send its own to one that's trusted: what someone does after taking it over can be a lie, but what came before stays.
-Copies start with the oldest entry that there is if the other server never heard from this one, and otherwise when the setting is turned on.
+Copies start with the oldest entry that there is if the other server never heard from this one, and otherwise when the setting is turned on. After an alarm, all of it comes again.
 
 ```sh
 symbolon audit --server auth.example.com --config config.toml   # at auth2: what it has of auth's, and what auth signed
@@ -46,7 +46,7 @@ An alarm isn't proof of an attack: [restoring a backup](deployment.md#after-rest
 | `peer_trail_changed` | `rewritten` | The entry that it had followed is another one now |
 | | `went_back` | The trail ends or begins earlier than it did: its end was removed, or an older database put back |
 | | `missing` | Entries are gone that can't have expired yet, by what it said of its `keep` before. Expected if you change that while the servers can't reach each other, or while an old and a new process run beside each other |
-| | `differs` | After one of these three, a server with copies gets everything again. This is the first entry that isn't the same as its copy. Expected once after a restore, if `was` has the number after [the backup's last entry](deployment.md#after-restoring-a-backup). If that's lower, someone used the restore to change more |
+| | `differs` | After one of these three, a server with copies gets everything again. This is the first entry that has a copy and isn't the same. Expected once after a restore, if `was` has the number after [the backup's last entry](deployment.md#after-restoring-a-backup), or the first after it that there's a copy of. If that's lower, someone used the restore to change more. **If it never comes** though the copies went further than the backup, take that for an attack too |
 | | `broken` | Its own check, once an hour and at each start, found one that was changed or removed. That's said again each day until the check finds nothing, since more may be changed by then. Or what it sent doesn't fit together |
 | | `keeps_less` | No alarm, and only here: its `keep` is shorter now, so more may expire. If you didn't change that, take it for one |
 | | `withheld` | It no longer sends its entries. Expected once if you took a server out of `send_to` |
@@ -54,7 +54,7 @@ An alarm isn't proof of an attack: [restoring a backup](deployment.md#after-rest
 | `peer_silent` | | It said something of its trail before, and nothing for 10 minutes, in which this server ran. It's down, cut off, runs 0.7.0-rc.2 or older, or was told to say nothing |
 | `peer_trail_full` | | Its copies take all the room that they get, so new ones are left out |
 
-`was` and `is` are the number and hash of the last entry that this server had followed, and of the one that it was told of now. For `differs`, `was` is the copy. Both versions of an entry stay.
+`was` and `is` are the number and hash of the last entry that this server had followed, and of the one that it was told of now. For `differs`, `was` is a copy of that entry, whichever if there are several. Both versions of an entry stay, if there's room.
 
 **If one of these isn't yours,** run `symbolon audit --server` at the server that noticed, and `symbolon audit` at the other one, and compare: an entry in both must be the same. The first also prints what the other one signed: `signed last`, and for `rewritten`, `went_back` and `missing` what it `signed` before the alarm `but then signed` at it.
 Such a pair stays for as long as an entry, but only the first 16. Whoever has this server's database and configuration can check the signatures too, so that server can't say that it was accused falsely:

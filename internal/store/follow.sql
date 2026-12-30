@@ -1,16 +1,17 @@
 -- What the other servers say of their audit trails. This server's own is in another table, so nothing that one of them sends can touch it.
 --
 -- `place` is the trail.End of what this server has of a peer's, `said` the newest message without entries, and `heard` when that came. `copied`
--- is 1 while the peer sends its entries too. `newest` is when the last entry that it sent since it was at the start had happened, and `size`
--- what the copies take.
+-- is 1 while the peer sends its entries too. `alarmed` is 1 after an alarm, until an entry comes that isn't the same as its copy. `newest` is
+-- when the last entry that it sent since it was at the start had happened, and `size` what the copies take.
 CREATE TABLE followed (
-  peer   TEXT PRIMARY KEY,
-  place  TEXT NOT NULL,
-  said   TEXT NOT NULL,
-  heard  INTEGER NOT NULL,
-  copied INTEGER NOT NULL,
-  newest INTEGER NOT NULL DEFAULT 0,
-  size   INTEGER NOT NULL DEFAULT 0
+  peer    TEXT PRIMARY KEY,
+  place   TEXT NOT NULL,
+  said    TEXT NOT NULL,
+  heard   INTEGER NOT NULL,
+  copied  INTEGER NOT NULL,
+  alarmed INTEGER NOT NULL,
+  newest  INTEGER NOT NULL DEFAULT 0,
+  size    INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
 -- A peer had written no entry with this number or a later one before this time. So nobody can say too early that those have expired.

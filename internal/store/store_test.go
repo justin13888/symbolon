@@ -761,7 +761,7 @@ func TestStepsAreUnchanged(t *testing.T) {
 		"a28b06298885ef5675518eeb9ff20d08b4cf547c123d744d71e0812e26280a1b",
 		"d495afe97fc1f515a578ce1ab914c4c9129f53f3dd2320dd814fc4410349e064",
 		"f2c9409c802b1275958fcf1740c83ef7a81eced8a2d18aeeda1605cf0b638627",
-		"7d1df707b50beb5f719041b8a1b3adcccb9b4b3a26d7f8a2cce91eb9bff3d50f",
+		"8e60c08b1ed1fafbd54e8a46b7d3409037f5d56f2cd011b73cebd258efa127c4",
 	}
 	if len(pinned) != len(migrations) || releases[len(releases)-1].steps != latest {
 		t.Fatalf("%d steps, of which %d are pinned, and %d are in releases", len(migrations), len(pinned), releases[len(releases)-1].steps)
@@ -1066,7 +1066,7 @@ func TestTryChangesNothing(t *testing.T) {
 	old := from06(t, path)
 	before := must[[]byte](t)(os.ReadFile(path + "-wal"))
 	got := try(key)
-	if got.From != "0.6" || got.Back != "0.6" || got.Lost != "" || !got.Waits || !slices.Equal(got.Gains, []string{"cookies.browser", "cookies.shared", "copies.hash", "copies.id", "copies.number", "copies.peer", "copies.text", "copies.time", "devices.created", "devices.expires", "devices.id", "devices.name", "devices.person", "devices.shared", "disputed.id", "disputed.now", "disputed.peer", "disputed.time", "disputed.was", "followed.copied", "followed.heard", "followed.newest", "followed.peer", "followed.place", "followed.said", "followed.size", "joins.device", "joins.mark", "joins.portal", "joins.server", "joins.signed_in", "later.text", "logouts.app", "logouts.expires", "logouts.next", "logouts.person", "logouts.session", "logouts.tries", "machine_tokens.key", "marks.number", "marks.peer", "marks.time", "noted.more", "noted.number", "noted.text", "peers.reads", "peers.version", "secret_uses.account", "secret_uses.secret", "secret_uses.used", "sessions.address", "sessions.device", "trail.number", "trail.text", "trail.time", "visits.app", "visits.person", "visits.session"}) {
+	if got.From != "0.6" || got.Back != "0.6" || got.Lost != "" || !got.Waits || !slices.Equal(got.Gains, []string{"cookies.browser", "cookies.shared", "copies.hash", "copies.id", "copies.number", "copies.peer", "copies.text", "copies.time", "devices.created", "devices.expires", "devices.id", "devices.name", "devices.person", "devices.shared", "disputed.id", "disputed.now", "disputed.peer", "disputed.time", "disputed.was", "followed.alarmed", "followed.copied", "followed.heard", "followed.newest", "followed.peer", "followed.place", "followed.said", "followed.size", "joins.device", "joins.mark", "joins.portal", "joins.server", "joins.signed_in", "later.text", "logouts.app", "logouts.expires", "logouts.next", "logouts.person", "logouts.session", "logouts.tries", "machine_tokens.key", "marks.number", "marks.peer", "marks.time", "noted.more", "noted.number", "noted.text", "peers.reads", "peers.version", "secret_uses.account", "secret_uses.secret", "secret_uses.used", "sessions.address", "sessions.device", "trail.number", "trail.text", "trail.time", "visits.app", "visits.person", "visits.session"}) {
 		t.Errorf("one from 0.6, with a passkey that nobody signed: %+v", got)
 	}
 	if steps := stepsOf(t, path); steps != 7 || !bytes.Equal(must[[]byte](t)(os.ReadFile(path+"-wal")), before) {

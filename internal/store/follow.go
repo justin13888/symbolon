@@ -51,15 +51,15 @@ func (s *Store) State(ctx context.Context, has, room int64) (m trail.Message, er
 // followed is what's known of a peer's trail.
 type followed struct {
 	place, said         string
-	copied              bool
+	copied, alarmed     bool
 	heard, newest, size int64
 }
 
 // follows returns that, or nothing yet.
 func follows(ctx context.Context, db queryer, peer string) (at followed, err error) {
 	_, err = query(ctx, db, func(rows *sql.Rows, _ *struct{}) error {
-		return rows.Scan(&at.place, &at.said, &at.heard, &at.copied, &at.newest, &at.size)
-	}, "SELECT place, said, heard, copied, newest, size FROM followed WHERE peer = ?", peer)
+		return rows.Scan(&at.place, &at.said, &at.heard, &at.copied, &at.alarmed, &at.newest, &at.size)
+	}, "SELECT place, said, heard, copied, alarmed, newest, size FROM followed WHERE peer = ?", peer)
 	return at, err
 }
 
@@ -134,16 +134,17 @@ func mark(ctx context.Context, tx *sql.Tx, peer string, number, time, keep int64
 	return err
 }
 
-// differs returns the trail.End of what this server has in place of an entry that's sent again, or nothing if that's the same, new, or only comes
-// after one that differs. first means that nothing came before it, so what it says of that shows nothing.
-func differs(ctx context.Context, tx *sql.Tx, peer, text string, e trail.Entry, first bool) (string, error) {
-	was, err := query(ctx, tx, scanText, `SELECT number || ' ' || lower(hex(hash)) FROM copies WHERE peer = ?1 AND number = ?2 AND (?3 OR text ->> 'before' = ?4)
-		AND NOT EXISTS (SELECT 1 FROM copies WHERE peer = ?1 AND number = ?2 AND hash = ?5) ORDER BY id DESC LIMIT 1`, peer, e.Number, first, e.Before, hash(text))
+// differs returns the trail.End of a copy that this server has in place of an entry, or nothing if it has the same one too, or none. A hostile
+// peer can have sent any number of versions, so it reads only one.
+func differs(ctx context.Context, tx *sql.Tx, peer, text string, number int64) (string, error) {
+	was, err := query(ctx, tx, scanText, `SELECT coalesce((SELECT number || ' ' || lower(hex(hash)) FROM copies WHERE peer = ?1 AND number = ?2 ORDER BY hash LIMIT 1), '')
+		WHERE NOT EXISTS (SELECT 1 FROM copies WHERE peer = ?1 AND number = ?2 AND hash = ?3)`, peer, number, hash(text))
 	return strings.Join(was, ""), err
 }
 
 // Follow keeps what a peer said of its trail, once its signature was checked. It returns the End that this server had, or for "differs" the
-// first copy that isn't the same, and why the trail isn't the one it was, as in docs/trail.md. full means that entries were left out: those of one
+// first copy that isn't the same, and why the trail isn't the one it was, as in docs/trail.md. All else waits for this, so what it does for each
+// entry may not depend on how much is stored. full means that entries were left out: those of one
 // peer may take room bytes. What's older than keep isn't stored either. Entries that no longer come count as withheld after patience, since a
 // process that isn't told to send them may run beside one that is.
 func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room int64, keep, patience time.Duration) (was string, reasons []string, full bool, err error) {
@@ -173,13 +174,15 @@ func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room i
 		if withheld {
 			reasons = append(reasons, "withheld")
 		}
+		at.alarmed = at.alarmed || again
+		began := !at.copied && len(m.Texts) > 0 && at.alarmed && at.size > 0 // it sent none when there was an alarm
 		at.place, at.copied = m.End, len(m.Texts) > 0 || at.copied && !withheld
-		if again && at.copied { // it sends everything again, so that what's different is there too
+		if at.copied && again || began { // it sends everything again, so that what's different is there too
 			at.place, at.newest, m.Texts = "", 0, nil
 		}
 		at.said, at.heard = m.Signed+"\n"+m.Signature, now()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO followed (peer, place, said, heard, copied) VALUES (?1, ?2, ?3, ?4, ?5)
-			ON CONFLICT (peer) DO UPDATE SET place = ?2, said = ?3, heard = ?4, copied = ?5`, peer, at.place, at.said, at.heard, at.copied); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO followed (peer, place, said, heard, copied, alarmed) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+			ON CONFLICT (peer) DO UPDATE SET place = ?2, said = ?3, heard = ?4, copied = ?5, alarmed = ?6`, peer, at.place, at.said, at.heard, at.copied, at.alarmed); err != nil {
 			return err
 		}
 		if err := mark(ctx, tx, peer, m.Last+1, at.heard, m.Keep); err != nil {
@@ -190,13 +193,13 @@ func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room i
 			if err := mark(ctx, tx, peer, m.Entries[i].Number, at.newest, m.Keep); err != nil {
 				return err
 			}
-			if !slices.Contains(reasons, "differs") {
-				other, err := differs(ctx, tx, peer, text, m.Entries[i], i == 0 && number == 0)
+			if at.alarmed { // the first that differs says it all, since each that follows has its hash
+				other, err := differs(ctx, tx, peer, text, m.Entries[i].Number)
 				if err != nil {
 					return err
 				}
 				if other != "" {
-					was, reasons = other, append(reasons, "differs")
+					was, reasons, at.alarmed = other, append(reasons, "differs"), false
 				}
 			}
 			size := int64(len(text)) + 200 // as the triggers count it
@@ -212,7 +215,7 @@ func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room i
 			count, _ := added.RowsAffected() // SQLite always knows
 			at.size += count * size
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE followed SET newest = ? WHERE peer = ?", at.newest, peer) // also of those that were left out
+		_, err = tx.ExecContext(ctx, "UPDATE followed SET newest = ?, alarmed = ? WHERE peer = ?", at.newest, at.alarmed, peer) // newest is also of those that were left out
 		return err
 	})
 	return was, reasons, full, err
