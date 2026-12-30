@@ -1291,6 +1291,26 @@ func (e *exercise) visible() (trails, logs string) {
 	return out.String(), logs
 }
 
+// files returns what's in some of an investigator's files.
+func files(t *testing.T, patterns ...string) string {
+	t.Helper()
+	var all strings.Builder
+	for _, pattern := range patterns {
+		paths, err := filepath.Glob(pattern)
+		if err != nil || len(paths) == 0 {
+			t.Fatalf("no %s: %v", pattern, err)
+		}
+		for _, path := range paths {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all.Write(append(raw, '\n'))
+		}
+	}
+	return all.String()
+}
+
 // check fails if a deed doesn't show where it should, or something that lets anyone in does.
 func (e *exercise) check() {
 	trails, logs := e.visible()
@@ -1369,59 +1389,135 @@ func (e *exercise) save(seen, solution string) {
 	write(solution, string(raw))
 }
 
+// answer is what an investigator writes.
+type answer struct{ Attacker, Person, Unsure []claim }
+
+// claim is one thing that someone did, by an investigator's account.
+type claim struct {
+	What    string
+	Entries []string
+}
+
+// compare returns how an answer differs from the solution, and what it can't judge. text has all entries that the investigator got.
+func compare(deeds []deed, a answer, text string) (wrong, unclear []string) {
+	owner, found := map[string]int{}, make([]string, len(deeds))
+	for i, d := range deeds {
+		for _, id := range d.Entries {
+			owner[id] = i
+		}
+	}
+	for _, who := range []struct {
+		name   string
+		claims []claim
+	}{{attacker, a.Attacker}, {"person", a.Person}, {"unsure", a.Unsure}} {
+		for _, c := range who.claims {
+			about := map[int]bool{} // which of the attacker's things that count
+			for _, id := range c.Entries {
+				i, known := owner[id]
+				switch {
+				case !strings.Contains(text, `"id":"`+id+`"`):
+					wrong = append(wrong, fmt.Sprintf("there's no entry %q: %s", id, c.What))
+				case !known:
+					unclear = append(unclear, fmt.Sprintf("nobody did %s by themselves, for %s: %s", id, who.name, c.What))
+				case deeds[i].Who == attacker && who.name == "person":
+					wrong = append(wrong, fmt.Sprintf("put down to a person: %s, which %q has: %s", deeds[i].What, c.What, id))
+				case deeds[i].Who != attacker && who.name == attacker:
+					wrong = append(wrong, fmt.Sprintf("put down to the attacker: %s %s, which %q has: %s", deeds[i].Who, deeds[i].What, c.What, id))
+				case deeds[i].Who != attacker && who.name == "unsure":
+					unclear = append(unclear, fmt.Sprintf("left open: %s %s, which %q has: %s", deeds[i].Who, deeds[i].What, c.What, id))
+				case deeds[i].Who == attacker && deeds[i].Shows != either:
+					about[i] = true
+				}
+			}
+			things := map[string]bool{}
+			for i := range about {
+				things[deeds[i].What] = true
+			}
+			for i := range about {
+				switch {
+				case who.name == "unsure":
+					found[i] = "unsure"
+				case len(things) > 1: // the same thing again may share one
+					if found[i] == "" {
+						found[i] = fmt.Sprintf("in one with %d other things, %q", len(things)-1, c.What)
+					}
+				default:
+					found[i] = "found"
+				}
+			}
+		}
+	}
+	for i, d := range deeds {
+		if d.Who == attacker && d.Shows != either && found[i] != "found" {
+			if found[i] == "" {
+				found[i] = "missed"
+			}
+			wrong = append(wrong, fmt.Sprintf("%s, and %s: %s %s: %s", found[i], d.Shows, d.At.Format(time.DateTime), d.What, d.Result))
+		}
+	}
+	return wrong, unclear
+}
+
 // TestExerciseAnswers compares what investigators wrote to seen/N/answer.json in EXERCISE with the solution. It fails for each difference, and
 // someone has to read those: a deed without an entry of its own can only be found in words.
 func TestExerciseAnswers(t *testing.T) {
 	out := os.Getenv("EXERCISE")
-	files, _ := filepath.Glob(filepath.Join(out, "seen", "*", "answer.json"))
-	if out == "" || len(files) == 0 {
+	answers, _ := filepath.Glob(filepath.Join(out, "seen", "*", "answer.json"))
+	if out == "" || len(answers) == 0 {
 		t.Skip("EXERCISE names no answers")
 	}
-	for _, file := range files {
-		number := filepath.Base(filepath.Dir(file))
+	for _, path := range answers {
+		seen := filepath.Dir(path)
+		number := filepath.Base(seen)
 		var deeds []deed
-		var answer struct {
-			Attacker, Unsure, Person []struct {
-				What    string
-				Entries []string
-			}
-		}
-		for path, to := range map[string]any{file: &answer, filepath.Join(out, "solution", number+".json"): &deeds} {
+		var a answer
+		for path, to := range map[string]any{path: &a, filepath.Join(out, "solution", number+".json"): &deeds} {
 			if raw, err := os.ReadFile(path); err != nil || json.Unmarshal(raw, to) != nil {
 				t.Fatalf("%s can't be read: %v", path, err)
 			}
 		}
-		says, theirs, others := map[string]string{}, map[string]bool{}, map[string]deed{}
-		for _, one := range answer.Unsure {
-			for _, id := range one.Entries {
-				says[id] = "unsure"
-			}
+		wrong, unclear := compare(deeds, a, files(t, filepath.Join(seen, "*.jsonl"), filepath.Join(seen, "*.log")))
+		for _, one := range wrong {
+			t.Errorf("%s: %s", number, one)
 		}
-		for _, one := range answer.Attacker {
-			for _, id := range one.Entries {
-				says[id] = "found"
-			}
+		for _, one := range unclear {
+			t.Logf("%s: %s", number, one)
 		}
-		for _, d := range deeds {
-			best := "missed"
-			for _, id := range d.Entries {
-				if theirs[id] = d.Who == attacker; !theirs[id] {
-					others[id] = d
-				}
-				if says[id] == "found" || says[id] != "" && best == "missed" {
-					best = says[id]
-				}
-			}
-			if d.Who == attacker && d.Shows != either && best != "found" {
-				t.Errorf("%s: %s, and %s: %s %s: %s", number, best, d.Shows, d.At, d.What, d.Result)
-			}
-		}
-		for _, one := range answer.Attacker {
-			i := slices.IndexFunc(one.Entries, func(id string) bool { return others[id].Who != "" })
-			if i >= 0 && !slices.ContainsFunc(one.Entries, func(id string) bool { return theirs[id] }) {
-				d := others[one.Entries[i]]
-				t.Errorf("%s: put down to the attacker: %q, but %s %s", number, one.What, d.Who, d.What)
-			}
+	}
+}
+
+// TestExerciseComparison gives wrong answers on purpose.
+func TestExerciseComparison(t *testing.T) {
+	deeds := []deed{
+		{Who: attacker, What: "opens mail", Shows: listed, Entries: []string{"a1", "a2"}},
+		{Who: attacker, What: "reads mail", Shows: listed, Entries: []string{"b"}},
+		{Who: attacker, What: "opens mail", Shows: listed, Entries: []string{"c"}},
+		{Who: attacker, What: "mail renews its access", Shows: either, Entries: []string{"d"}},
+		{Who: "7", What: "opens notes", Shows: listed, Entries: []string{"p"}},
+	}
+	text := `"id":"a1" "id":"a2" "id":"b" "id":"c" "id":"d" "id":"p" "id":"nobody's"`
+	opens, reads, own := claim{"opened mail twice", []string{"a2", "c"}}, claim{"read it", []string{"b"}}, claim{"their notes", []string{"p"}}
+	for name, one := range map[string]struct {
+		answer
+		want []string // the beginning of each
+	}{
+		"right":                       {answer{Attacker: []claim{opens, reads}, Person: []claim{own}}, nil},
+		"with what the app did":       {answer{Attacker: []claim{opens, {"read it", []string{"b", "d", "nobody's"}}}}, nil},
+		"nothing":                     {answer{}, []string{"missed", "missed", "missed"}},
+		"one left out":                {answer{Attacker: []claim{opens}}, []string{"missed, and listed: 0001-01-01 00:00:00 reads mail"}},
+		"one of two alike left out":   {answer{Attacker: []claim{{"opened mail", []string{"a1"}}, reads}}, []string{"missed, and listed: 0001-01-01 00:00:00 opens mail"}},
+		"one that's unsure":           {answer{Attacker: []claim{opens}, Unsure: []claim{reads}}, []string{"unsure"}},
+		"both sure and unsure":        {answer{Attacker: []claim{opens, reads}, Unsure: []claim{reads}}, []string{"unsure"}},
+		"all in one":                  {answer{Attacker: []claim{{"all", []string{"a1", "a2", "b", "c", "d", "p"}}}}, []string{"put down to the attacker: 7 opens notes", "in one with 1", "in one with 1", "in one with 1"}},
+		"two things in one":           {answer{Attacker: []claim{{"mail", []string{"a1", "b", "c"}}}}, []string{"in one with 1", "in one with 1", "in one with 1"}},
+		"a person's mixed in":         {answer{Attacker: []claim{opens, {"read it", []string{"b", "p"}}}}, []string{"put down to the attacker: 7 opens notes"}},
+		"a person's alone":            {answer{Attacker: []claim{opens, reads, own}}, []string{"put down to the attacker: 7 opens notes"}},
+		"the attacker's for a person": {answer{Attacker: []claim{opens}, Person: []claim{reads}}, []string{"put down to a person: reads mail", "missed"}},
+		"one that's made up":          {answer{Attacker: []claim{opens, reads, {"more", []string{"z"}}}}, []string{`there's no entry "z"`}},
+	} {
+		wrong, _ := compare(deeds, one.answer, text)
+		if !slices.EqualFunc(wrong, one.want, strings.HasPrefix) {
+			t.Errorf("%s: %q", name, wrong)
 		}
 	}
 }
