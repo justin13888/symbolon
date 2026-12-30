@@ -88,7 +88,7 @@ After any alarm, `--server` says `WRONG:`, since both versions are there. It als
 **Look for all that's theirs, not only where it began.** In [the exercise](exercise.md), these took luck to find:
 
 - **Someone has a new device in each browser, at each server, and at each portal.** So go on with each `new_device`, and with each address, passkey and session that turns up, at [every server](#look-at-every-server). `device_joined` says which are one browser. `--address` also finds what names nobody, such as a prompt that they left, and `--passkey` a passkey they added, whose name is the `target` of its `change_asked`.
-- **One session at two addresses may just be a laptop that was taken home.** Then the browser is the same, and the address comes back on other days or has a sign-in with a passkey. Another `agent` is a stronger sign.
+- **One session at two addresses may just be a laptop that was taken home, or a phone on another network.** Then the browser is the same, and often the address comes back on other days or has a sign-in with a passkey. If it was there only once, neither says anything: it stays open until its owner says where they were. Another `agent` is a stronger sign.
 - **What they did in an app is only in that app's log,** under the `sid`. Whoever copied a cookie has the same `sid` as its owner, so there only the address tells them apart, and for what the app renews by itself, nothing does.
 - **An entry with `times` stands where it was written,** up to a day after what it counts, and has only what all of those have in common. If it has no `client`, it may have come from elsewhere than the entry in its `cause`: the app's log says from where.
 
@@ -98,7 +98,7 @@ After any alarm, `--server` says `WRONG:`, since both versions are there. It als
 | An unlocked device was stolen | End its sessions, then `--device` and `--since` the theft, and the same with its other devices. Apps that go on by themselves show as `token_renewed` and `token_used`, whose `last` is there once the session has ended, or within a day. From the address where its owner last used it, nothing tells the two apart |
 | A cookie was copied | `--account`, and look for a `session` with two addresses in `client`, or two browsers in `agent`. A browser has one for the portal and one for apps, so look for both, with `--address` |
 | Someone tries to get in | `sign_in_failed` has the `reason`, and `app_refused` who has no access to the app. A `passkey_asked` with nothing after it was abandoned. `unknown_passkey` may be one that was removed: `--passkey` has whose it was |
-| Someone tried what only admins may | `portal_refused` |
+| Someone tried what only admins may | `portal_refused`. It doesn't say whom or what it was about: asking to remove an account looks the same as asking to change one |
 | Someone changed things with a stolen session | `--session`, for each `change_asked`. Its approval is a `line_used` without a session, with the same `change`, or for a new passkey the same `target`. A link, with `purpose` `invite`, needs none. The passkey made with it does, and is another `change_asked` for that `person`, without a session. If this trail has no approval, [look at every server](#look-at-every-server) before you say that there was none |
 | An approved change wasn't meant | The other way round: `--account`, for the `line_used`, then the `change_asked` with the same `change`, whose `by` and `session` asked. If there's none, it's in one of about that time with `times`: [a flood](#what-a-flood-can-hide) hides which change was asked for, but not that one more was asked for than `change_canceled` and `line_used` account for |
 | A machine's secret or key was copied | `--account` with the machine's, and look for another `client`, also in the apps' logs. A `machine_refused` with `secret` or `key` also means that someone has the right one |
@@ -164,7 +164,7 @@ that proved itself, whoever brings a signed `line` or a `link` that works, a `st
 | `app_opened` | A session signed in to an app, or a machine got a token for it. With `by`, the app asked for that without a page | `session-presented` | session, app, machine |
 | `app_refused` | Someone signed in, but may not use the app | | session, app, machine |
 | `portal_used` | Someone opened the portal, or with `purpose` `history`, an admin read a history | `session-presented` | session |
-| `portal_refused` | Someone who's no admin asked the portal for what only admins may do. The page doesn't offer it. `purpose` says what, such as `changes/suggest` | | session |
+| `portal_refused` | Someone who's no admin asked the portal for what only admins may do. The page doesn't offer it. `purpose` says what, such as `changes/suggest`, and nothing says about whom | | session |
 | `token_issued`, `token_renewed`, `token_used` | An app traded a code or refresh token, or asked symbolon about a token. Without asking, an app can use a token until it ends, and only the app knows | | app |
 | `token_revoked` | An app gave its access up, or a machine did | | app, machine |
 | `app_request_refused` | An app's request, token or proof was refused | | app, copy, machine, stranger |
