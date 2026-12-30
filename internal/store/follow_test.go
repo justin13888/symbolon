@@ -578,7 +578,7 @@ func TestAlarmsAreNamed(t *testing.T) {
 	// No server can be told to keep less than a day.
 	run(t, f.db, "UPDATE followed SET said = replace(said, '86400', '1')")
 	f.later(t, time.Hour)
-	if got := say(20, "", 30, 30, trail.End(30, a), true); got != "missing" {
+	if got := say(20, "", 30, 30, trail.End(30, a), false); got != "missing" {
 		t.Errorf("it says that it keeps nothing: got %q", got)
 	}
 }
