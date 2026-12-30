@@ -828,7 +828,13 @@ func (e *exercise) life() {
 		for _, p := range e.people {
 			office := p.laptop.address
 			e.on(day, 7+e.IntN(3), func() { p.laptop.address = office; p.laptop.works("notes", p.key) })
-			e.on(day, 7+e.IntN(3), func() { p.phone.works("mail", p.key) })
+			e.on(day, 7+e.IntN(3), func() { // at home, at the office or on the way
+				p.phone.address = []string{p.home, office, e.place()}[e.IntN(3)]
+				p.phone.works("mail", p.key)
+			})
+			if e.IntN(2) == 0 { // the same sign-in, on a network where nobody was before
+				e.on(day, 18+e.IntN(3), func() { p.phone.address = e.place(); p.phone.works("mail", nil) })
+			}
 			if p.Apps["ledger"] != nil {
 				e.on(day, 11+e.IntN(2), func() { p.laptop.works("ledger", nil) })
 			}
