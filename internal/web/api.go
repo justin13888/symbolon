@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -47,6 +48,9 @@ func handle[In, Out any](s *Server, api huma.API, method, path, id string, do fu
 	huma.Register(api, huma.Operation{OperationID: id, Method: method, Path: path, MaxBodyBytes: maxBody},
 		func(ctx context.Context, in *In) (*body[Out], error) {
 			out, err := do(ctx, in)
+			if errors.Is(err, errAdminsOnly) { // which the page offers to nobody else, so whoever asks may have someone's session
+				s.Events.Trace(ctx, telemetry.PortalRefused, "purpose", strings.TrimPrefix(path, "/api/"))
+			}
 			if err != nil {
 				p := s.explain(ctx, err)
 				return nil, huma.NewError(p.status, p.text)

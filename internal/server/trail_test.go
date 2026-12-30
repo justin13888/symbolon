@@ -1254,6 +1254,13 @@ func TestHistoryInThePortal(t *testing.T) {
 	if status, _ := read(newBrowser(t, s.Server), ""); status != http.StatusUnauthorized {
 		t.Errorf("nobody gets %d", status)
 	}
+	// That someone tried is in it, also if they'd do more than read.
+	other.post(testkit.Portal+"/api/changes/suggest", fields{"remove": "1"}, nil)
+	for _, purpose := range []string{"history", "changes/suggest"} {
+		if e := find(t, s.trail(t, 0), "portal_refused", func(e trail.Entry) bool { return e.Purpose == purpose && e.Times == 0 }); e.Person != "2" || e.Session == "" {
+			t.Errorf("got %+v", e)
+		}
+	}
 	// That an admin read it is in it too.
 	if e := find(t, s.trail(t, 0), "portal_used", func(e trail.Entry) bool { return e.Purpose == "history" && e.Target == "1" }); e.Person != "1" {
 		t.Errorf("got %+v", e)

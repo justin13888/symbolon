@@ -63,6 +63,7 @@ const (
 	PasskeyAsked      Event = "passkey_asked"
 	SignInCanceled    Event = "sign_in_canceled"
 	PortalUsed        Event = "portal_used"
+	PortalRefused     Event = "portal_refused"
 	TokenIssued       Event = "token_issued"
 	TokenRenewed      Event = "token_renewed"
 	TokenUsed         Event = "token_used"

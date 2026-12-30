@@ -151,6 +151,7 @@ that proved itself, whoever brings a signed `line` or a `link` that works, a `st
 | `app_opened` | A session signed in to an app, or a machine got a token for it. With `by`, the app asked for that without a page | `session-presented` | session, app, machine |
 | `app_refused` | Someone signed in, but may not use the app | | session, app, machine |
 | `portal_used` | Someone opened the portal, or with `purpose` `history`, an admin read a history | `session-presented` | session |
+| `portal_refused` | Someone who's no admin asked the portal for what only admins may do. The page doesn't offer it. `purpose` says what, such as `changes/suggest` | | session |
 | `token_issued`, `token_renewed`, `token_used` | An app traded a code or refresh token, or asked symbolon about a token. Without asking, an app can use a token until it ends, and only the app knows | | app |
 | `token_revoked` | An app gave its access up, or a machine did | | app, machine |
 | `app_request_refused` | An app's request, token or proof was refused | | app, copy, machine, stranger |
@@ -239,10 +240,10 @@ A flood hides only what the same person or the same app with that person does, o
 
 | Who | If there are 5 apps |
 | --- | --- |
-| A stolen session | 250 days, with 2,000 a day |
-| A stolen session of an admin's, who can ask for changes of every account and read its history, but can't use the passkey | 147 days with 100 accounts, 80 with 300 |
-| A passkey | 122 days, with 4,100 a day |
-| An admin's passkey | 92 days with 100 accounts, 64 with 300 |
+| A stolen session | 235 days, with 2,200 a day |
+| A stolen session of an admin's, who can ask for changes of every account and read its history, but can't use the passkey | 141 days with 100 accounts, 78 with 300 |
+| A passkey | 118 days, with 4,300 a day |
+| An admin's passkey | 90 days with 100 accounts, 63 with 300 |
 | A machine's secret or key | 580 days, with 900 a day |
 | One app that has tokens of everyone, each on two devices | 24 days with 100 people, 8 with 300 |
 | Strangers | 15 days for the first half, and they get little of the rest |
