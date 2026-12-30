@@ -70,7 +70,7 @@ func (c *audit) filters() bool {
 func (c *audit) Run() error {
 	out := bufio.NewWriter(os.Stdout)
 	var chain trail.Check
-	wrong := 0
+	wrong, all, fit, first := 0, 0, 0, int64(0)
 	complain := func(what string) {
 		wrong++
 		fmt.Fprintln(os.Stderr, "WRONG:", what)
@@ -80,12 +80,16 @@ func (c *audit) Run() error {
 		if bad != "" {
 			complain(bad)
 		}
+		if all++; all == 1 {
+			first = e.Number
+		}
 		if c.Server != "" && e.Server != c.Server { // or it could pass as that one's
 			complain(fmt.Sprintf("entry %d says that it's from %q", e.Number, e.Server))
 		}
 		if !c.fits(e) {
 			return nil
 		}
+		fit++
 		_, err := fmt.Fprintln(out, text)
 		return err
 	}
@@ -102,6 +106,8 @@ func (c *audit) Run() error {
 	if err := errors.Join(err, out.Flush()); err != nil {
 		return err
 	}
+	// Or an ID that's mistyped would look like nothing happened, and a trail of which most is gone like one that's whole.
+	fmt.Fprintf(os.Stderr, "%d of %d entries fit, and the oldest one has the number %d\n", fit, all, first)
 	if c.Server == "" {
 		for _, bad := range chain.Finish(end) {
 			complain(bad)

@@ -67,19 +67,19 @@ func TestAudit(t *testing.T) {
 		}
 	}
 
+	// An ID that's cut short doesn't look like nothing happened, nor a trail that lost its oldest entries like a whole one.
+	if said, err := says(t, "audit", "--config", file, "--device", "d"); err != nil || !strings.Contains(said, "0 of 7 entries fit, and the oldest one has the number 1\n") {
+		t.Errorf("%v: %s", err, said)
+	}
+	if said, err := says(t, "audit", "--copy", keep(t, lines[2:]...), "--account", "2"); err == nil || !strings.Contains(said, "4 of 5 entries fit, and the oldest one has the number 3\n") {
+		t.Errorf("%v: %s", err, said)
+	}
+
 	// The copy needs no server, and nothing else of it.
-	dir := t.TempDir()
 	if err := os.RemoveAll(filepath.Dir(c.Database)); err != nil {
 		t.Fatal(err)
 	}
-	copied := func(lines ...string) string {
-		path := filepath.Join(dir, "copy")
-		if err := os.WriteFile(path, []byte(strings.Join(lines, "")), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
-	if got := symbolon(t, "audit", "--copy", copied(lines...)); got != whole {
+	if got := symbolon(t, "audit", "--copy", keep(t, lines...)); got != whole {
 		t.Errorf("the copy of the copy is %s", got)
 	}
 	for name, lines := range map[string][]string{
@@ -93,10 +93,33 @@ func TestAudit(t *testing.T) {
 		"filtered":         {lines[0], lines[1]},
 		"empty":            nil,
 	} {
-		if _, err := try(t, "audit", "--copy", copied(lines...)); err == nil {
+		if _, err := try(t, "audit", "--copy", keep(t, lines...)); err == nil {
 			t.Errorf("%s: it doesn't show", name)
 		}
 	}
+}
+
+// keep writes a copy of a trail and returns where it is.
+func keep(t *testing.T, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "copy")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// says runs one command and returns what it says beside what it prints.
+func says(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	stderr := os.Stderr
+	defer func() { os.Stderr = stderr }()
+	read, write, _ := os.Pipe()
+	os.Stderr = write
+	_, err := try(t, args...)
+	_ = write.Close()
+	said, _ := io.ReadAll(read)
+	return string(said), err
 }
 
 // TestAuditOfAnotherServer reads what a server has of another one's trail, and shows when that isn't what the other one signed.
@@ -173,31 +196,25 @@ func TestAuditOfAnotherServer(t *testing.T) {
 	fails("one is gone", "isn't what was written", "--config", file)
 	follow(home, 3, before, end) // which a thief of the database could store, without the other one's key
 	const not = "WRONG: not with the key in the configuration: auth2.example.com "
-	says := func(when string, want ...string) {
+	signed := func(when string, want ...string) {
 		t.Helper()
-		stderr := os.Stderr
-		read, write, _ := os.Pipe()
-		os.Stderr = write
-		_, err := try(t, "audit", "--server", of.Name(), "--config", file)
-		os.Stderr = stderr
-		_ = write.Close()
-		said, _ := io.ReadAll(read)
+		said, err := says(t, "audit", "--server", of.Name(), "--config", file)
 		var got []string
-		for _, one := range regexp.MustCompile(`(?m)^(.*signed.*): .*"end":"\d+ (.{4})`).FindAllStringSubmatch(string(said), -1) {
+		for _, one := range regexp.MustCompile(`(?m)^(.*signed.*): .*"end":"\d+ (.{4})`).FindAllStringSubmatch(said, -1) {
 			got = append(got, one[1]+" "+one[2])
 		}
 		if err == nil || !slices.Equal(got, want) { // some entries are wrong too
 			t.Errorf("%s: %v, and it says %s", when, err, said)
 		}
 	}
-	says("someone else signed", not+"signed last "+before[:4])
+	signed("someone else signed", not+"signed last "+before[:4])
 
 	// What contradicts what it said before is shown, with who signed it. Once its link key is replaced, that's neither for what the old one signed.
 	follow(of, 3, before, end)
 	other, first := trail.Hash("another"), trail.Hash(texts[0])
 	follow(of, 3, other, trail.End(3, other))
 	const name = "auth2.example.com "
-	says("one alarm", name+"signed "+before[:4], name+"but then signed "+other[:4], name+"signed last "+other[:4])
+	signed("one alarm", name+"signed "+before[:4], name+"but then signed "+other[:4], name+"signed last "+other[:4])
 	key, err := hybrid.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
@@ -211,12 +228,12 @@ func TestAuditOfAnotherServer(t *testing.T) {
 	}
 	of.Link.Key = key
 	follow(of, 0, "", trail.End(1, first), texts[0]) // shorter
-	says("another key", not+"signed "+before[:4], not+"but then signed "+other[:4], not+"signed "+other[:4], name+"but then signed "+first[:4], name+"signed last "+first[:4])
+	signed("another key", not+"signed "+before[:4], not+"but then signed "+other[:4], not+"signed "+other[:4], name+"but then signed "+first[:4], name+"signed last "+first[:4])
 	if err := os.WriteFile(file, text, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := raw.ExecContext(t.Context(), "UPDATE disputed SET was = replace(was, '\"last\":3', '\"last\":4')"); err != nil {
 		t.Fatal(err)
 	}
-	says("an accusation that's made up", not+"signed "+before[:4], name+"but then signed "+other[:4], not+"signed "+other[:4], not+"but then signed "+first[:4], not+"signed last "+first[:4])
+	signed("an accusation that's made up", not+"signed "+before[:4], name+"but then signed "+other[:4], not+"signed "+other[:4], not+"but then signed "+first[:4], not+"signed last "+first[:4])
 }
