@@ -14,8 +14,12 @@ import (
 	"github.com/justin13888/symbolon/internal/trail"
 )
 
-// metaTrail is the trail.End of the last entry, whether or not it's still there.
-const metaTrail = "trail"
+const (
+	// metaTrail is the trail.End of the last entry, whether or not it's still there.
+	metaTrail = "trail"
+	// copiesOf reads a peer's in the order in which they came. It uses no index, or SQLite would first sort all of them in memory.
+	copiesOf = "SELECT text FROM copies WHERE +peer = ?1 ORDER BY id"
+)
 
 // ErrTrailFull means that the trail takes nothing more until enough of it has expired.
 var ErrTrailFull = errors.New("the audit trail is full")
@@ -170,7 +174,7 @@ func (s *Store) Noted(ctx context.Context) (all []trail.Entry, err error) {
 func (s *Store) Trail(ctx context.Context, peer string, do func(text string) error) (end, said string, err error) {
 	from := "SELECT text FROM trail WHERE ?1 = '' ORDER BY number"
 	if peer != "" {
-		from = "SELECT text FROM copies WHERE peer = ?1 ORDER BY id"
+		from = copiesOf
 	}
 	err = s.view(ctx, func(tx *sql.Tx) error {
 		at, err := follows(ctx, tx, peer)

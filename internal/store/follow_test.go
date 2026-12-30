@@ -218,6 +218,7 @@ func TestEntriesTellTheirAge(t *testing.T) {
 func TestMarksAreBounded(t *testing.T) {
 	const day = 24 * 3600 * 1000
 	s, at := open(t), now()-3*year.Milliseconds()
+	statement := must[trail.Message](t)(trail.ReadMessage(`{"end":"0 "}` + "\nsignature")) // after which the oldest go
 	count := func(peer string) (all int, oldest int64) {
 		t.Helper()
 		check(t, s.db.QueryRowContext(t.Context(), "SELECT count(*), min(time) FROM marks WHERE peer = ?", peer).Scan(&all, &oldest), nil)
@@ -231,6 +232,10 @@ func TestMarksAreBounded(t *testing.T) {
 		}
 		return nil
 	}), nil)
+	for _, peer := range []string{"honest", "hostile"} {
+		_, _, _, err := s.Follow(t.Context(), peer, statement, plenty, year, patience)
+		check(t, err, nil)
+	}
 	if all, oldest := count("honest"); all > maxMarks || oldest > at+year.Milliseconds() {
 		t.Errorf("%d marks, the oldest %v after the first", all, time.Duration(oldest-at)*time.Millisecond)
 	}
@@ -342,12 +347,15 @@ func TestStoredCostsNothing(t *testing.T) {
 	s, ctx := open(t), t.Context()
 	run(t, s.db, `INSERT INTO followed (peer, place, said, heard, copied, alarmed) VALUES ('one', '', '', 0, 1, 1);
 		WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
-		INSERT INTO copies (peer, number, hash, time, text) SELECT 'one', 5, randomblob(32), i, '' FROM n`)
+		INSERT INTO copies (peer, number, hash, time, text) SELECT 'one', 5, randomblob(32), i, '' FROM n;
+		WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100000)
+		INSERT INTO marks (peer, number, time) SELECT 'one', 10000 + i, 1000000000000 + i FROM n`)
 	for what, do := range map[string]func(tx *sql.Tx, i int64) error{
 		"differs": func(tx *sql.Tx, i int64) error {
 			_, err := differs(ctx, tx, "one", fmt.Sprint(i), 5)
 			return err
 		},
+		"mark": func(tx *sql.Tx, i int64) error { return mark(ctx, tx, "one", i, i*100_000_000, 0) },
 	} {
 		began := time.Now()
 		check(t, s.tx(ctx, func(tx *sql.Tx) error {
@@ -360,6 +368,14 @@ func TestStoredCostsNothing(t *testing.T) {
 		}), nil)
 		if took := time.Since(began); took > 5*time.Second { // tens of milliseconds, a second with the race detector, or else over ten
 			t.Errorf("%s took %v", what, took)
+		}
+	}
+	for _, step := range must[[]string](t)(query(ctx, s.read, func(rows *sql.Rows, text *string) error {
+		var none any
+		return rows.Scan(&none, &none, &none, text)
+	}, "EXPLAIN QUERY PLAN "+copiesOf, "one")) {
+		if strings.Contains(step, "TEMP") {
+			t.Errorf("audit --server holds all of them in memory: %s", step)
 		}
 	}
 }

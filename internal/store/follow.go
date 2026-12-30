@@ -122,15 +122,15 @@ func written(ctx context.Context, tx *sql.Tx, peer string, number int64) (time i
 	return time, err
 }
 
-// mark notes such a time, unless that says less than a thousandth of keep more than what's there.
+// mark notes such a time, unless that says less than a thousandth of keep more than what's there. Later numbers have later times, so it looks at
+// no more of them than it replaces.
 func mark(ctx context.Context, tx *sql.Tx, peer string, number, time, keep int64) error {
 	if known, err := written(ctx, tx, peer, number); err != nil || time-known < max(keep, int64(dayLong.Seconds())) { // as milliseconds
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM marks WHERE peer = ?1 AND number >= ?2 AND time <= ?3;
-		INSERT INTO marks (peer, number, time) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING;
-		DELETE FROM marks WHERE peer = ?1 AND number < (SELECT number FROM marks WHERE peer = ?1 ORDER BY number DESC LIMIT 1 OFFSET ?4)`,
-		peer, number, time, maxMarks-1)
+	_, err := tx.ExecContext(ctx, `DELETE FROM marks WHERE peer = ?1 AND number >= ?2
+			AND number < coalesce((SELECT number FROM marks WHERE peer = ?1 AND number >= ?2 AND time > ?3 ORDER BY number LIMIT 1), 9223372036854775807);
+		INSERT INTO marks (peer, number, time) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING`, peer, number, time)
 	return err
 }
 
@@ -144,7 +144,7 @@ func differs(ctx context.Context, tx *sql.Tx, peer, text string, number int64) (
 
 // Follow keeps what a peer said of its trail, once its signature was checked. It returns the End that this server had, or for "differs" the
 // first copy that isn't the same, and why the trail isn't the one it was, as in docs/trail.md. All else waits for this, so what it does for each
-// entry may not depend on how much is stored. full means that entries were left out: those of one
+// entry may not depend on how much is stored. Entries that don't fit together aren't stored. full means that entries were left out: those of one
 // peer may take room bytes. What's older than keep isn't stored either. Entries that no longer come count as withheld after patience, since a
 // process that isn't told to send them may run beside one that is.
 func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room int64, keep, patience time.Duration) (was string, reasons []string, full bool, err error) {
@@ -179,6 +179,9 @@ func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room i
 		at.place, at.copied = m.End, len(m.Texts) > 0 || at.copied && !withheld
 		if at.copied && again || began { // it sends everything again, so that what's different is there too
 			at.place, at.newest, m.Texts = "", 0, nil
+		}
+		if !m.Whole { // or it could put in copies that nothing signed covers
+			m.Texts = nil
 		}
 		at.said, at.heard = m.Signed+"\n"+m.Signature, now()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO followed (peer, place, said, heard, copied, alarmed) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -215,7 +218,9 @@ func (s *Store) Follow(ctx context.Context, peer string, m trail.Message, room i
 			count, _ := added.RowsAffected() // SQLite always knows
 			at.size += count * size
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE followed SET newest = ?, alarmed = ? WHERE peer = ?", at.newest, at.alarmed, peer) // newest is also of those that were left out
+		_, err = tx.ExecContext(ctx, `UPDATE followed SET newest = ?2, alarmed = ?3 WHERE peer = ?1;
+			DELETE FROM marks WHERE peer = ?1 AND number < (SELECT number FROM marks WHERE peer = ?1 ORDER BY number DESC LIMIT 1 OFFSET ?4)`,
+			peer, at.newest, at.alarmed, maxMarks-1) // newest is also of those that were left out
 		return err
 	})
 	return was, reasons, full, err

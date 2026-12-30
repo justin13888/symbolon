@@ -425,14 +425,14 @@ func TestHostileTrail(t *testing.T) {
 		t.Errorf("it noted %q, %v", reasons, others)
 	}
 
-	// Entries that don't follow what was signed are kept, and it says so. They're only ever that server's.
+	// Entries that don't follow what was signed aren't kept either, and it says so.
 	check(t, send(signed(t, key, trail.Purpose, fits, one)))
 	own := entry(9, "", "made_up")
 	check(t, send(signed(t, key, trail.Purpose, but(func(s *trail.Statement) { s.Has, s.Hash, s.Last = 1, trail.Hash(one), 9 }), own)))
 	if reasons, _ := home.alarms(); !slices.Equal(reasons, []string{"broken"}) {
 		t.Errorf("it noted %q", reasons)
 	}
-	if has := home.has(t, name); !slices.Equal(has, []string{one, own}) {
+	if has := home.has(t, name); !slices.Equal(has, []string{one}) {
 		t.Errorf("it has %q", has)
 	}
 	if len(home.has(t, "")) > 0 || len(home.has(t, third.Name())) > 0 {
