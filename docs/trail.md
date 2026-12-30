@@ -12,7 +12,7 @@ symbolon audit --copy trail.jsonl --account 1                # from that copy, a
 symbolon audit --config config.toml --device ID --since 2026-10-01T00:00:00Z
 ```
 
-It prints one entry in each line, as JSON, oldest first. That's plain ASCII, so nothing that a stranger's browser calls itself can change what a terminal shows. `--account`, `--device`, `--passkey`, `--session`, `--address`, `--since` and `--until` choose, and can be combined. `--session` also takes the `sid` from an app's log.
+It prints one entry in each line, as JSON, oldest first. That's plain ASCII, so nothing that a stranger's browser calls itself can change what a terminal shows. `--account`, `--device`, `--passkey`, `--session`, `--address`, `--since` and `--until` choose, and can be combined. `--session` also takes the `sid` from an app's log. The command says how many entries fit: it takes only whole IDs.
 
 **It always checks the whole trail,** whatever it prints. Each entry has the hash of the one before, so one that was changed, removed or put in between shows, and so do missing ones at the end. The command then says `WRONG:` and fails. A copy can be
 checked if it was printed without a filter: its last line says where it must end.
@@ -85,14 +85,27 @@ After any alarm, `--server` says `WRONG:`, since both versions are there. It als
 
 ## Following something stolen
 
+**Look for all that's theirs, not only where it began.** In [the exercise](exercise.md), these took luck to find:
+
+- **Someone has a new device in each browser, at each server, and at each portal.** So go on with each `new_device`, and with each address, passkey and session that turns up, at [every server](#look-at-every-server). `device_joined` says which are one browser. `--address` also finds what names nobody, such as a prompt that they left, and `--passkey` a passkey they added, whose name is the `target` of its `change_asked`.
+- **One session at two addresses may just be a laptop that was taken home.** Then the browser is the same, and the address comes back on other days or has a sign-in with a passkey. Another `agent` is a stronger sign.
+- **What they did in an app is only in that app's log,** under the `sid`. Whoever copied a cookie has the same `sid` as its owner, so there only the address tells them apart, and for what the app renews by itself, nothing does.
+- **An entry with `times` stands where it was written,** up to a day after what it counts, and has only what all of those have in common. If it has no `client`, it may have come from elsewhere than the entry in its `cause`: the app's log says from where.
+
 | What happened | Start with |
 | --- | --- |
-| Someone used a synced passkey on a machine of theirs | `--account`, and look for `signed_in` with `new_device`. Then `--device` with that one's has all they did, apart from the owner's own |
-| An unlocked device was stolen | End its sessions, then `--device` and `--since` the theft. Apps that go on by themselves show as `token_renewed` and `token_used`, whose `last` is there once the session has ended, or within a day |
-| A cookie was copied | `--session`: one session then has two addresses in `client`, or two browsers in `agent` |
-| Someone tries to get in | `sign_in_failed` has the `reason`, and `app_refused` who has no access to the app. A `passkey_asked` with nothing after it was abandoned |
+| Someone used a synced passkey on a machine of theirs | `--account`, and look for `signed_in` with `new_device`. Then `--device` with each that isn't the owner's |
+| An unlocked device was stolen | End its sessions, then `--device` and `--since` the theft, and the same with its other devices. Apps that go on by themselves show as `token_renewed` and `token_used`, whose `last` is there once the session has ended, or within a day. From the address where its owner last used it, nothing tells the two apart |
+| A cookie was copied | `--account`, and look for a `session` with two addresses in `client`, or two browsers in `agent`. A browser has one for the portal and one for apps, so look for both, with `--address` |
+| Someone tries to get in | `sign_in_failed` has the `reason`, and `app_refused` who has no access to the app. A `passkey_asked` with nothing after it was abandoned. `unknown_passkey` may be one that was removed: `--passkey` has whose it was |
+| Someone tried what only admins may | `portal_refused` |
 | Someone changed things with a stolen session | `--session`, for each `change_asked`. Its approval is a `line_used` without a session, with the same `change`, or for a new passkey the same `target`. A link, with `purpose` `invite`, needs none. The passkey made with it does, and is another `change_asked` for that `person`, without a session. If this trail has no approval, [look at every server](#look-at-every-server) before you say that there was none |
+| An approved change wasn't meant | The other way round: `--account`, for the `line_used`, then the `change_asked` with the same `change`, whose `by` and `session` asked. If there's none, it's in one of about that time with `times`: [a flood](#what-a-flood-can-hide) hides which change was asked for, but not that one more was asked for than `change_canceled` and `line_used` account for |
+| A machine's secret or key was copied | `--account` with the machine's, and look for another `client`, also in the apps' logs. A `machine_refused` with `secret` or `key` also means that someone has the right one |
+| A server was taken over | `symbolon audit --server` at the others, as [above](#what-the-others-notice). What's only in a copy was removed, and what differs was changed, maybe to put it down to someone else. Don't believe what that server says after the first alarm, such as a `person_blocked` with neither `session` nor `peer`: an admin's has a session. Without a copy, look for a `cause` that's no entry's `id`, though the trail goes back two days further, or for a `token_issued` whose `request` is in no `app_opened`, if none with `times` may stand for it: an entry was removed, or lost in a crash. The apps' logs may say what it was. Then replace its keys, and the secrets of machines that it knows |
 | An app's log shows something odd | `--session` with its `sid`. `app_opened` there has the session, the device and the passkey |
+
+**What looks odd, and isn't:** once a session has ended, each app that had it tries to renew its access once more. That's an `app_request_refused` with `invalid_grant`, and names nobody, since what it had is gone.
 
 ### Look at every server
 
@@ -125,7 +138,7 @@ Run `symbolon audit` for each server, or with [`--server`](#between-servers) whe
 | `passkey`, `synced`, `verified` | Which passkey was used for it, or began the session: the first 16 characters of the SHA-256 of its ID. Whether it can be on other devices too, and whether its device checked who holds it |
 | `app`, `sid`, `request`, `redirect` | The app, what it calls the session, its sign-in request, and where that leads |
 | `secret`, `key` | The short name of a machine's, as in the logs |
-| `client`, `agent` | The address it came from, or with `times` maybe only its IPv6 network, and what the program there calls itself. For a token, that's the app's own server |
+| `client`, `agent` | The address it came from, or with `times` maybe only its IPv6 network, and what the program there calls itself. For a token, that's the app's own server, and with `peer` maybe the other server, whose trail then has who it was |
 | `peer` | Another server: the one that [this was learned from](#look-at-every-server), that it's about or that asked for it, or the one at the other end of a join |
 | `purpose`, `reason` | What a passkey, line or link was for, and why something was refused, as in [`symbolon_app_refusals_total`](deployment.md#what-is-really-used), or ended: `idle` |
 | `target` | The session, device, passkey or person that it was done to, or the server of a join. One that was only asked for isn't there, since it can be made up |
@@ -158,7 +171,7 @@ that proved itself, whoever brings a signed `line` or a `link` that works, a `st
 | `code_replayed`, `refresh_reused`, `proof_replayed` | Something that works once came again | | copy |
 | `machine_refused` | Someone named a machine and didn't prove to be it. With `secret` or `key`, what they sent was right, but not for now, here or their address | | machine, copy, stranger |
 | `machine_unknown` | They named none that there is | | stranger |
-| `session_ended` | Someone asked for the end of a session, or of a device's or browser's, or the portal was `idle` | | session, admin, app, server |
+| `session_ended` | Someone asked for the end of a session, or of a device's or browser's, or the portal was `idle`. With `peer`, it was asked of that server or by it, whose trail has the other half | | session, admin, app, server |
 | `device_joined` | Someone's passkey said that two devices are the [same browser](deployment.md#one-device-at-several-servers-beta). There's one at each end, and `peer` is the other | | passkey |
 | `session_closed` | A session is gone before its time, whatever ended it | `session-revoked` | passkey |
 | `everything_ended` | `symbolon end-sessions` ran | | itself |
@@ -235,6 +248,8 @@ A flood hides only what the same person or the same app with that person does, o
 | | Which of the person's sessions that app did it for | 50 sessions that day |
 | Another server | Which changes, blocks or removals of a person it told this one of, after the first of each kind that day. Not what's learned from a third, nor what was done here. Also the numbers in alarms about its own trail, but not their reasons | 10 times that day |
 | Whoever has a signed line, or a copy of something that was used or lacks its key | When, from where and with which program such a one was brought again. Not what was approved, nor what the app, the machine or the person did | 10 times that day |
+
+**To look behind one,** compare the `times` between `first` and `last` with the logs of all apps, under the same `sid`: they have each address, also one that the trail has nowhere.
 
 **Nobody can fill it quickly.** If someone does all that they can every day, room for 500,000 lasts for:
 
