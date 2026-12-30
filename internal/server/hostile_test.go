@@ -323,9 +323,9 @@ func TestCrowdedRequestIsRefused(t *testing.T) {
 	}
 }
 
-// TestHostilePeerTakesNoMemory has two proven peers send the worst they can for a minute, on many links at once and as an answer to each
-// question, beside strangers who do the same to the pages. What they send arrives at one moment, since the server needs most
-// memory then. People still sign in.
+// TestHostilePeerTakesNoMemory has two proven peers send the worst they can for a minute, or longer until each of it was taken,
+// on many links at once and as an answer to each question, beside strangers who do the same to the pages. What they send arrives at one moment,
+// since the server needs most memory then. People still sign in.
 func TestHostilePeerTakesNoMemory(t *testing.T) {
 	if _, err := os.Stat("/proc/self/status"); err != nil {
 		t.Skip("needs Linux to see what a process uses")
@@ -399,13 +399,15 @@ func TestHostilePeerTakesNoMemory(t *testing.T) {
 	}
 	public, internal, link, peak := apart(t, configs[0], peers...)
 	close(flood)
-	length := time.Minute
+	length, most := time.Minute, 3*time.Minute
 	if testing.Short() {
-		length = 5 * time.Second
+		length, most = 5*time.Second, 5*time.Second
 	}
-	time.AfterFunc(length, stop)
+	time.AfterFunc(most, stop)
 	var flooding sync.WaitGroup
 	defer func() { stop(); flooding.Wait() }()
+	var mu sync.Mutex
+	got := map[string]int{}
 	met := 0 // how often all four did
 	flooding.Go(func() {
 		var asked [2]sender // each peer's newest answer, which waits for the other's while messages go on
@@ -425,15 +427,15 @@ func TestHostilePeerTakesNoMemory(t *testing.T) {
 			if !slices.ContainsFunc(asked[:], func(one sender) bool { return one.which == nil || one.awaited.Err() != nil }) {
 				which = slices.IndexFunc(names, func(name string) bool { return strings.HasPrefix(name, costly[met%len(costly)]) })
 				there, asked = append(there, asked[:]...), [2]sender{}
+				mu.Lock()
 				met++
+				mu.Unlock()
 			}
 			for _, one := range there {
 				one.which <- which
 			}
 		}
 	})
-	var mu sync.Mutex
-	got := map[string]int{}
 	for i := range 8 {
 		c, to := configs[1+i%2], questions[i%2]
 		flooding.Go(func() {
@@ -496,8 +498,21 @@ func TestHostilePeerTakesNoMemory(t *testing.T) {
 		})
 	}
 
-	at, slowest, count := &process{public: public}, time.Duration(0), 0
-	for ctx.Err() == nil {
+	lacks := func() (names []string) { // what's refused costs nothing, and would test nothing
+		mu.Lock()
+		defer mu.Unlock()
+		for _, name := range append(costly, "trail") {
+			if !slices.ContainsFunc(slices.Collect(maps.Keys(got)), func(one string) bool { return strings.HasPrefix(one, name) && strings.HasSuffix(one, " 200") }) {
+				names = append(names, name)
+			}
+		}
+		if met < len(costly) {
+			names = append(names, fmt.Sprint("all four together, but for ", met, " times"))
+		}
+		return names
+	}
+	began, at, slowest, count := time.Now(), &process{public: public}, time.Duration(0), 0
+	for ctx.Err() == nil && (time.Since(began) < length || len(lacks()) > 0) {
 		began := time.Now()
 		jar, _ := cookiejar.New(nil)
 		b := &browser{t, &http.Client{Transport: at, Jar: jar, Timeout: 10 * time.Second}}
@@ -507,15 +522,11 @@ func TestHostilePeerTakesNoMemory(t *testing.T) {
 		slowest, count = max(slowest, time.Since(began)), count+1
 		time.Sleep(200 * time.Millisecond)
 	}
+	stop()
 	flooding.Wait()
 	t.Logf("%d sign-ins, the slowest in %v, with at most %d KiB of %d. All four met %d times\n%v", count, slowest, peak.Load(), memory, met, got)
-	if met < len(costly) && !testing.Short() {
-		t.Errorf("two messages and two answers met %d times, which isn't enough for %q", met, costly)
-	}
-	for _, name := range append(costly, "trail") { // what's refused costs nothing, and would test nothing
-		if !testing.Short() && !slices.ContainsFunc(slices.Collect(maps.Keys(got)), func(one string) bool { return strings.HasPrefix(one, name) && strings.HasSuffix(one, " 200") }) {
-			t.Errorf("no message with %s was taken", name)
-		}
+	if lacking := lacks(); len(lacking) > 0 && !testing.Short() {
+		t.Errorf("in %v none of these was taken: %q", most, lacking)
 	}
 	if slowest > 5*time.Second {
 		t.Errorf("a sign-in took %v", slowest)

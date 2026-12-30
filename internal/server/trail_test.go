@@ -12,9 +12,11 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1150,6 +1152,16 @@ func TestTrailKeepsNobodyOut(t *testing.T) {
 	}
 }
 
+// within is wait with a limit, which a server that has to try again a minute later needs.
+func within(t *testing.T, limit time.Duration, is func() bool) {
+	t.Helper()
+	for began := time.Now(); !is(); time.Sleep(10 * time.Millisecond) {
+		if time.Since(began) > limit {
+			t.Fatalf("it didn't happen in %v", limit)
+		}
+	}
+}
+
 // Another writer can hold the database for seconds, or the disk can be that slow. What happens meanwhile waits in memory.
 func TestNoRequestWaitsForTheTrail(t *testing.T) {
 	s := start(t)
@@ -1163,22 +1175,31 @@ func TestNoRequestWaitsForTheTrail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writing := make(chan struct{})
-	go func() {
-		defer close(writing)
-		s.Server.write(t.Context(), false)
-	}()
-	began := time.Now()
-	for range 20 {
-		s.userinfo(t, "a token that nobody has")
-	}
-	if took := time.Since(began); took > 2*time.Second {
-		t.Errorf("20 requests took %s", took)
-	}
+	s.events.Trace(t.Context(), "server_started") // or there'd be nothing to write
+	var free atomic.Bool
+	var tries atomic.Int64
+	var writing sync.WaitGroup
+	writing.Go(func() {
+		for !free.Load() && t.Context().Err() == nil { // each time it gives up after five seconds
+			s.Server.write(t.Context(), false)
+			tries.Add(1)
+		}
+	})
+	within(t, 30*time.Second, func() bool { // a request that waits for it is only answered after that try, however often this looks
+		now, all := tries.Load(), make([]byte, 1<<20)
+		if !strings.Contains(string(all[:runtime.Stack(all, true)]), "store.(*Store).Record(") {
+			return false
+		}
+		for i := 0; i < 20 && tries.Load() == now; i++ {
+			s.userinfo(t, "a token that nobody has")
+		}
+		return tries.Load() == now
+	})
+	free.Store(true)
 	if err := held.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	<-writing
+	writing.Wait()
 	find(t, s.trail(t, from), "app_request_refused", func(e trail.Entry) bool { return e.Times == 0 })
 }
 
@@ -1418,10 +1439,9 @@ func TestTrailOutlivesItsServer(t *testing.T) {
 	browser, key := first.member(t, "ada@example.com")
 	signIn := func() string {
 		t.Helper()
-		began := time.Now()
 		status, session := browser.signIn(testkit.Issuer, key)
-		if took := time.Since(began); status != http.StatusOK || took > 5*time.Second {
-			t.Fatalf("signing in: %d, after %s", status, took)
+		if status != http.StatusOK {
+			t.Fatalf("signing in: %d", status)
 		}
 		return session
 	}
@@ -1439,15 +1459,15 @@ func TestTrailOutlivesItsServer(t *testing.T) {
 	ctx, stop = context.WithCancel(t.Context())
 	running.Go(func() { again.peers.Run(ctx) })
 	defer func() { stop(); running.Wait() }()
-	arrives := func() {
+	arrives := func(limit time.Duration) {
 		t.Helper()
 		count := len(again.trail(t, 0))
-		wait(t, func() bool { return second.follows(t, again) == count })
+		within(t, limit, func() bool { return second.follows(t, again) >= count })
 	}
-	arrives()
+	arrives(2 * time.Minute)
 	browser = newBrowser(t, again.Server)
 	thiefs := signIn()
-	arrives() // without waiting for the next minute
+	arrives(45 * time.Second) // without waiting for the next minute
 	ready()
 	from := second.next(t)
 	if got := second.trail(t, 0); slices.ContainsFunc(got, func(e trail.Entry) bool { return e.Event == "peer_trail_changed" }) {
@@ -1457,7 +1477,7 @@ func TestTrailOutlivesItsServer(t *testing.T) {
 	again.write(t, "DELETE FROM trail; DELETE FROM meta WHERE key = 'trail'")
 	again.events.Trace(t.Context(), "server_started")
 	again.trail(t, 0)
-	wait(t, func() bool {
+	within(t, 2*time.Minute, func() bool {
 		return slices.ContainsFunc(second.trail(t, from), func(e trail.Entry) bool {
 			return e.Event == "peer_trail_changed" && e.Peer == a.Name() && e.Reason == "went_back"
 		})

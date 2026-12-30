@@ -39,6 +39,7 @@ import (
 	"github.com/justin13888/symbolon/internal/config"
 	"github.com/justin13888/symbolon/internal/facts"
 	"github.com/justin13888/symbolon/internal/hybrid"
+	"github.com/justin13888/symbolon/internal/peers"
 	"github.com/justin13888/symbolon/internal/store"
 	"github.com/justin13888/symbolon/internal/telemetry"
 	"github.com/justin13888/symbolon/internal/testkit"
@@ -474,7 +475,9 @@ func (e *exercise) talk() {
 	ctx, stop := context.WithCancel(e.Context())
 	var running, closing sync.WaitGroup
 	defer closing.Wait()
-	told := make(chan struct{}, 100)
+	told := []chan struct{}{make(chan struct{}, 100), make(chan struct{}, 100)} // by whom
+	over, cancel := context.WithCancel(ctx)
+	cancel()
 	var done bool
 	var busy sync.RWMutex // or a request that's cut short would be refused, and that's an alarm
 	for i, s := range e.sites {
@@ -485,8 +488,12 @@ func (e *exercise) talk() {
 				return
 			}
 			s.Link.Handler.ServeHTTP(w, r)
-			if r.URL.Path == "/trail" { // which comes last
-				told <- struct{}{}
+			if r.URL.Path != "/trail" {
+				return
+			}
+			// One that comes after a talk is the last. What was written before may bring another one meanwhile.
+			if of, err := e.sites[1-i].peers.Status(e.Context()); err != nil || of[0].Result == peers.Reached {
+				told[1-i] <- struct{}{}
 			}
 		}))
 		link.TLS, link.Config.ConnState, link.Config.ConnContext = s.Link.TLSConfig, s.Link.ConnState, s.Link.ConnContext
@@ -494,11 +501,12 @@ func (e *exercise) talk() {
 		defer closing.Go(link.Close) // both at once, since a connection may wait a moment, and time stands still until nobody listens
 		e.sites[1-i].config.Peers[0].Address = link.Listener.Addr().String()
 	}
-	for _, s := range e.sites {
+	for i, s := range e.sites {
+		_ = s.peers.Talk(over, e.sites[1-i].config.Name()) // fails, so that what the last talk came to doesn't count
 		running.Go(func() { s.peers.Run(ctx) })
 	}
-	for range e.sites {
-		<-told
+	for _, one := range told {
+		<-one
 	}
 	busy.Lock()
 	done = true
